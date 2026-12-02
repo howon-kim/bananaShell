@@ -43,9 +43,17 @@ if [[ -n $(git status --porcelain) ]]; then
   echo "Working tree has uncommitted changes; commit them first so the release matches $TAG." >&2
   exit 1
 fi
+# An existing tag (for example one made with the version bump) is reused, but
+# only if it names the commit being built, so the release matches its tag.
+git fetch -q origin "refs/tags/$TAG:refs/tags/$TAG" 2>/dev/null || true
 if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
-  echo "Tag $TAG already exists." >&2
-  exit 1
+  TAGGED=$(git rev-parse "$TAG^{commit}")
+  if [[ $TAGGED != $(git rev-parse HEAD) ]]; then
+    echo "Tag $TAG names ${TAGGED[1,7]}, not HEAD ($(git rev-parse --short HEAD))." >&2
+    echo "Check out $TAG to release it, or delete the tag to release HEAD." >&2
+    exit 1
+  fi
+  EXISTING_TAG=yes
 fi
 xcrun notarytool history --keychain-profile "$NOTARY_PROFILE" >/dev/null 2>&1 || {
   echo "Notary profile '$NOTARY_PROFILE' is missing. Run:" >&2
@@ -128,12 +136,23 @@ cat > "$OUT/appcast.xml" <<EOF
 </rss>
 EOF
 
-step "Creating GitHub release $TAG"
-git tag -a "$TAG" -m "bananaShell $VERSION"
+if [[ -z ${EXISTING_TAG-} ]]; then
+  step "Tagging $TAG"
+  git tag -a "$TAG" -m "bananaShell $VERSION"
+fi
 retry git push origin "$TAG"
-FLAGS=(--draft)
-[[ $PUBLISH == --publish ]] && FLAGS=()
-gh release create "$TAG" "$DMG" "$OUT/appcast.xml" --repo "$REPO" --title "bananaShell $VERSION" --generate-notes "${FLAGS[@]}"
+if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+  # A release written ahead of time (for example a draft with notes) keeps
+  # its title and notes; only the disk image and appcast are attached.
+  step "Uploading to the existing GitHub release $TAG"
+  retry gh release upload "$TAG" "$DMG" "$OUT/appcast.xml" --repo "$REPO" --clobber
+  [[ $PUBLISH == --publish ]] && gh release edit "$TAG" --repo "$REPO" --draft=false
+else
+  step "Creating GitHub release $TAG"
+  FLAGS=(--draft)
+  [[ $PUBLISH == --publish ]] && FLAGS=()
+  gh release create "$TAG" "$DMG" "$OUT/appcast.xml" --repo "$REPO" --title "bananaShell $VERSION" --generate-notes "${FLAGS[@]}"
+fi
 SHA=$(shasum -a 256 "$DMG" | cut -d' ' -f1)
 print "\nDone: $DMG"
 print "SHA-256 (for the Homebrew cask): $SHA"

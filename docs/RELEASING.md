@@ -40,6 +40,11 @@ The script refuses to run with uncommitted changes, then:
 4. signs the DMG for Sparkle and writes `appcast.xml`;
 5. tags `v<version>` and creates the GitHub release with the DMG and appcast.
 
+An existing `v<version>` tag is reused if it names the commit being built; the
+script stops if it names another commit. If a release for the tag already exists
+(for example a draft with hand-written notes), the script keeps its title and
+notes, uploads the DMG and appcast to it, and publishes it with `--publish`.
+
 Sparkle reads `https://github.com/howon-kim/bananaShell/releases/latest/download/appcast.xml`,
 which always points at the newest **published, non-prerelease** release, so a draft
 reaches nobody until you publish it.
