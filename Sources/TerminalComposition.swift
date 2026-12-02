@@ -75,6 +75,24 @@ class ComposingTerminalView: TerminalView {
 
 final class ComposingProcessTerminalView: LocalProcessTerminalView {
     private let composition = TerminalComposition()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        disableWheelArrowKeys()
+    }
+
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        disableWheelArrowKeys()
+    }
+
+    /// The emulator always talks to a tmux client. If that client is left on the
+    /// alternate screen with mouse tracking off (for example after the tmux mode
+    /// changes), SwiftTerm's alternate scroll mode turns the wheel into Up/Down
+    /// keys, which step through shell and prompt history. Turn that mode off.
+    private func disableWheelArrowKeys() {
+        feed(text: "\u{1b}[?1007l")
+    }
     /// Called before typed input that follows mouse activity (scrolling or
     /// selecting), so the session can leave tmux copy mode and take the input.
     var leaveScrollback: (() -> Void)?

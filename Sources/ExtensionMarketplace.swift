@@ -3,13 +3,15 @@ import SwiftUI
 
 // MARK: - Items
 
-/// One card in the marketplace: a zsh extension or a prompt engine.
+/// One card in the marketplace: a zsh extension, a prompt engine or the built-in tmux layer.
 private enum ExtensionItem: Hashable, Identifiable {
     case plugin(ShellPlugin)
     case engine(PromptEngine)
+    case tmux
 
     var id: String {
         switch self {
+        case .tmux: return "builtin-tmux"
         case .plugin(let plugin): return "plugin-" + plugin.id
         case .engine(let engine): return "engine-" + engine.rawValue
         }
@@ -18,8 +20,10 @@ private enum ExtensionItem: Hashable, Identifiable {
     /// “zsh-history-substring-search” → “History Substring Search”.
     var name: String {
         switch self {
+        case .tmux: return "tmux"
         case .engine(let engine): return engine.title
         case .plugin(let plugin):
+            if plugin == .xcodeBuild { return "Xcode Quick Build" }
             let base = plugin.id.hasPrefix("zsh-") ? String(plugin.id.dropFirst(4)) : plugin.id
             return base.split(separator: "-").map { $0.prefix(1).uppercased() + $0.dropFirst() }.joined(separator: " ")
         }
@@ -27,6 +31,7 @@ private enum ExtensionItem: Hashable, Identifiable {
 
     var identifier: String {
         switch self {
+        case .tmux: return "tmux"
         case .plugin(let plugin): return plugin.id
         case .engine(let engine): return engine.rawValue
         }
@@ -36,11 +41,13 @@ private enum ExtensionItem: Hashable, Identifiable {
         switch self {
         case .engine(.starship): return "sparkles"
         case .engine(.posh): return "chevron.right.square"
+        case .tmux: return "rectangle.split.3x1"
         case .plugin(let plugin):
             switch plugin.id {
             case ShellPlugin.suggestions.id: return "text.line.last.and.arrowtriangle.forward"
             case ShellPlugin.highlighting.id: return "highlighter"
             case ShellPlugin.corrections.id: return "arrow.uturn.backward.circle"
+            case ShellPlugin.xcodeBuild.id: return "hammer"
             case "zsh-autopair": return "parentheses"
             case "zsh-vi-mode": return "keyboard"
             case "zsh-history-substring-search": return "clock.arrow.circlepath"
@@ -55,6 +62,7 @@ private enum ExtensionItem: Hashable, Identifiable {
         switch self {
         case .plugin: return "Shell extension"
         case .engine: return "Prompt engine"
+        case .tmux: return "Terminal layer"
         }
     }
 }
@@ -81,6 +89,7 @@ struct ExtensionMarketplaceView: View {
     @State private var removal: ShellPlugin?
     @State private var installingEngine: EngineInstall?
     @State private var installedEngines: Set<PromptEngine> = []
+    @AppStorage(PersistentTerminal.interactionKey) private var tmuxInteraction = true
 
     private struct EngineInstall: Identifiable {
         let engine: PromptEngine
@@ -106,6 +115,7 @@ struct ExtensionMarketplaceView: View {
         switch item {
         case .plugin(let plugin): return catalog.installed.contains(plugin)
         case .engine(let engine): return installedEngines.contains(engine)
+        case .tmux: return true
         }
     }
 
@@ -159,7 +169,8 @@ struct ExtensionMarketplaceView: View {
         .onAppear {
             refreshEngines()
             if let id = initialSelection {
-                selection = PromptEngine(rawValue: id).map(ExtensionItem.engine) ?? .plugin(ShellPlugin(id: id))
+                selection = id == ExtensionItem.tmux.identifier ? .tmux
+                    : PromptEngine(rawValue: id).map(ExtensionItem.engine) ?? .plugin(ShellPlugin(id: id))
             }
         }
         .task { await catalog.refresh(ifOlderThan: 86_400) }
@@ -226,13 +237,31 @@ struct ExtensionMarketplaceView: View {
         .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.white.opacity(0.07)))
     }
 
+    /// The built-in tmux layer is always installed, so it shows outside Updates when the search matches.
+    private var showsTmux: Bool {
+        section != .updates && ExtensionIndex.matches(query, in: ["tmux", "mouse scrollback copy selection terminal"])
+    }
+
+    private var tmuxSwitch: some View {
+        Toggle("Enabled", isOn: Binding(get: { tmuxInteraction }, set: { enabled in
+            guard tmuxInteraction != enabled else { return }
+            tmuxInteraction = enabled
+            // Reload once for the change, even when several windows show the setting.
+            (try? PersistentTerminal())?.reattachClients()
+        })).toggleStyle(.switch).labelsHidden().controlSize(.small)
+            .accessibilityLabel("Enable tmux mouse and scrollback")
+    }
+
     @ViewBuilder private var content: some View {
         let plugins = plugins(for: section)
         let engines = engines(for: section)
-        if plugins.isEmpty && engines.isEmpty {
+        if plugins.isEmpty && engines.isEmpty && !showsTmux {
             emptyState
         } else {
             VStack(alignment: .leading, spacing: MarketplaceMetrics.shelfSpacing) {
+            if showsTmux {
+                shelf("Terminal", subtitle: "Built into bananaShell. Applies to open terminals.", count: 1, items: [.tmux])
+            }
             if !plugins.isEmpty {
                 shelf(section == .updates ? "Updates available" : "Shell extensions",
                       subtitle: section == .updates ? "Newer releases from Homebrew."
@@ -283,14 +312,18 @@ struct ExtensionMarketplaceView: View {
         switch item {
         case .plugin(let plugin): return catalog.formulae[plugin]?.desc ?? plugin.detail
         case .engine(let engine): return "Prompt engine for " + engine.title + " themes, installed with Homebrew."
+        case .tmux: return "Select, scroll back and copy with tmux. Turn off to use the native terminal."
         }
     }
 
     private func meta(_ item: ExtensionItem) -> [String] {
         switch item {
         case .engine: return ["Homebrew"]
+        case .tmux: return ["Built-in"]
         case .plugin(let plugin):
-            guard let formula = catalog.formulae[plugin] else { return plugin == .corrections ? ["Bundled"] : ["Local copy"] }
+            guard let formula = catalog.formulae[plugin] else {
+                return ShellPlugin.localExtensions.contains(plugin) ? ["Bundled"] : ["Local copy"]
+            }
             return ["v" + formula.versions.stable, formula.license]
         }
     }
@@ -298,6 +331,8 @@ struct ExtensionMarketplaceView: View {
     /// Install, update or enable controls. Cards show the compact form; the inspector shows the large one.
     @ViewBuilder private func accessory(for item: ExtensionItem, compact: Bool) -> some View {
         switch item {
+        case .tmux:
+            tmuxSwitch
         case .engine(let engine):
             if installedEngines.contains(engine) {
                 statusLabel("Installed")
@@ -371,20 +406,28 @@ struct ExtensionMarketplaceView: View {
         .background(Color.white.opacity(0.025))
     }
 
+    private func enabledRow<Control: View>(_ detail: String, @ViewBuilder control: () -> Control) -> some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Enabled").font(.callout.weight(.medium))
+                Text(detail).font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer()
+            control()
+        }
+        .padding(.horizontal, 14).padding(.vertical, 10)
+        .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
+    }
+
     @ViewBuilder private func inspectorActions(_ item: ExtensionItem) -> some View {
         switch item {
+        case .tmux:
+            enabledRow("Applies to open terminals.") { tmuxSwitch }
         case .plugin(let plugin) where catalog.installed.contains(plugin):
             VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Enabled").font(.callout.weight(.medium))
-                        Text("Loads in new zsh tabs.").font(.caption).foregroundStyle(.secondary)
-                    }
-                    Spacer()
+                enabledRow("Loads in new zsh tabs.") {
                     PluginSwitch(plugin: plugin).disabled(catalog.removing == plugin)
                 }
-                .padding(.horizontal, 14).padding(.vertical, 10)
-                .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
                 if hasUpdate(plugin) { installButton(plugin, updating: true, compact: false) }
             }
         case .plugin(let plugin):
@@ -404,6 +447,9 @@ struct ExtensionMarketplaceView: View {
 
     @ViewBuilder private func details(_ item: ExtensionItem) -> some View {
         switch item {
+        case .tmux:
+            info("Source", "bananaShell")
+            info("Features", "Mouse selection, scrollback, copy")
         case .engine(let engine):
             info("Source", "Homebrew")
             info("Used by", engine.title + " themes")
@@ -413,7 +459,7 @@ struct ExtensionMarketplaceView: View {
             }
         case .plugin(let plugin):
             let formula = catalog.formulae[plugin]
-            info("Source", formula == nil ? (plugin == .corrections ? "bananaShell" : "Installed copy") : "Homebrew")
+            info("Source", formula == nil ? (ShellPlugin.localExtensions.contains(plugin) ? "bananaShell" : "Installed copy") : "Homebrew")
             if let formula {
                 info("Version", formula.versions.stable)
                 info("License", formula.license)

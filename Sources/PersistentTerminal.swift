@@ -140,9 +140,31 @@ struct PersistentTerminal: Sendable {
     // Clients must never implicitly spawn a server attributed to the app.
     var arguments: [String] { ["-N", "-u", "-L", socketName, "-f", directory.appendingPathComponent("tmux.conf").path] }
     static func name(_ id: UUID) -> String { "banana-" + id.uuidString.lowercased() }
-    func attachment(_ id: UUID) -> [String] { arguments + ["attach-session", "-d", "-E", "-t", Self.name(id)] }
-    /// A second client (the notch terminal) that leaves the window's client attached.
-    func sharedAttachment(_ id: UUID) -> [String] { arguments + ["attach-session", "-E", "-t", Self.name(id)] }
+    private static func sessionTarget(_ id: UUID) -> String { "=" + name(id) }
+
+    /// Attach without displacing an existing window or notch client.
+    func attachment(_ id: UUID) -> [String] { arguments + ["attach-session", "-E", "-t", Self.sessionTarget(id)] }
+
+    /// Terminal overrides (alternate screen, scrolling) apply only when a client
+    /// attaches. After the tmux mode changes, replace every client with a fresh
+    /// attachment: the old one restores the outer terminal (leaving the alternate
+    /// screen) and the new one sets it up for the new mode. Each client execs the
+    /// new attachment in place, so the app's terminal views keep their process.
+    func reattachClients() {
+        guard let list = try? run(["list-clients", "-F", "#{client_name}\t#{session_name}"], allowMissingServer: true) else { return }
+        for line in list.split(separator: "\n") {
+            let fields = line.split(separator: "\t", maxSplits: 1).map(String.init)
+            guard fields.count == 2, fields[1].hasPrefix("banana-"),
+                  let id = UUID(uuidString: String(fields[1].dropFirst(7))) else { continue }
+            let attach = [executable.path] + attachment(id)
+            let command = "exec " + attach.map(Self.shellQuoted).joined(separator: " ")
+            _ = try? run(["detach-client", "-t", fields[0], "-E", command])
+        }
+    }
+
+    private static func shellQuoted(_ value: String) -> String {
+        "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
+    }
 
     private static func childEnvironment(_ source: [String: String]) -> [String: String] {
         // Xcode injects UI debugging/checker libraries into the app. Loading
@@ -379,7 +401,7 @@ struct PersistentTerminal: Sendable {
         var commands: [String] = []
         for id in live.sorted(by: { $0.uuidString < $1.uuidString }) {
             if !commands.isEmpty { commands.append(";") }
-            commands += ["kill-session", "-t", Self.name(id)]
+            commands += ["kill-session", "-t", Self.sessionTarget(id)]
         }
         do { try run(commands) }
         catch {
@@ -387,7 +409,7 @@ struct PersistentTerminal: Sendable {
             // Retry only requested sessions that still exist; never affect a neighbor.
             let remaining = Set(try panes().map(\.id)).intersection(requested)
             for id in remaining {
-                do { try run(["kill-session", "-t", Self.name(id)]) }
+                do { try run(["kill-session", "-t", Self.sessionTarget(id)]) }
                 catch {
                     if try panes().contains(where: { $0.id == id }) { throw error }
                 }

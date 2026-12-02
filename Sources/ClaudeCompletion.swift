@@ -68,24 +68,7 @@ struct IslandHeader {
     private var screenObserver: NSObjectProtocol?
     private var alertWasHovered = false
 
-    private static let registerFonts: Void = {
-        #if SWIFT_PACKAGE
-        let bundle = Bundle.module
-        #else
-        let bundle = Bundle.main
-        #endif
-        for name in ["SUITE-Medium", "SUITE-SemiBold"] {
-            if let url = bundle.url(forResource: name, withExtension: "ttf") {
-                CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
-            }
-        }
-        if let url = bundle.url(forResource: "SUITE-Bold", withExtension: "otf") {
-            CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
-        }
-    }()
-
     func show(title: String, summary: String? = nil, source: ClaudeCompletion.Source = .claude, screen: NSScreen?, open: @escaping () -> Void) {
-        _ = Self.registerFonts
         guard let screen = screen ?? NSScreen.main ?? NSScreen.screens.first else { return }
         let summary = summary?.trimmingCharacters(in: .whitespacesAndNewlines)
         queue.append(Alert(title: title, summary: summary?.isEmpty == false ? summary : nil, header: IslandHeader(source), screen: screen, open: open))
@@ -96,7 +79,6 @@ struct IslandHeader {
     /// interrupting one on screen (which returns afterwards), and stays visible.
     func showQuestion(id: String, automation: String, question: String, options: [String], screen: NSScreen?,
                       open: @escaping () -> Void, answer: @escaping (Int) -> Void) {
-        _ = Self.registerFonts
         guard !options.isEmpty, current?.id != id, !queue.contains(where: { $0.id == id }),
               let screen = screen ?? NSScreen.main ?? NSScreen.screens.first else { return }
         let alert = Alert(id: id, title: automation, summary: question, header: .automation, screen: screen,
@@ -154,10 +136,10 @@ struct IslandHeader {
         let compactWidth = notchHeight > 0 && notchWidth > 0 ? notchWidth : min(180, screen.frame.width - 16)
         let width = min(max(CompletionIslandMetrics.mediumWidth, compactWidth), screen.frame.width - 16)
         typealias M = CompletionIslandMetrics
-        let detail = M.lineHeight("SUITE-Medium", 11.5)
+        let detail = M.lineHeight(11.5, .medium)
         let detailLines = alert.summary == nil ? 1 : CompletionIslandMetrics.summaryLineLimit
-        let valueHeight = M.mediumValueHeight(lines: [max(M.lineHeight("SUITE-SemiBold", 11), M.lineHeight("SUITE-Medium", 17)),
-                                                      M.lineHeight("SUITE-Bold", 15), detail * CGFloat(detailLines)])
+        let valueHeight = M.mediumValueHeight(lines: [max(M.lineHeight(11, .semibold), M.lineHeight(17, .medium)),
+                                                      M.lineHeight(15, .bold), detail * CGFloat(detailLines)])
         panel.valueHeight = valueHeight
         panel.topInset = M.topInset(for: notchHeight)
         panel.topEdge = screen.frame.maxY
@@ -307,11 +289,10 @@ private enum CompletionIslandMetrics {
     /// Single-line height of a bundled font, so card heights are known before
     /// layout and the panel never resizes (flickers) after it appears.
     @MainActor
-    static func lineHeight(_ name: String, _ size: CGFloat) -> CGFloat {
-        let key = "\(name)-\(size)"
+    static func lineHeight(_ size: CGFloat, _ weight: SuiteFont.Weight) -> CGFloat {
+        let key = "\(weight.rawValue)-\(size)"
         if let cached = lineHeights[key] { return cached }
-        let height = NSFont(name: name, size: size)
-            .map { ceil(NSLayoutManager().defaultLineHeight(for: $0)) } ?? ceil(size * 1.25)
+        let height = ceil(NSLayoutManager().defaultLineHeight(for: SuiteFont.nsFont(size: size, weight: weight)))
         lineHeights[key] = height
         return height
     }
@@ -469,7 +450,7 @@ private struct CompletionIslandView: View {
             ForEach(Array(choices.enumerated()), id: \.offset) { index, choice in
                 Button { answer(index) } label: {
                     Text(verbatim: choice)
-                        .font(.custom("SUITE-SemiBold", size: 13))
+                        .font(SuiteFont.font(size: 13, weight: .semibold))
                         .lineLimit(1)
                         .fixedSize()
                         .padding(.horizontal, 14)
@@ -502,20 +483,20 @@ private struct CompletionAlertIslandCard: View {
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(.orange)
                 Text(verbatim: header.name)
-                    .font(.custom("SUITE-SemiBold", size: 11))
+                    .font(SuiteFont.font(size: 11, weight: .semibold))
                     .foregroundStyle(.white.opacity(0.6))
                 Spacer(minLength: 8)
                 Text(verbatim: header.status)
-                    .font(.custom("SUITE-Medium", size: 17))
+                    .font(SuiteFont.font(size: 17, weight: .medium))
                     .monospacedDigit()
                     .foregroundStyle(.orange)
             }
             Text(verbatim: title)
-                .font(.custom("SUITE-Bold", size: 15))
+                .font(SuiteFont.font(size: 15, weight: .bold))
                 .foregroundStyle(.white)
                 .lineLimit(1)
             Text(verbatim: summary ?? "Check the terminal for the result")
-                .font(.custom("SUITE-Medium", size: 11.5))
+                .font(SuiteFont.font(size: 11.5, weight: .medium))
                 .foregroundStyle(.white.opacity(0.7))
                 .lineLimit(summary == nil ? 1 : CompletionIslandMetrics.summaryLineLimit)
                 .fixedSize(horizontal: false, vertical: true)
@@ -566,7 +547,7 @@ private struct IslandTrayButton: View {
                 .font(.system(size: prominent ? 16 : 14, weight: .semibold))
             if showsTitle, let title {
                 Text(title)
-                    .font(.custom("SUITE-SemiBold", size: 12))
+                    .font(SuiteFont.font(size: 12, weight: .semibold))
                     .lineLimit(1)
                     .fixedSize()
                     .transition(.opacity.combined(with: .move(edge: .leading)))

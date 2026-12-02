@@ -179,7 +179,6 @@ enum PromptSetup {
 struct PromptSettings: View {
     let didChange: () -> Void
     let engineTools: PromptEngineTools
-    @AppStorage(PersistentTerminal.interactionKey) private var tmuxInteraction = true
     @AppStorage("restoreLastWindow") private var restoreLastWindow = true
     @AppStorage(AlertDestination.storageKey) private var alertDestination = AlertDestination.notch
     @State private var query = ""
@@ -192,13 +191,12 @@ struct PromptSettings: View {
     }
 
     private enum Section: String, CaseIterable, Identifiable {
-        case general = "General", alerts = "Alerts", terminal = "Terminal", shortcuts = "Keyboard shortcuts"
+        case general = "General", alerts = "Alerts", shortcuts = "Keyboard shortcuts"
         var id: Self { self }
         var icon: String {
             switch self {
             case .general: return "macwindow"
             case .alerts: return "bell.badge"
-            case .terminal: return "terminal"
             case .shortcuts: return "keyboard"
             }
         }
@@ -206,7 +204,6 @@ struct PromptSettings: View {
             switch self {
             case .general: return "Windows · Startup"
             case .alerts: return "Notch · Banners"
-            case .terminal: return "tmux · Extensions"
             case .shortcuts: return "Groups · Pages · Terminals"
             }
         }
@@ -215,7 +212,6 @@ struct PromptSettings: View {
             switch self {
             case .general: return "window restore size position startup launch"
             case .alerts: return "notification notch claude completion automation question banner"
-            case .terminal: return "tmux mouse scrollback oh my posh starship engine zsh autosuggestions pay-respects plugin extensions marketplace"
             case .shortcuts: return "keyboard shortcut key create select group page terminal notch"
             }
         }
@@ -235,14 +231,7 @@ struct PromptSettings: View {
         GeometryReader { geo in
             let narrow = geo.size.width < 690
             VStack(alignment: .leading, spacing: 14) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("Settings")
-                        .font(TabTypography.suite(size: NSFont.preferredFont(forTextStyle: .title1).pointSize, relativeTo: .title))
-                        .bold().kerning(-0.6)
-                    Text("Preferences · Terminal · Shortcuts")
-                        .font(TabTypography.suite(size: NSFont.preferredFont(forTextStyle: .caption1).pointSize + 1, relativeTo: .caption))
-                        .foregroundStyle(.secondary)
-                }
+                PageTitle(title: "Settings", subtitle: "Preferences · Alerts · Shortcuts")
                 HStack(alignment: .top, spacing: 16) {
                     if !narrow || !showingDetail {
                         VStack(alignment: .leading, spacing: 14) {
@@ -323,20 +312,6 @@ struct PromptSettings: View {
             alertChoices
             Text("Claude completions and automation questions appear in one place.")
                 .font(.caption).foregroundStyle(.secondary)
-        case .terminal:
-            SettingsBox {
-                SettingsRow(title: "tmux", detail: "Select, scroll back and copy with tmux. Turn off to use the native terminal.") {
-                    Toggle("Enabled", isOn: $tmuxInteraction).toggleStyle(.switch).labelsHidden().controlSize(.small)
-                        .accessibilityLabel("Enable tmux mouse and scrollback")
-                }
-                .onChange(of: tmuxInteraction) { _ in
-                    // Rewrites tmux.conf and reloads it into the running server.
-                    _ = try? PersistentTerminal()
-                }
-            }
-            Button("Open Extension Marketplace…") {
-                NSApp.sendAction(#selector(AppDelegate.showExtensionMarketplace(_:)), to: nil, from: nil)
-            }
         case .shortcuts:
             ShortcutSettings()
         }

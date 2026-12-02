@@ -7,8 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
-		AB0911070000000000000006 /* SUITE-SemiBold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = AB0911070000000000000004 /* SUITE-SemiBold.ttf */; };
-		AB0911070000000000000005 /* SUITE-Medium.ttf in Resources */ = {isa = PBXBuildFile; fileRef = AB0911070000000000000003 /* SUITE-Medium.ttf */; };
+		AB0911070000000000000006 /* SUITE-Variable.ttf in Resources */ = {isa = PBXBuildFile; fileRef = AB0911070000000000000004 /* SUITE-Variable.ttf */; };
 		AB0911070000000000000001 /* ClaudeCompletion.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0911070000000000000002 /* ClaudeCompletion.swift */; };
 		AB0911070000000000000007 /* NotchTerminal.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0911070000000000000008 /* NotchTerminal.swift */; };
 		AB0911070000000000000009 /* Updates.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB091107000000000000000A /* Updates.swift */; };
@@ -35,12 +34,13 @@
 		79EBA8E6905D0DBDDA2ACA77 /* PromptEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4221D406FAEE4F43722BB335 /* PromptEngine.swift */; };
 		7C9EC9D927E777A1F350E895 /* PromptSupport in Resources */ = {isa = PBXBuildFile; fileRef = 16A7FB76B928F481D7FA7F29 /* PromptSupport */; };
 		81D00AF45D55EF0F79BA2B78 /* Recording.swift in Sources */ = {isa = PBXBuildFile; fileRef = 821C9B4585A30278DCBF7F39 /* Recording.swift */; };
-		A5583199B15F9BFF8446FC29 /* SUITE-Bold.otf in Resources */ = {isa = PBXBuildFile; fileRef = ADF7FCDB634B1DFBCCAC45F4 /* SUITE-Bold.otf */; };
 		A9B2E723B4A6B29819DAD5D1 /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = 455628FE21F4768C4459036D /* main.swift */; };
 		AEC6C164DD8142CD6E0DC4D9 /* TabTypography.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4FCE98FE2F3CC84A404A932C /* TabTypography.swift */; };
+		AB0911070000000000000102 /* SuiteFont.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0911070000000000000101 /* SuiteFont.swift */; };
 		B1E170904920609D2CAFD836 /* TerminalSlots.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C96696E973D980EC2CA93DE /* TerminalSlots.swift */; };
 		B3E98AABB868491E61E16BC8 /* PromptSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 38F64639269C038AD14090E7 /* PromptSettings.swift */; };
 		BD9604613277912E7E73541E /* ActivityBoards.swift in Sources */ = {isa = PBXBuildFile; fileRef = E49340778ACEC3935BCD678A /* ActivityBoards.swift */; };
+		AB0911070000000000000016 /* TitleSymbol.png in Resources */ = {isa = PBXBuildFile; fileRef = AB0911070000000000000015 /* TitleSymbol.png */; };
 		BF6815554533E16533250FEF /* ProgramLogos in Resources */ = {isa = PBXBuildFile; fileRef = 20A5C9ABB7B2A8700D91E607 /* ProgramLogos */; };
 		CC8A45CEF8964924606516F2 /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = 7C492121D2D16F4A756AD521 /* AppIcon.icon */; };
 		E294D9698C3F46AAED549821 /* SUITE-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = 5E171DAEB85D41EB5A23CEBA /* SUITE-LICENSE.txt */; };
@@ -51,8 +51,7 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
-		AB0911070000000000000004 /* SUITE-SemiBold.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "SUITE-SemiBold.ttf"; sourceTree = "<group>"; };
-		AB0911070000000000000003 /* SUITE-Medium.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "SUITE-Medium.ttf"; sourceTree = "<group>"; };
+		AB0911070000000000000004 /* SUITE-Variable.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "SUITE-Variable.ttf"; sourceTree = "<group>"; };
 		AB0911070000000000000002 /* ClaudeCompletion.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClaudeCompletion.swift; sourceTree = "<group>"; };
 		AB0911070000000000000008 /* NotchTerminal.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotchTerminal.swift; sourceTree = "<group>"; };
 		AB091107000000000000000A /* Updates.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Updates.swift; sourceTree = "<group>"; };
@@ -66,12 +65,14 @@
 		DF0C60684E1746EA8B91A302 /* ThemeMarketplaceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThemeMarketplaceView.swift; sourceTree = "<group>"; };
 		DF0C60684E1746EA8B91A202 /* ThemeMarketplace.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThemeMarketplace.swift; sourceTree = "<group>"; };
 		16A7FB76B928F481D7FA7F29 /* PromptSupport */ = {isa = PBXFileReference; lastKnownFileType = folder; name = PromptSupport; path = Sources/PromptSupport; sourceTree = SOURCE_ROOT; };
+		AB0911070000000000000015 /* TitleSymbol.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = TitleSymbol.png; path = Sources/TitleSymbol.png; sourceTree = SOURCE_ROOT; };
 		20A5C9ABB7B2A8700D91E607 /* ProgramLogos */ = {isa = PBXFileReference; lastKnownFileType = folder; name = ProgramLogos; path = Sources/ProgramLogos; sourceTree = SOURCE_ROOT; };
 		38F64639269C038AD14090E7 /* PromptSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PromptSettings.swift; sourceTree = "<group>"; };
 		4221D406FAEE4F43722BB335 /* PromptEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PromptEngine.swift; sourceTree = "<group>"; };
 		455628FE21F4768C4459036D /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = main.swift; sourceTree = "<group>"; };
 		48B518189677AFA0F950D119 /* APIKeyViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = APIKeyViews.swift; sourceTree = "<group>"; };
 		4FCE98FE2F3CC84A404A932C /* TabTypography.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TabTypography.swift; sourceTree = "<group>"; };
+		AB0911070000000000000101 /* SuiteFont.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SuiteFont.swift; sourceTree = "<group>"; };
 		58C775BAD170D3D10D19DEE0 /* APIKeyStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = APIKeyStore.swift; sourceTree = "<group>"; };
 		5E171DAEB85D41EB5A23CEBA /* SUITE-LICENSE.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "SUITE-LICENSE.txt"; sourceTree = "<group>"; };
 		6524AED0E9D606DF8BDE5EA5 /* ForegroundProgram.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ForegroundProgram.swift; sourceTree = "<group>"; };
@@ -82,7 +83,6 @@
 		7C96696E973D980EC2CA93DE /* TerminalSlots.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalSlots.swift; sourceTree = "<group>"; };
 		821C9B4585A30278DCBF7F39 /* Recording.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Recording.swift; sourceTree = "<group>"; };
 		978032F271F33C53C1AE7338 /* PublicKeyPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PublicKeyPanel.swift; sourceTree = "<group>"; };
-		ADF7FCDB634B1DFBCCAC45F4 /* SUITE-Bold.otf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "SUITE-Bold.otf"; sourceTree = "<group>"; };
 		AE8ED11AD06251BB51237C85 /* Sidebars.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sidebars.swift; sourceTree = "<group>"; };
 		BE5C50900D630551A77B7FD5 /* JetBrainsMonoNLNerdFontMono-Regular.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "JetBrainsMonoNLNerdFontMono-Regular.ttf"; sourceTree = "<group>"; };
 		C9605F97674906E9AB74D446 /* AutomationTerminal.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutomationTerminal.swift; sourceTree = "<group>"; };
@@ -125,6 +125,7 @@
 				978032F271F33C53C1AE7338 /* PublicKeyPanel.swift */,
 				821C9B4585A30278DCBF7F39 /* Recording.swift */,
 				AE8ED11AD06251BB51237C85 /* Sidebars.swift */,
+				AB0911070000000000000101 /* SuiteFont.swift */,
 				4FCE98FE2F3CC84A404A932C /* TabTypography.swift */,
 				7C96696E973D980EC2CA93DE /* TerminalSlots.swift */,
 				DF0C60684E1746EA8B91A102 /* TerminalComposition.swift */,
@@ -148,6 +149,7 @@
 				7C492121D2D16F4A756AD521 /* AppIcon.icon */,
 				AB091107000000000000000E /* bananaShell.entitlements */,
 				20A5C9ABB7B2A8700D91E607 /* ProgramLogos */,
+				AB0911070000000000000015 /* TitleSymbol.png */,
 				16A7FB76B928F481D7FA7F29 /* PromptSupport */,
 				F2ED9F38FB81A54693F67356 /* BananaZstd */,
 				685B2E92EB7B84A2904B5097 /* Fonts */,
@@ -170,9 +172,7 @@
 				E72F68D9931DF67039DF2E5B /* JetBrainsMono-OFL.txt */,
 				BE5C50900D630551A77B7FD5 /* JetBrainsMonoNLNerdFontMono-Regular.ttf */,
 				729977006F3C423FAE99BD73 /* NerdFonts-LICENSE.txt */,
-				AB0911070000000000000003 /* SUITE-Medium.ttf */,
-				AB0911070000000000000004 /* SUITE-SemiBold.ttf */,
-				ADF7FCDB634B1DFBCCAC45F4 /* SUITE-Bold.otf */,
+				AB0911070000000000000004 /* SUITE-Variable.ttf */,
 				5E171DAEB85D41EB5A23CEBA /* SUITE-LICENSE.txt */,
 			);
 			name = Fonts;
@@ -256,10 +256,9 @@
 				0E73186253C549F6DD219C50 /* JetBrainsMonoNLNerdFontMono-Regular.ttf in Resources */,
 				F3C47303F7D357D34E2E3C8E /* NerdFonts-LICENSE.txt in Resources */,
 				BF6815554533E16533250FEF /* ProgramLogos in Resources */,
+				AB0911070000000000000016 /* TitleSymbol.png in Resources */,
 				7C9EC9D927E777A1F350E895 /* PromptSupport in Resources */,
-				AB0911070000000000000005 /* SUITE-Medium.ttf in Resources */,
-				AB0911070000000000000006 /* SUITE-SemiBold.ttf in Resources */,
-				A5583199B15F9BFF8446FC29 /* SUITE-Bold.otf in Resources */,
+				AB0911070000000000000006 /* SUITE-Variable.ttf in Resources */,
 				E294D9698C3F46AAED549821 /* SUITE-LICENSE.txt in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -285,6 +284,7 @@
 				3A813B2A6C185EA49D9F7F52 /* PublicKeyPanel.swift in Sources */,
 				81D00AF45D55EF0F79BA2B78 /* Recording.swift in Sources */,
 				43E62FC64A1A74E7E89C68AB /* Sidebars.swift in Sources */,
+				AB0911070000000000000102 /* SuiteFont.swift in Sources */,
 				AEC6C164DD8142CD6E0DC4D9 /* TabTypography.swift in Sources */,
 				B1E170904920609D2CAFD836 /* TerminalSlots.swift in Sources */,
 				DF0C60684E1746EA8B91A101 /* TerminalComposition.swift in Sources */,

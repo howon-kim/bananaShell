@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 780 780">
+  <defs>
+    <linearGradient id="cream" x2="0" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#fff1d2"/>
+      <stop offset="1" stop-color="#f9dfa8"/>
+    </linearGradient>
+  </defs>
+  <rect x="462" y="562" width="200" height="52" rx="23" fill="url(#cream)"/>
+</svg>

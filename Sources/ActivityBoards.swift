@@ -31,7 +31,6 @@ enum ActivityGrid: Int, Codable, CaseIterable {
         }
     }
     var capacity: Int { columns * rows }
-    var label: String { String(capacity) }
 }
 
 // Share the actual pane dimensions with the PTY before the shell prints its first prompt.

@@ -18,7 +18,7 @@ zstd_object="$out/zstddeclib.o"
 # name|sources (the check file is added automatically)|extra swiftc flags
 checks=(
   "ActivityGridChecks|Sources/ActivityBoards.swift|"
-  "ClaudeCompletionChecks|Sources/ClaudeCompletion.swift|"
+  "ClaudeCompletionChecks|Sources/ClaudeCompletion.swift Sources/SuiteFont.swift|"
   "PersistentPaneChecks|Sources/PersistentTerminal.swift|"
   "TerminalStatusPollerChecks|Sources/PersistentTerminal.swift|"
   "PromptEngineChecks|Sources/PromptEngine.swift|"
@@ -48,9 +48,17 @@ for entry in "${checks[@]}"; do
   fi
 done
 
-echo "::group::claude_completion_checks.py"
-if python3 Tests/claude_completion_checks.py; then echo "::endgroup::"; echo "PASS claude_completion_checks.py"
-else echo "::endgroup::"; echo "FAIL claude_completion_checks.py"; failed+=(claude_completion_checks.py); fi
+for check in claude_completion_checks.py xcode_quick_build_checks.py; do
+  echo "::group::$check"
+  if python3 "Tests/$check"; then
+    echo "::endgroup::"
+    echo "PASS $check"
+  else
+    echo "::endgroup::"
+    echo "FAIL $check"
+    failed+=("$check")
+  fi
+done
 
 if ((${#failed[@]})); then
   echo "Failed: ${failed[*]}"

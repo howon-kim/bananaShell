@@ -529,12 +529,7 @@ struct PublicKeyPanel: View {
             let narrow = geo.size.width < 690
             VStack(alignment: .leading, spacing: 14) {
                 HStack {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("Keys").font(TabTypography.suite(size: NSFont.preferredFont(forTextStyle: .title1).pointSize, relativeTo: .title))
-                            .bold()
-                            .kerning(-0.6)
-                        Text("SSH public keys · API keys in Keychain").font(TabTypography.suite(size: NSFont.preferredFont(forTextStyle: .caption1).pointSize + 1, relativeTo: .caption)).foregroundStyle(.secondary)
-                    }
+                    PageTitle(title: "Keys", subtitle: "SSH public keys · API keys in Keychain")
                     Spacer()
                     Menu {
                         Button("Generate SSH Key…") { editor = .ssh }

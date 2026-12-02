@@ -393,14 +393,7 @@ struct AutomationPanel: View {
             let narrow = geo.size.width < 690
             VStack(alignment: .leading, spacing: 14) {
                 HStack {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("Automations")
-                            .font(TabTypography.suite(size: NSFont.preferredFont(forTextStyle: .title1).pointSize, relativeTo: .title))
-                            .bold().kerning(-0.6)
-                        Text("Scheduled commands · Local time")
-                            .font(TabTypography.suite(size: NSFont.preferredFont(forTextStyle: .caption1).pointSize + 1, relativeTo: .caption))
-                            .foregroundStyle(.secondary)
-                    }
+                    PageTitle(title: "Automations", subtitle: "Scheduled commands · Local time")
                     Spacer()
                     Button { adding = true } label: { Label("Add Automation", systemImage: "plus") }
                         .fixedSize()

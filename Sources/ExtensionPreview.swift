@@ -26,6 +26,13 @@ struct ExtensionDemo {
             return Self(explanation: "After a command fails, enter f to review a suggested correction.",
                         action: "Enter f", before: "❯ git sttaus\ngit: 'sttaus' is not a git command.",
                         after: "❯ f\nSuggested fix   git status")
+        case ShellPlugin.xcodeBuild.id:
+            let picker = "❯ xb\n" + ink("  Run in Xcode\n\n  ❯ bananaCal      ", .mint)
+                + "iPhone 17 Pro\n    bananaShell    " + ink("My Mac\n\n", .secondary)
+            let footer = ink("  ↑↓ Move   ↵ Run   Esc Quit", .secondary)
+            return Self(explanation: "Use ↑ and ↓ to choose an open Xcode project. Press Return to run it using its active Xcode scheme and destination.",
+                        action: "Press Return", before: picker + ink("  Scheme bananaCal\n", .secondary) + footer,
+                        after: picker + ink("  Scheme bananaCal  ·  Run requested\n", .secondary) + footer)
         case "zsh-autopair":
             return Self(explanation: "Type an opening quote and the closing quote appears with the cursor between the two.",
                         action: "Type an opening quote", before: "❯ echo ▏", after: "❯ echo \"▏\"")

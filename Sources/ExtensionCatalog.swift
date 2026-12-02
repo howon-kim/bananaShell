@@ -8,6 +8,8 @@ struct ShellPlugin: Hashable, Identifiable {
     static let suggestions = Self(id: "zsh-autosuggestions")
     static let highlighting = Self(id: "zsh-syntax-highlighting")
     static let corrections = Self(id: "pay-respects")
+    static let xcodeBuild = Self(id: "xcode-quick-build")
+    static let localExtensions: Set<Self> = [.corrections, .xcodeBuild]
     static var root: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("bananaShell/Plugins", isDirectory: true)
@@ -18,6 +20,7 @@ struct ShellPlugin: Hashable, Identifiable {
         case .suggestions: return "Suggest commands from history as you type. Press → to accept."
         case .highlighting: return "Highlight commands and arguments as you type."
         case .corrections: return "Type f after a failed command to review suggested fixes."
+        case .xcodeBuild: return "Choose an open Xcode project from one terminal and press Return to run it on its selected destination."
         default: return "Zsh shell extension"
         }
     }
@@ -27,6 +30,7 @@ struct ShellPlugin: Hashable, Identifiable {
         case .suggestions: return "BANANA_AUTOSUGGESTIONS"
         case .highlighting: return "BANANA_SYNTAX_HIGHLIGHTING"
         case .corrections: return "BANANA_PAY_RESPECTS"
+        case .xcodeBuild: return "BANANA_XCODE_QUICK_BUILD"
         default: return nil
         }
     }
@@ -57,8 +61,9 @@ struct ShellPlugin: Hashable, Identifiable {
 
     static func installed(in root: URL) -> [Self] {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? []
-        return names.filter { validName($0) || $0 == corrections.id }.sorted().map(Self.init)
-            .filter { $0.installedScript(in: root) != nil }
+        return names.sorted().map(Self.init).filter {
+            (validName($0.id) || localExtensions.contains($0)) && $0.installedScript(in: root) != nil
+        }
     }
 
     // The existing pay-respects distribution is a standalone binary, separate from the zsh formulae.
@@ -115,6 +120,18 @@ private func runPluginTool(_ executable: String, _ arguments: [String]) throws {
     guard process.terminationStatus == 0 else {
         let message = String(decoding: output.suffix(1600), as: UTF8.self)
         throw NSError(domain: "ShellPlugin", code: 1, userInfo: [NSLocalizedDescriptionKey: message.isEmpty ? "Download failed. Check your connection and try again." : message])
+    }
+}
+
+private func installPluginDirectory(_ staging: URL, to folder: URL) throws {
+    let fm = FileManager.default
+    if fm.fileExists(atPath: folder.path) {
+        // Both directories are on the same volume. A failed swap leaves the old install usable.
+        guard renamex_np(staging.path, folder.path, UInt32(RENAME_SWAP)) == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+    } else {
+        try fm.moveItem(at: staging, to: folder)
     }
 }
 
@@ -274,14 +291,7 @@ struct HomebrewFormula: Codable, Equatable {
             try scriptName.write(to: staging.appendingPathComponent(".bananaShell-entry"), atomically: true, encoding: .utf8)
         }
         try digest.write(to: staging.appendingPathComponent(Self.receiptName), atomically: true, encoding: .utf8)
-        if fm.fileExists(atPath: folder.path) {
-            // Both directories are on the same volume. A failed swap leaves the old install usable.
-            guard renamex_np(staging.path, folder.path, UInt32(RENAME_SWAP)) == 0 else {
-                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
-            }
-        } else {
-            try fm.moveItem(at: staging, to: folder)
-        }
+        try installPluginDirectory(staging, to: folder)
     }
 
     static func check(_ response: URLResponse) throws {
@@ -349,6 +359,7 @@ final class PluginCatalog: ObservableObject {
     var changingInstallation: Bool { installing != nil || removing != nil }
     @Published private(set) var failure: String?
     private let cache: URL
+    private let bundledFolder: URL?
     let pluginsDirectory: URL
     private let defaults: UserDefaults
     private let session: URLSession
@@ -358,6 +369,7 @@ final class PluginCatalog: ObservableObject {
         .appendingPathComponent("bananaShell/HomebrewExtensions"), session: URLSession = .shared,
          pluginsDirectory: URL = ShellPlugin.root, defaults: UserDefaults = .standard) {
         self.cache = cache
+        self.bundledFolder = bundledFolder
         self.session = session
         self.pluginsDirectory = pluginsDirectory
         self.defaults = defaults
@@ -386,7 +398,7 @@ final class PluginCatalog: ObservableObject {
     @Published private(set) var installed: Set<ShellPlugin> = []
 
     func results(matching query: String, installedOnly: Bool = false) -> [ShellPlugin] {
-        let available = installedOnly ? installed : installed.union(formulae.keys).union([.corrections])
+        let available = installedOnly ? installed : installed.union(formulae.keys).union(ShellPlugin.localExtensions)
         return available.filter { plugin in
             let formula = formulae[plugin]
             return ExtensionIndex.matches(query, in: [plugin.id, plugin.detail, formula?.desc ?? "",
@@ -420,7 +432,17 @@ final class PluginCatalog: ObservableObject {
         failure = nil
         defer { installing = nil }
         do {
-            if plugin == .corrections {
+            if plugin == .xcodeBuild {
+                guard let source = bundledFolder?.appendingPathComponent(plugin.entryName) else {
+                    throw ExtensionError("The bundled Xcode Quick Build script is unavailable.")
+                }
+                let fm = FileManager.default
+                let staging = pluginsDirectory.appendingPathComponent(UUID().uuidString)
+                try fm.createDirectory(at: staging, withIntermediateDirectories: true)
+                defer { try? fm.removeItem(at: staging) }
+                try fm.copyItem(at: source, to: staging.appendingPathComponent(plugin.entryName))
+                try installPluginDirectory(staging, to: destination)
+            } else if plugin == .corrections {
                 try await Task.detached { try plugin.installPayRespects(to: destination) }.value
             } else if let release = formulae[plugin] {
                 try await release.install(plugin, to: destination, session: session)
@@ -434,7 +456,7 @@ final class PluginCatalog: ObservableObject {
 
     func uninstall(_ plugin: ShellPlugin) async {
         guard !changingInstallation, installed.contains(plugin),
-              ShellPlugin.validName(plugin.id) || plugin == .corrections else { return }
+              ShellPlugin.validName(plugin.id) || ShellPlugin.localExtensions.contains(plugin) else { return }
         removing = plugin
         failure = nil
         defer { removing = nil }

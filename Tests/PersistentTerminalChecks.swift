@@ -246,15 +246,28 @@ struct PersistentTerminalChecks {
             try reopened.create(id: id, slot: slot, shell: "/bin/zsh", workingDirectory: working.path,
                                 columns: 90, rows: 28, environment: env)
         }
+        _ = attach(batchA, through: reopened)
+        _ = attach(batchB, through: reopened)
+        let otherWindow = attach(neighbor, through: reopened)
+        func attachedClients() throws -> [String] {
+            try reopened.run(["list-clients", "-F", "#{session_name}\t#{client_pid}"])
+                .split(separator: "\n").map(String.init).sorted()
+        }
+        try wait("Both windows did not attach") { try attachedClients().count == 3 }
+        _ = attach(neighbor, through: reopened)
+        try wait("A second view displaced the other window's client") { try attachedClients().count == 4 }
+        let survivingClients = try attachedClients().filter { $0.hasPrefix(PersistentTerminal.name(neighbor) + "\t") }
         let neighborPID = try reopened.panes().first(where: { $0.id == neighbor })!.pid
         try reopened.kill([batchA, batchB, batchA, UUID()])
         let survivors = try reopened.panes()
         try check(survivors.count == 1 && survivors[0].id == neighbor && survivors[0].pid == neighborPID,
-                  "Group batch close affected a neighboring session or left a requested session running")
+                  "Window batch close affected a neighboring session or left a requested session running")
+        try wait("Window batch close detached another window's clients") { try attachedClients() == survivingClients }
+        try checkBackspace(otherWindow, in: neighbor)
         try reopened.kill([])
         try check(reopened.panes().count == 1, "An empty batch affected a running session")
         try reopened.kill([neighbor])
         try check(reopened.panes().isEmpty, "Last batch session was not closed")
-        print("PASS: independent service, detach/reconnect, PIDs, output, SSH-compatible TERM, Backspace input and display, AI scrollback hold and resume, full-screen state, resizing, isolated terminal/group batch close and final shell exit.")
+        print("PASS: independent service, detach/reconnect, PIDs, output, SSH-compatible TERM, Backspace input and display, AI scrollback hold and resume, full-screen state, resizing, isolated terminal/window batch close and final shell exit.")
     }
 }

@@ -220,7 +220,7 @@ struct NotchTerminalGroup: Equatable, Identifiable {
         surface.addSubview(terminal)
         self.terminal = terminal
         model.current = target.id
-        terminal.startProcess(executable: server.executable.path, args: server.sharedAttachment(target.id),
+        terminal.startProcess(executable: server.executable.path, args: server.attachment(target.id),
                               environment: Terminal.getEnvironmentVariables(),
                               currentDirectory: FileManager.default.homeDirectoryForCurrentUser.path)
         panel.makeFirstResponder(terminal)
@@ -353,7 +353,7 @@ private struct NotchTerminalHeader: View {
                             if selected, let current { terminals(current); divider }
                         }
                     } else if let current {
-                        Text(verbatim: current.title).font(.system(size: 12, weight: .semibold)).foregroundStyle(.white.opacity(0.55))
+                        Text(verbatim: current.title).font(TabTypography.tabTitleSelected).foregroundStyle(.white.opacity(0.55))
                             .lineLimit(1).fixedSize().padding(.trailing, 2)
                         terminals(current)
                     }
@@ -392,9 +392,9 @@ private struct NotchTerminalHeader: View {
         Button(action: action) {
             HStack(spacing: 5) {
                 if bold { Image(systemName: "folder").font(.system(size: 10)) }
-                Text(verbatim: title).font(.system(size: 12, weight: selected || bold ? .semibold : .regular)).lineLimit(1)
+                Text(verbatim: title).font(TabTypography.tabTitle(selected: selected || bold)).lineLimit(1)
                 if let shortcut {
-                    Text(verbatim: shortcut).font(.system(size: 11)).foregroundStyle(.white.opacity(0.45))
+                    Text(verbatim: shortcut).font(TabTypography.tabShortcut).foregroundStyle(.white.opacity(0.45))
                 }
             }
             .foregroundStyle(.white.opacity(dimmed ? 0.35 : selected ? 1 : 0.7))

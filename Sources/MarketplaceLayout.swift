@@ -29,10 +29,7 @@ struct MarketplaceHeader<Actions: View>: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(.system(size: 26, weight: .bold))
-                Text(subtitle).font(.callout).foregroundStyle(.secondary)
-            }
+            PageTitle(title: title, subtitle: subtitle)
             Spacer(minLength: 12)
             actions()
         }

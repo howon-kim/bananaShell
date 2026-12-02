@@ -106,8 +106,8 @@ struct TabActivity: Identifiable, Equatable {
         return path
     }
 
-    func titleLabel(weight: Font.Weight) -> Text {
-        guard let path = titlePath else { return Text(verbatim: name).font(.system(size: 12, weight: weight)) }
+    func titleLabel(selected: Bool) -> Text {
+        guard let path = titlePath else { return Text(verbatim: name).font(TabTypography.tabTitle(selected: selected)) }
         let component = path.split(separator: "/").last.map(String.init) ?? "/"
         return Text(verbatim: component).font(TabTypography.path(size: 12))
     }
@@ -182,7 +182,7 @@ enum GridTabKind {
 private struct TabShortcutLabel: View {
     let keys: String
     var body: some View {
-        Text(verbatim: keys).font(TabTypography.suite(size: 11, relativeTo: .caption))
+        Text(verbatim: keys).font(TabTypography.tabShortcut)
             .foregroundStyle(.secondary).fixedSize()
     }
 }
@@ -209,6 +209,11 @@ final class WorkspaceState: ObservableObject {
     }
     @Published var activityTerminal: Int?
     @Published var selected: WorkspaceTab = .keys
+    /// The terminal bar stays out of the way until the pointer is on a group
+    /// name, on the bar itself, or a tab is being dragged.
+    @Published var hoveredGroupTab: Int?
+    @Published var hoveringTerminalBar = false
+    @Published var draggingWorkspaceItem = false
     var displayedGrid: ActivityGrid? {
         switch selected {
         case .shell: return .single
@@ -324,10 +329,10 @@ private final class TabDragPreview {
         let originalFrame = source.window?.convertToScreen(source.convert(source.bounds, to: nil)) ?? .zero
         let face = HStack(spacing: 7) {
             Image(systemName: icon).font(.system(size: 13, weight: .medium)).foregroundStyle(sessionAccent)
-            Text(verbatim: title).font(TabTypography.favoriteLabel).lineLimit(1).truncationMode(.tail)
+            Text(verbatim: title).font(TabTypography.tabTitleSelected).lineLimit(1).truncationMode(.tail)
                 .frame(maxWidth: 180, alignment: .leading)
             if count > 1 {
-                Text(verbatim: String(count)).font(TabTypography.suite(size: 10, relativeTo: .caption2))
+                Text(verbatim: String(count)).font(TabTypography.tabBadge)
                     .monospacedDigit().padding(.horizontal, 5).padding(.vertical, 2)
                     .background(.white.opacity(0.10), in: Capsule())
             }
@@ -378,16 +383,34 @@ private final class TabDragPreview {
     func discard() { panel.orderOut(nil) }
 }
 
-private extension View {
-    func tabFace(selected: Bool, cornerRadius: CGFloat = SurfaceRadius.tab) -> some View {
+/// The one look for every tab in the bar: a filled face when selected, a lighter one on hover.
+private struct TabFace: ViewModifier {
+    let selected: Bool
+    let cornerRadius: CGFloat
+    @Environment(\.isEnabled) private var isEnabled
+    @State private var hovered = false
+
+    func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        return self
-            .foregroundStyle(selected ? Color.white : Color(white: 0.70))
-            .background(selected ? Color.white.opacity(0.12) : .clear, in: shape)
-            .overlay(shape.strokeBorder(selected ? Color.white.opacity(0.11) : .clear)
-                .allowsHitTesting(false))
+        let fill = selected ? 0.12 : hovered && isEnabled ? 0.07 : 0
+        return content
+            .foregroundStyle(selected ? Color.primary : Color.primary.opacity(0.7))
+            .background(Color.primary.opacity(fill), in: shape)
+            .overlay(shape.strokeBorder(Color.primary.opacity(selected ? 0.11 : 0)).allowsHitTesting(false))
+            .contentShape(shape)
+            .onHover { hovered = $0 }
+            .animation(TabMotion.hover, value: hovered)
     }
 }
+
+private extension View {
+    func tabFace(selected: Bool, cornerRadius: CGFloat = SurfaceRadius.tab) -> some View {
+        modifier(TabFace(selected: selected, cornerRadius: cornerRadius))
+    }
+}
+
+/// The app icon's symbol (the peel prompt and cursor), for the title bar.
+private let appSymbol: NSImage? = Bundle.main.image(forResource: "TitleSymbol")
 
 struct FavoriteTabs: View {
     @ObservedObject private var drag = WorkspaceTabDrag.shared
@@ -399,13 +422,15 @@ struct FavoriteTabs: View {
     var receiveDrop: (WorkspaceDragPayload, Int) -> Bool = { _, _ in false }
     var receiveGroup: (WorkspaceGroupDragPayload) -> Bool = { _ in false }
     var closeGroup: (Int) -> Void = { _ in }
-    private let badgeRadius = SurfaceRadius.tile
+    var focusTerminal: (Int) -> Void = { _ in }
+    var createTerminal: () -> Void = {}
+    private let badgeRadius = SurfaceRadius.tab
     @Namespace private var insertionMotion
 
     private func tabBadge(_ icon: String, title: String?, selected: Bool) -> some View {
         HStack(spacing: 5) {
             Image(systemName: icon)
-            if let title { Text(verbatim: title).font(TabTypography.favoriteLabel).lineLimit(1) }
+            if let title { Text(verbatim: title).font(TabTypography.tabTitle(selected: selected)).lineLimit(1) }
         }
         .padding(.horizontal, title == nil ? 0 : 8)
         .frame(minWidth: 30, maxWidth: title == nil ? 30 : 148)
@@ -417,7 +442,7 @@ struct FavoriteTabs: View {
     private func favorite(_ tab: WorkspaceTab, _ icon: String, _ label: String) -> some View {
         Button { select(tab) } label: {
             tabBadge(icon, title: nil, selected: state.selected == tab)
-        }.buttonStyle(HoverButtonStyle(cornerRadius: badgeRadius))
+        }.buttonStyle(.plain)
          .help(label).accessibilityLabel(label)
          .accessibilityAddTraits(state.selected == tab ? .isSelected : [])
     }
@@ -440,7 +465,11 @@ struct FavoriteTabs: View {
             let showDirectory = geometry.size.width >= 680 && !state.titleDirectory.isEmpty
             HStack(spacing: 5) {
                 if showName || showDirectory {
-                    if showName { Text("bananaShell").font(Font(terminalFont(size: NSFont.systemFontSize))) }
+                    if showName, let symbol = appSymbol {
+                        Image(nsImage: symbol).resizable().interpolation(.high).scaledToFit()
+                            .frame(height: 15).padding(.horizontal, 3)
+                            .accessibilityLabel("bananaShell")
+                    }
                     if showDirectory {
                         Text(verbatim: state.titleDirectory).font(TabTypography.path(size: NSFont.systemFontSize)).foregroundStyle(.secondary)
                             .lineLimit(1).truncationMode(.middle).frame(maxWidth: 160, alignment: .leading)
@@ -464,6 +493,28 @@ struct FavoriteTabs: View {
         }
     }
 
+    /// One number per page, right of the group name; the shown page is marked.
+    private func pageNumbers(_ board: ActivityBoard, inSelectedGroup: Bool) -> some View {
+        HStack(spacing: 0) {
+            ForEach(0..<board.pageCount, id: \.self) { page in
+                let current = page == board.page
+                Button {
+                    showBoard(board.id)
+                    state.activityBoards.setPage(page)
+                } label: {
+                    TabActionBox(selected: current && inSelectedGroup, width: 20) {
+                        Text(verbatim: String(page + 1)).font(TabTypography.tabBadge).monospacedDigit()
+                            .foregroundStyle(current && inSelectedGroup ? Color.black.opacity(0.86) : current ? .primary : .secondary)
+                    }
+                }
+                .buttonStyle(.plain)
+                .help("Page \(page + 1) of \(board.pageCount)")
+                .accessibilityLabel("Page \(page + 1) of \(board.pageCount)")
+                .accessibilityAddTraits(current ? .isSelected : [])
+            }
+        }.padding(.trailing, 2)
+    }
+
     private func closeBoard(_ id: Int) {
         guard let board = state.activityBoards.boards.first(where: { $0.id == id }) else { return }
         if board.slots.isEmpty { closeGroup(id) }
@@ -479,7 +530,7 @@ struct FavoriteTabs: View {
                             let selected = state.selected.showsTerminals && state.activityBoards.selected == board.id
                             let droppingAfter = state.activityBoards.boards.firstIndex(where: { $0.id == drag.groupPayload?.sourceGroup }).map { $0 < index } ?? false
                             HStack(spacing: 0) {
-                                Text(verbatim: board.title).font(TabTypography.favoriteLabel).lineLimit(1)
+                                Text(verbatim: board.title).font(TabTypography.tabTitle(selected: selected)).lineLimit(1)
                                     .padding(.leading, 10).padding(.trailing, 4).frame(maxWidth: 200).frame(height: WorkspaceTabMetrics.height)
                                     .fixedSize(horizontal: true, vertical: false)
                                     .contentShape(Rectangle())
@@ -501,15 +552,29 @@ struct FavoriteTabs: View {
                                     .accessibilityAddTraits(.isButton)
                                     .accessibilityAddTraits(selected ? .isSelected : [])
                                     .accessibilityAction { showBoard(board.id) }
+                                if board.grid != .single && board.pageCount > 1 {
+                                    pageNumbers(board, inSelectedGroup: selected).padding(.leading, 6)
+                                }
+                                // Inside the tab, left of its close button, while hovered.
+                                if selected && state.hoveredGroupTab == board.id {
+                                    GroupTerminalControls(state: state, focusTerminal: focusTerminal, create: createTerminal)
+                                        .padding(.trailing, 2)
+                                        .transition(.opacity)
+                                }
                                 Button { closeBoard(board.id) } label: {
-                                    TabActionIcon()
+                                    TabActionIcon(glyph: 8)
                                 }.buttonStyle(.plain)
                                 .help("Close group and all its terminals")
                                 .accessibilityLabel("Close group " + board.title)
                             }
                             .tabFace(selected: selected)
+                            .onHover { inside in
+                                withAnimation(.easeOut(duration: 0.12)) {
+                                    if inside { state.hoveredGroupTab = board.id }
+                                    else if state.hoveredGroupTab == board.id { state.hoveredGroupTab = nil }
+                                }
+                            }
                             .modifier(TabDragSource(lifted: drag.groupPayload == WorkspaceGroupDragPayload(sourceWindow: state.id, sourceGroup: board.id)))
-                            .modifier(ControlHover(cornerRadius: SurfaceRadius.tab))
                             .overlay(RoundedRectangle(cornerRadius: SurfaceRadius.tab).strokeBorder(
                                 drag.target == .group(state.id, board.id) ? sessionAccent : .clear, lineWidth: 2)
                                 .allowsHitTesting(false))
@@ -911,10 +976,10 @@ private struct GridLayoutIcon: Shape {
 
 struct TerminalToolbar: View {
     @ObservedObject private var navigationKeys = NavigationKeys.shared
+    @ObservedObject private var drag = WorkspaceTabDrag.shared
     @ObservedObject var state: WorkspaceState
     let select: (WorkspaceTab) -> Void
     let focusTerminal: (Int) -> Void
-    let create: () -> Void
     let close: (Int) -> Void
     let move: (Int, Int) -> Void
     var receivePage: (WorkspaceDragPayload, Int, Int) -> Bool = { _, _, _ in false }
@@ -923,46 +988,57 @@ struct TerminalToolbar: View {
     var body: some View {
         if state.selected.showsTerminals {
             terminalRow.buttonStyle(HoverButtonStyle()).background(Color(nsColor: state.tabColor))
+                .onHover { state.hoveringTerminalBar = $0 }
+                .onChange(of: drag.payload != nil || drag.groupPayload != nil) { state.draggingWorkspaceItem = $0 }
         }
     }
 
     private var terminalRow: some View {
         HStack(spacing: 6) {
             TerminalTabStrip(state: state, select: select, focusTerminal: focusTerminal, close: close, move: move, receivePage: receivePage, receiveTerminal: receiveTerminal)
-            Button(action: create) { Image(systemName: "plus").frame(width: 24, height: 26) }
-                .help("New terminal").accessibilityLabel("New terminal")
+        }.padding(.horizontal, 10).frame(height: 36)
+    }
+}
+
+/// New terminal and layout choices for the current group, shown beside its
+/// name in the title bar while the pointer is on the group.
+struct GroupTerminalControls: View {
+    @ObservedObject var state: WorkspaceState
+    let focusTerminal: (Int) -> Void
+    let create: () -> Void
+
+    var body: some View {
+        HStack(spacing: 0) {
             // Also shown while one terminal is expanded: picking a layout returns
             // to the grid with that terminal in view and focused.
             if let displayedGrid = state.displayedGrid {
-                HStack(spacing: 2) {
-                    ForEach(ActivityGrid.allCases, id: \.self) { grid in
-                        let selected = grid == displayedGrid
-                        Button {
-                            if case .shell(let id) = state.selected {
-                                state.activityBoards.setGrid(grid, keeping: state.tab(id: id)?.shortcutSlot)
-                                focusTerminal(id)
-                            } else {
-                                let slot = state.activityTerminal.flatMap { state.tab(id: $0) }?.shortcutSlot
-                                state.activityBoards.setGrid(grid, keeping: slot)
-                            }
-                        } label: {
-                            HStack(spacing: 5) {
-                                GridLayoutIcon(columns: grid.columns, rows: grid.rows).frame(width: 14, height: 14)
-                                    .accessibilityHidden(true)
-                                Text(grid.label).font(TabTypography.suite(size: 12, relativeTo: .callout))
-                            }.frame(maxWidth: .infinity).frame(height: 22)
-                                .foregroundStyle(selected ? Color.black.opacity(0.86) : .primary)
-                                .background(selected ? sessionAccent : .clear, in: RoundedRectangle(cornerRadius: SurfaceRadius.control))
-                                .contentShape(Rectangle())
+                ForEach(ActivityGrid.allCases, id: \.self) { grid in
+                    let selected = grid == displayedGrid
+                    Button {
+                        if case .shell(let id) = state.selected {
+                            state.activityBoards.setGrid(grid, keeping: state.tab(id: id)?.shortcutSlot)
+                            focusTerminal(id)
+                        } else {
+                            let slot = state.activityTerminal.flatMap { state.tab(id: $0) }?.shortcutSlot
+                            state.activityBoards.setGrid(grid, keeping: slot)
                         }
-                        .help("Show \(grid.capacity) \(grid == .single ? "terminal" : "terminals")")
-                        .accessibilityLabel("Show \(grid.capacity) \(grid == .single ? "terminal" : "terminals")")
-                        .accessibilityAddTraits(selected ? .isSelected : [])
+                    } label: {
+                        TabActionBox(selected: selected) {
+                            GridLayoutIcon(columns: grid.columns, rows: grid.rows).frame(width: 11, height: 11)
+                                .foregroundStyle(selected ? Color.black.opacity(0.86) : .primary)
+                                .accessibilityHidden(true)
+                        }
                     }
-                }.padding(2).frame(width: CGFloat(ActivityGrid.allCases.count) * 48 + 4)
-                 .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: SurfaceRadius.tab))
+                    .buttonStyle(.plain)
+                    .help("Show \(grid.capacity) \(grid == .single ? "terminal" : "terminals")")
+                    .accessibilityLabel("Show \(grid.capacity) \(grid == .single ? "terminal" : "terminals")")
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                }
             }
-        }.padding(.horizontal, 10).frame(height: 36)
+            Button(action: create) { TabActionIcon(symbol: "plus", glyph: 8) }
+                .buttonStyle(.plain)
+                .help("New terminal").accessibilityLabel("New terminal")
+        }.fixedSize()
     }
 }
 
@@ -1094,10 +1170,10 @@ private struct TerminalTabStrip: View {
             HStack(spacing: 6) {
                     Capsule().fill(active ? sessionAccent : Color.secondary.opacity(0.55))
                         .frame(width: 3, height: active ? 14 : 8)
-                    Text("Page \(page + 1)").font(TabTypography.favoriteLabel).monospacedDigit()
+                    Text("Page \(page + 1)").font(TabTypography.tabTitle(selected: active)).monospacedDigit()
                     if !active {
                         Text(verbatim: String(terminalCount))
-                            .font(TabTypography.suite(size: 10, relativeTo: .caption2)).monospacedDigit()
+                            .font(TabTypography.tabBadge).monospacedDigit()
                             .padding(.horizontal, 4).frame(minWidth: 16, minHeight: 16)
                             .background(Color.primary.opacity(0.10), in: Capsule())
                     }
@@ -1106,7 +1182,6 @@ private struct TerminalTabStrip: View {
                     }
                 }
                 .fixedSize().padding(.leading, 10).padding(.trailing, 4).frame(height: WorkspaceTabMetrics.height)
-                .foregroundStyle(active ? sessionAccent : Color.primary.opacity(0.8))
                 .contentShape(Rectangle())
             .overlay {
                 WorkspaceItemDragArea(title: "Page \(page + 1)", payload: WorkspaceDragPayload(
@@ -1135,7 +1210,7 @@ private struct TerminalTabStrip: View {
             .help("Close page and its terminals")
             .accessibilityLabel("Close page \(page + 1)")
         }
-        .contentShape(Rectangle())
+        .tabFace(selected: active)
         .background { IslandButtonHoverTracker { track(item, inside: $0) } }
         .modifier(TabDragSource(lifted: drag.payload?.isPage == true && sourcePage == page))
         .overlay(alignment: .trailing) {
@@ -1155,11 +1230,11 @@ private struct TerminalTabStrip: View {
                         .font(.system(size: 12))
                         .foregroundStyle(selected ? sessionAccent : Color.secondary)
                         .accessibilityHidden(true)
-                    tab.titleLabel(weight: .medium)
+                    tab.titleLabel(selected: selected)
                         .frame(maxWidth: 150, alignment: .leading)
                         .fixedSize(horizontal: true, vertical: false)
                     if let shortcutIndex, ShellTabShortcuts.keys.indices.contains(shortcutIndex) {
-                        TabShortcutLabel(keys: navigationKeys.modifier(.terminal).symbol + ShellTabShortcuts.keys[shortcutIndex]).opacity(0.8)
+                        TabShortcutLabel(keys: navigationKeys.modifier(.terminal).symbol + ShellTabShortcuts.keys[shortcutIndex])
                     }
                 }
                 .lineLimit(1).padding(.leading, 8).padding(.trailing, 2).frame(height: WorkspaceTabMetrics.height)
@@ -1185,7 +1260,6 @@ private struct TerminalTabStrip: View {
                 .help("Close tab").accessibilityLabel("Close tab")
         }.tabFace(selected: selected)
          .background { IslandButtonHoverTracker { track(item, inside: $0) } }
-         .modifier(ControlHover(cornerRadius: SurfaceRadius.tab))
          .modifier(TabDragSource(lifted: draggedSlots.contains(tab.shortcutSlot)))
          .overlay(RoundedRectangle(cornerRadius: SurfaceRadius.tab).strokeBorder(
             drag.target == .terminal(state.id, board.id, tab.shortcutSlot) ? sessionAccent : .clear, lineWidth: 1.5)
@@ -1342,7 +1416,7 @@ struct ActivityPanel: View {
                 tab.icon(fallback: "terminal", size: 14)
                     .foregroundStyle(tab.busy ? sessionAccent : .secondary)
             }
-            tab.titleLabel(weight: .semibold).lineLimit(1)
+            tab.titleLabel(selected: true).lineLimit(1)
             if width >= 390 {
                 Text(verbatim: tab.directory).font(TabTypography.path(size: NSFont.preferredFont(forTextStyle: .caption1).pointSize)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
             }
@@ -1499,16 +1573,37 @@ private struct TabActionIcon: View {
     var width: CGFloat = 22
     var height: CGFloat = WorkspaceTabMetrics.height
     var font: Font = .caption2
+    /// Draws the symbol into a square of this side instead of at the font's
+    /// size, so different symbols beside each other look the same size.
+    var glyph: CGFloat?
+
+    var body: some View {
+        TabActionBox(width: width, height: height) {
+            if let glyph {
+                Image(systemName: symbol).resizable().scaledToFit().fontWeight(.semibold).frame(width: glyph, height: glyph)
+            } else {
+                Image(systemName: symbol).font(font)
+            }
+        }
+    }
+}
+
+/// The small rounded hover box of a tab's close button, shared by the other
+/// controls inside a tab so they all highlight at the same size.
+private struct TabActionBox<Content: View>: View {
+    var selected = false
+    var width: CGFloat = 22
+    var height: CGFloat = WorkspaceTabMetrics.height
+    @ViewBuilder let content: () -> Content
     @Environment(\.isEnabled) private var isEnabled
     @State private var hovered = false
 
     var body: some View {
-        Image(systemName: symbol)
-            .font(font)
+        content()
             .frame(width: 18, height: 18)
             .background {
                 RoundedRectangle(cornerRadius: 4)
-                    .fill(Color.primary.opacity(hovered && isEnabled ? 0.36 : 0))
+                    .fill(selected ? sessionAccent : Color.primary.opacity(hovered && isEnabled ? 0.13 : 0))
             }
             .frame(width: width, height: height)
             .contentShape(Rectangle())

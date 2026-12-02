@@ -174,6 +174,7 @@ private final class Session {
     var title: String
     var directory = FileManager.default.currentDirectoryPath
     var hasReportedDirectory = false
+    var lastReconnect: TimeInterval?
     init(_ id: Int, _ view: LocalProcessTerminalView, _ title: String, shortcutSlot: Int, persistentID: UUID) {
         self.persistentID = persistentID
         self.id = id; self.view = view; self.title = title; self.shortcutSlot = shortcutSlot
@@ -237,7 +238,9 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
     private var sessions: [Session] = []
     private let workspace = WorkspaceState()
     private let body = WorkspaceContentView()
-    private var tabBarHeight: NSLayoutConstraint!
+    private weak var terminalBar: NSView?
+    private var terminalBarWatch: AnyCancellable?
+    private var terminalBarHide: DispatchWorkItem?
     private let navigationItem = NSToolbarItem.Identifier("bananaShell.navigation")
     private var window: ShellWindow!
     private lazy var keys = themedHost(rootView: PublicKeyPanel())
@@ -386,10 +389,7 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
         window.contentMinSize = NSSize(width: 440, height: 200)
         let bar = themedHost(rootView: TerminalToolbar(state: workspace, select: { [weak self] in self?.select($0) },
             focusTerminal: { [weak self] in self?.focusTerminalInGrid($0) },
-            create: { [weak self] in
-                guard let self else { return }
-                self.createTerminalTab(selecting: self.workspace.selected != .activity)
-            }, close: { [weak self] in self?.removeShell($0) },
+            close: { [weak self] in self?.removeShell($0) },
             move: { [weak self] in self?.moveShell($0, to: $1) },
             receivePage: { [weak self] payload, group, page in
                 guard let self else { return false }
@@ -404,16 +404,56 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
         bar.sizingOptions = []
         window.contentView = root
         let contentGuide = window.contentLayoutGuide as! NSLayoutGuide
-        for view in [bar as NSView, body] {
+        // The bar floats over the top of the content, so showing it on hover
+        // never resizes the terminals underneath.
+        for view in [body, bar as NSView] {
             root.addSubview(view)
             view.translatesAutoresizingMaskIntoConstraints = false
             NSLayoutConstraint.activate([view.leadingAnchor.constraint(equalTo: root.leadingAnchor),
                                          view.trailingAnchor.constraint(equalTo: root.trailingAnchor)])
         }
-        tabBarHeight = bar.heightAnchor.constraint(equalToConstant: 0)
-        NSLayoutConstraint.activate([bar.topAnchor.constraint(equalTo: contentGuide.topAnchor), tabBarHeight,
-                                     body.topAnchor.constraint(equalTo: bar.bottomAnchor), body.bottomAnchor.constraint(equalTo: root.bottomAnchor)])
+        NSLayoutConstraint.activate([bar.topAnchor.constraint(equalTo: contentGuide.topAnchor), bar.heightAnchor.constraint(equalToConstant: 36),
+                                     body.topAnchor.constraint(equalTo: contentGuide.topAnchor), body.bottomAnchor.constraint(equalTo: root.bottomAnchor)])
+        terminalBar = bar
+        bar.isHidden = true
+        terminalBarWatch = workspace.$hoveredGroupTab.map { $0 != nil }
+            .combineLatest(workspace.$hoveringTerminalBar, workspace.$draggingWorkspaceItem, workspace.$selected)
+            .map { group, bar, dragging, selected in selected.showsTerminals && (group || bar || dragging) }
+            .removeDuplicates()
+            .sink { [weak self] reveal in self?.revealTerminalBar(reveal) }
         window.center()
+    }
+
+    /// Shows the terminal bar at once; hides it after a short grace period, so
+    /// the pointer can travel from a group name down onto the bar.
+    private func revealTerminalBar(_ reveal: Bool) {
+        terminalBarHide?.cancel()
+        terminalBarHide = nil
+        guard let bar = terminalBar else { return }
+        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        if reveal {
+            guard bar.isHidden || bar.alphaValue < 1 else { return }
+            if bar.isHidden { bar.alphaValue = 0; bar.isHidden = false }
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = reduceMotion ? 0 : 0.12
+                bar.animator().alphaValue = 1
+            }
+            return
+        }
+        let hide = DispatchWorkItem { [weak self, weak bar] in
+            guard let bar else { return }
+            NSAnimationContext.runAnimationGroup({ context in
+                context.duration = reduceMotion ? 0 : 0.15
+                bar.animator().alphaValue = 0
+            }, completionHandler: {
+                // Hidden, the bar neither catches clicks nor hovers over the terminal.
+                guard self?.terminalBarHide == nil, bar.alphaValue == 0 else { return }
+                bar.isHidden = true
+            })
+            self?.terminalBarHide = nil
+        }
+        terminalBarHide = hide
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: hide)
     }
 
     func show() {
@@ -527,7 +567,12 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
             }, receiveGroup: { [weak self] payload in
                 guard let self else { return false }
                 return self.owner?.moveGroup(payload, to: self) ?? false
-            }, closeGroup: { [weak self] id in self?.closeGroup(id) }))
+            }, closeGroup: { [weak self] id in self?.closeGroup(id) },
+            focusTerminal: { [weak self] in self?.focusTerminalInGrid($0) },
+            createTerminal: { [weak self] in
+                guard let self else { return }
+                self.createTerminalTab(selecting: self.workspace.selected != .activity)
+            }))
         host.sizingOptions = []
         host.widthAnchor.constraint(greaterThanOrEqualToConstant: 220).isActive = true
         host.heightAnchor.constraint(equalToConstant: WorkspaceTabMetrics.height).isActive = true
@@ -585,7 +630,7 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
 
     func detachTerminals() {
         guard openedWorkspace else { return }
-        saveWindow()
+        openedWorkspace = false
         // These are tmux clients, not the shells owned by the server.
         window.makeFirstResponder(nil)
         for session in sessions {
@@ -594,7 +639,6 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
             session.view.terminate()
         }
         sessions.removeAll()
-        openedWorkspace = false
         // A closed window retains only its saved layout, not a terminal view's
         // potentially large screen/scrollback buffer through its content host.
         body.show(NSView(), inset: 0)
@@ -626,9 +670,7 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
             removeClosedShell(session.id, closingWindowWhenEmpty: false, refreshing: false)
         }
         if workspace.activityBoards.boards.count == 1 {
-            owner?.discard(self)
             window.close()
-            owner?.saveWindows()
             return
         }
         workspace.activityBoards.close(id)
@@ -667,10 +709,7 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
             destination.select(.activity)
             destination.refresh()
             destination.show()
-            if closesSource {
-                owner.discard(self)
-                window.close()
-            }
+            if closesSource { window.close() }
         }
     }
 
@@ -708,10 +747,7 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
         destination.select(.activity)
         destination.saveWindow()
         destination.show()
-        if closesSource {
-            owner?.discard(self)
-            window.close()
-        }
+        if closesSource { window.close() }
         return true
     }
 
@@ -727,6 +763,7 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
             replacement.directory = session.directory
             replacement.hasReportedDirectory = session.hasReportedDirectory
             replacement.pane = session.pane
+            replacement.lastReconnect = session.lastReconnect
             replacement.view.processDelegate = self
             received.append(replacement)
             if slot != session.shortcutSlot {
@@ -853,11 +890,15 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
                 inCopyMode: { server.inCopyMode(persistentID) },
                 diagnostics: { server.diagnostics(persistentID) })
             if selecting { select(.shell(serial)) }
-            terminal.startProcess(executable: server.executable.path, args: server.attachment(session.persistentID),
-                                  environment: Terminal.getEnvironmentVariables(), currentDirectory: FileManager.default.homeDirectoryForCurrentUser.path)
+            attach(session, to: server)
         } catch { showTerminalError(error); return }
         refresh()
         if !restoringWorkspace { owner?.requestTerminalStatus() }
+    }
+
+    private func attach(_ session: Session, to server: PersistentTerminal) {
+        session.view.startProcess(executable: server.executable.path, args: server.attachment(session.persistentID),
+                                  environment: Terminal.getEnvironmentVariables(), currentDirectory: FileManager.default.homeDirectoryForCurrentUser.path)
     }
 
     private func focusTerminalInGrid(_ id: Int) {
@@ -893,7 +934,6 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
         }
         workspace.tabColor = (view as? LocalProcessTerminalView)?.nativeBackgroundColor ?? workspace.tabColor
         window.backgroundColor = workspace.tabColor
-        tabBarHeight.constant = tab.showsTerminals ? 36 : 0
         workspace.selected = tab
         if tab == .activity { refresh() }
         window.contentView?.layoutSubtreeIfNeeded()
@@ -922,10 +962,7 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
         if sessions.isEmpty {
             lastShell = nil
             if closingWindowWhenEmpty {
-                saveWindow()
-                owner?.discard(self)
                 window.close()
-                owner?.saveWindows()
             } else if refreshing {
                 if case .shell = workspace.selected { select(.activity) }
                 refresh()
@@ -944,8 +981,21 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
     }
 
     @objc func closeTab(_ sender: Any?) {
-        if case let .shell(id) = workspace.selected { removeShell(id) }
-        else if let lastShell { select(.shell(lastShell)) }
+        switch workspace.selected {
+        case .shell(let id):
+            removeShell(id)
+        case .activity:
+            let slots = workspace.activityBoards.current.visibleSlots
+            if let id = workspace.activityTerminal,
+               sessions.contains(where: { $0.id == id && slots.contains($0.shortcutSlot) }) {
+                removeShell(id)
+            } else if slots.count == 1, let slot = slots.first,
+                      let session = sessions.first(where: { $0.shortcutSlot == slot }) {
+                removeShell(session.id)
+            }
+        default:
+            if let lastShell { select(.shell(lastShell)) }
+        }
     }
 
     private func moveShell(_ sourceID: Int, to targetID: Int) {
@@ -997,11 +1047,8 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
     // Closing a window by hand ends its terminals, so it is not restored on the
     // next launch. Quitting the app keeps every window and terminal for later.
     func windowShouldClose(_ sender: NSWindow) -> Bool {
-        guard openedWorkspace, !sessions.isEmpty else {
-            owner?.discard(self)
-            owner?.saveWindows()
-            return true
-        }
+        guard sender === window else { return false }
+        guard openedWorkspace, !sessions.isEmpty else { return true }
         guard window.attachedSheet == nil else { return false }
         let alert = NSAlert()
         alert.messageText = "Close this window?"
@@ -1021,14 +1068,16 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
         let closing = sessions
         do { try terminalServer?.kill(closing.map(\.persistentID)) }
         catch { showTerminalError(error); return }
-        // Removing the last terminal discards this window and closes it.
         for session in closing {
-            removeClosedShell(session.id, closingWindowWhenEmpty: true, refreshing: false)
+            removeClosedShell(session.id, closingWindowWhenEmpty: false, refreshing: false)
         }
+        window.close()
     }
 
     func windowWillClose(_ notification: Notification) {
+        guard notification.object as? NSWindow === window else { return }
         detachTerminals()
+        owner?.workspaceDidClose(self)
     }
     fileprivate func refresh() {
         guard openedWorkspace else { return }
@@ -1058,10 +1107,19 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
     func processTerminated(source: TerminalView, exitCode: Int32?) {
         guard let session = sessions.first(where: { $0.view === source }), let server = terminalServer else { return }
         do {
-            if try server.panes().contains(where: { $0.id == session.persistentID }) {
-                // A detached or failed client must never kill a still-running session.
+            guard try server.panes().contains(where: { $0.id == session.persistentID }) else {
+                removeClosedShell(session.id, closingWindowWhenEmpty: true)
+                return
+            }
+            // A detach only ends the display client. Reconnect the same shell,
+            // with a cooldown so a client that immediately fails cannot loop.
+            let now = ProcessInfo.processInfo.systemUptime
+            if let lastReconnect = session.lastReconnect, now - lastReconnect < 3 {
                 session.view.feed(text: "\r\n[Session is still running. Reopen bananaShell to reconnect.]\r\n")
-            } else { removeShell(session.id) }
+                return
+            }
+            session.lastReconnect = now
+            attach(session, to: server)
         } catch { showTerminalError(error) }
     }
     func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {
@@ -1082,6 +1140,7 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
     private var windows: [WorkspaceWindowController] = []
     private var updatingWindows = false
     private var restored = false
+    private var isTerminating = false
     private let completions = ClaudeCompletionNotch()
     private let confirmations = AutomationNotifications()
     private let notchTerminal = NotchTerminal()
@@ -1319,8 +1378,10 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
         return source.moveItems(payload, to: destination, group: group, page: page, relativeTo: terminal)
     }
 
-    fileprivate func discard(_ controller: WorkspaceWindowController) {
+    fileprivate func workspaceDidClose(_ controller: WorkspaceWindowController) {
+        guard !isTerminating else { return }
         windows.removeAll { $0 === controller }
+        saveWindows()
     }
 
     fileprivate func applyTheme() {
@@ -1383,14 +1444,20 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        isTerminating = true
         terminalPoller?.invalidate()
         completions.stop()
-        for controller in windows { controller.detachTerminals() }
+        for controller in windows {
+            controller.saveWindow()
+            controller.detachTerminals()
+        }
         notificationTimer?.invalidate()
         saveWindows()
     }
 
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        !windows.contains(where: \.isOpen)
+    }
 }
 
 // After every top-level global above is initialized (fonts, colors).

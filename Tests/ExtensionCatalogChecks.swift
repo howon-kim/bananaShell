@@ -114,6 +114,19 @@ struct ExtensionCatalogChecks {
         precondition(!fm.fileExists(atPath: sentinel.path))
         precondition(release.isInstalled(in: destination))
 
+        let quickBuild = ShellPlugin.xcodeBuild
+        precondition(catalog.results(matching: "Xcode").contains(quickBuild))
+        await catalog.install(quickBuild)
+        precondition(catalog.failure == nil && catalog.installed.contains(quickBuild))
+        precondition(ShellPlugin.installed(in: plugins).contains(quickBuild))
+        let quickBuildKey = "plugin." + quickBuild.id
+        precondition(prefs.bool(forKey: quickBuildKey))
+        prefs.set(false, forKey: quickBuildKey)
+        precondition(!ShellPluginStartup.environment(in: plugins, defaults: prefs).contains { $0.contains(quickBuild.entryName) })
+        prefs.set(true, forKey: quickBuildKey)
+        // An older installed copy stays enabled and picks up the updated bundled script in a new shell.
+        try "function xb { return 17; }\n".write(to: quickBuild.installedScript(in: plugins)!, atomically: true, encoding: .utf8)
+
         // Source the app's real zsh startup file with an isolated user rc and the installed script.
         try "typeset -ga CHECK_ORDER=(user)".write(to: root.appendingPathComponent(".zshrc"), atomically: true, encoding: .utf8)
         let suggestion = root.appendingPathComponent("suggestions.zsh")
@@ -122,7 +135,37 @@ struct ExtensionCatalogChecks {
         try "CHECK_ORDER+=(highlight)".write(to: highlighter, atomically: true, encoding: .utf8)
         let zsh = Process()
         zsh.executableURL = URL(fileURLWithPath: "/bin/zsh")
-        zsh.arguments = ["-dfi", "-c", #"source "$BANANA_STARTUP_DIR/.zshrc"; [[ ${(j:,:)CHECK_ORDER} == user,suggest,downloaded,highlight && -z ${BANANA_SYNTAX_HIGHLIGHTING+x} ]]"#]
+        zsh.arguments = ["-dfi", "-c", #"""
+            source "$BANANA_STARTUP_DIR/.zshrc"
+            [[ ${(j:,:)CHECK_ORDER} == user,suggest,downloaded,highlight && -z ${BANANA_SYNTAX_HIGHLIGHTING+x} ]] || exit 1
+            [[ $(xb --help) == *'Manage open Xcode projects'* ]] || exit 1
+
+            function _banana_xcode_query {
+                if [[ $1 == list ]]; then
+                    printf '%s\0' '/fixture/Beta App.xcodeproj' 'Beta' 'Beta Debug' 'iPhone' \
+                        '/fixture/Alpha.xcworkspace' 'Alpha' 'Alpha' 'My Mac'
+                elif [[ $1 == run && $2 == '/fixture/Beta App.xcodeproj' ]]; then
+                    printf 'requested\0\0'
+                elif [[ $1 == run && $2 == '/fixture/Alpha.xcworkspace' ]]; then
+                    printf 'requested\0Alpha run log\0'
+                elif [[ $2 == '/fixture/Alpha.xcworkspace' ]]; then
+                    printf 'failed\0Alpha build log\0'
+                elif [[ $2 == '/fixture/Beta App.xcodeproj' ]]; then
+                    printf 'succeeded\0Beta build log\0'
+                else
+                    return 1
+                fi
+            }
+            listed=$(xb list) || exit 1
+            [[ $listed == *'1  Alpha'* && $listed == *'2  Beta'* && $listed == *'Beta Debug'* ]] || exit 1
+            run_output=$(xb run 2 2>&1) || exit 1
+            [[ -z $run_output ]] || exit 1
+            run_output=$(xb run 1 2>&1) || exit 1
+            [[ $run_output == 'Alpha run log' ]] || exit 1
+            [[ $(xb build 2) == *'Beta succeeded'* ]] || exit 1
+            batch=$(xb build all 2>&1)
+            [[ $? == 1 && $batch == *'Alpha build log'* && $batch == *'Beta build log'* && $batch == *'1 succeeded, 1 failed'* ]]
+            """#]
         var env = ["HOME": root.path, "_banana_user_dotdir": root.path, "BANANA_STARTUP_DIR": PromptSetup.folder!.path,
                    "BANANA_AUTOSUGGESTIONS": suggestion.path, "BANANA_SYNTAX_HIGHLIGHTING": highlighter.path]
         for entry in ShellPluginStartup.environment(in: plugins, defaults: prefs) {
@@ -133,6 +176,9 @@ struct ExtensionCatalogChecks {
         try zsh.run()
         zsh.waitUntilExit()
         precondition(zsh.terminationStatus == 0)
+        await catalog.uninstall(quickBuild)
+        precondition(catalog.failure == nil && !catalog.installed.contains(quickBuild))
+        precondition(quickBuild.installedScript(in: plugins) == nil && prefs.object(forKey: quickBuildKey) == nil)
         await catalog.uninstall(plugin)
         precondition(catalog.failure == nil && !fm.fileExists(atPath: destination.path))
         precondition(prefs.object(forKey: "plugin." + plugin.id) == nil)
