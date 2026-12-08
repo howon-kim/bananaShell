@@ -10,6 +10,34 @@ if [[ -n $BANANA_LIMITS_BASE && -x /usr/bin/jq ]] && (( ! $+functions[claude] &&
     /bin/sh "$_banana_claude_launcher" "$binary" "$@"
   }
 fi
+if [[ -n $BANANA_LIMITS_BASE && -x /usr/bin/jq ]] && (( ! $+functions[codex] && ! $+aliases[codex] )); then
+  _banana_codex_launcher=$BANANA_STARTUP_DIR/codex-launch.sh
+  function codex {
+    local binary=${commands[codex]}
+    if [[ ! -x $binary ]]; then command codex "$@"; return $?; fi
+    /bin/sh "$_banana_codex_launcher" "$binary" "$@"
+  }
+fi
+# agent, cursor-agent and grok are the same Grok Build binary. Plan usage is
+# written beside Claude's snapshot so the terminal title can show it.
+if [[ -n $BANANA_LIMITS_BASE && -x /usr/bin/jq ]]; then
+  _banana_cursor_launcher=$BANANA_STARTUP_DIR/cursor-launch.sh
+  function _banana_cursor_launch {
+    local name=$1 binary=${commands[$1]}
+    shift
+    if [[ ! -x $binary ]]; then command "$name" "$@"; return $?; fi
+    /bin/sh "$_banana_cursor_launcher" "$binary" "$@"
+  }
+  if (( ! $+functions[agent] && ! $+aliases[agent] )); then
+    function agent { _banana_cursor_launch agent "$@"; }
+  fi
+  if (( ! $+functions[cursor-agent] && ! $+aliases[cursor-agent] )); then
+    function cursor-agent { _banana_cursor_launch cursor-agent "$@"; }
+  fi
+  if (( ! $+functions[grok] && ! $+aliases[grok] )); then
+    function grok { _banana_cursor_launch grok "$@"; }
+  fi
+fi
 unset _banana_user_dotdir BANANA_STARTUP_DIR BANANA_THEME_STATE BANANA_THEME_FIFO
 _banana_original=$PROMPT
 _banana_original_right=$RPROMPT

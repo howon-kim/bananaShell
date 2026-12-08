@@ -56,6 +56,7 @@ struct ActivityTileLayout {
 
 struct ActivityBoard: Codable, Identifiable, Equatable {
     let id: Int
+    /// The layout for new pages, and for pages saved before each page had its own.
     var grid: ActivityGrid = .quad
     var slots: [Int] = []
     var page = 0
@@ -63,25 +64,63 @@ struct ActivityBoard: Codable, Identifiable, Equatable {
     // Explicit page starts split the slot list before automatic grid pagination.
     // Optional so older saved boards decode without migration.
     var pageBreaks: [Int]?
+    /// Each explicit section's layout: the first entry is for the section before
+    /// the first page break, then one per break, in `pageBreaks` order. A section
+    /// holding more terminals than its layout fits continues on further pages
+    /// with the same layout. Nil or missing entries follow `grid`; optional so
+    /// older saved boards decode without migration.
+    var pageGrids: [ActivityGrid?]?
     var customTitle: String?
     var title: String { customTitle ?? "Group \(id)" }
     /// The group's own terminal colors: an installed theme ID, `TerminalTheme.defaultScheme`,
     /// or nil to follow the current theme.
     var colorScheme: String?
-    private var pages: [Range<Int>] {
-        let ends = (pageBreaks ?? []).filter { $0 > 0 && $0 < slots.count }.sorted() + [slots.count]
-        var result: [Range<Int>] = []
-        result.reserveCapacity((slots.count + grid.capacity - 1) / grid.capacity + ends.count - 1)
-        var start = 0
-        for end in ends {
-            while start < end {
-                let next = min(start + grid.capacity, end)
-                result.append(start..<next)
+    /// The explicit sections in slot order, with their layouts. Empty sections
+    /// and out-of-range breaks drop out.
+    private var sections: [(range: Range<Int>, grid: ActivityGrid)] {
+        let grids = pageGrids ?? []
+        func layout(_ k: Int) -> ActivityGrid { (grids.indices.contains(k) ? grids[k] : nil) ?? grid }
+        var starts = [(start: 0, grid: layout(0))]
+        for (k, start) in (pageBreaks ?? []).enumerated() where start > 0 && start < slots.count {
+            starts.append((start, layout(k + 1)))
+        }
+        starts = starts.enumerated()
+            .sorted { ($0.element.start, $0.offset) < ($1.element.start, $1.offset) }
+            .map(\.element)
+        var result: [(range: Range<Int>, grid: ActivityGrid)] = []
+        for (i, section) in starts.enumerated() {
+            let end = i + 1 < starts.count ? starts[i + 1].start : slots.count
+            if end > section.start { result.append((section.start..<end, section.grid)) }
+        }
+        return result
+    }
+
+    private var layoutPages: [(range: Range<Int>, grid: ActivityGrid)] {
+        var result: [(range: Range<Int>, grid: ActivityGrid)] = []
+        for section in sections {
+            var start = section.range.lowerBound
+            while start < section.range.upperBound {
+                let next = min(start + section.grid.capacity, section.range.upperBound)
+                result.append((start..<next, section.grid))
                 start = next
             }
         }
         return result
     }
+    private var pages: [Range<Int>] { layoutPages.map(\.range) }
+
+    /// The layout of a page; an empty group shows the default.
+    func grid(on page: Int) -> ActivityGrid {
+        let all = layoutPages
+        return all.indices.contains(page) ? all[page].grid : grid
+    }
+    var visibleGrid: ActivityGrid { grid(on: page) }
+    /// Every page shows one terminal, so the group reads as a list of terminals.
+    var isAllSingle: Bool {
+        let all = layoutPages
+        return all.isEmpty ? grid == .single : all.allSatisfy { $0.grid == .single }
+    }
+
     var pageCount: Int { max(1, pages.count) }
     // Batch consumers calculate pagination once instead of rebuilding every
     // range separately for each page label, move and drag update.
@@ -105,8 +144,11 @@ struct ActivityBoard: Codable, Identifiable, Equatable {
         let index: Int
         if startingPage {
             index = slots.count
-            if index > 0 { breaks.append(index) }
-        } else if !visibleSlots.isEmpty && visibleSlots.count < grid.capacity {
+            if index > 0 {
+                breaks.append(index)
+                padGrids(to: breaks.count)
+            }
+        } else if !visibleSlots.isEmpty && visibleSlots.count < visibleGrid.capacity {
             index = visibleSlots.endIndex
             breaks = breaks.map { $0 >= index ? $0 + 1 : $0 }
         } else { index = slots.count }
@@ -116,11 +158,11 @@ struct ActivityBoard: Codable, Identifiable, Equatable {
     }
 
     mutating func remove(_ slot: Int) {
-        guard let index = slots.firstIndex(of: slot) else { return }
+        guard slots.contains(slot) else { return }
         let anchor = visibleSlots.first { $0 != slot }
-        slots.remove(at: index)
-        pageBreaks = Set((pageBreaks ?? []).map { $0 > index ? $0 - 1 : $0 }
-            .filter { $0 > 0 && $0 < slots.count }).sorted()
+        var remaining = sections.map { (slots: Array(slots[$0.range]), grid: $0.grid) }
+        for i in remaining.indices { remaining[i].slots.removeAll { $0 == slot } }
+        setSections(remaining)
         page = min(page, pageCount - 1)
         if let anchor { reveal(anchor) }
     }
@@ -129,40 +171,79 @@ struct ActivityBoard: Codable, Identifiable, Equatable {
     // page cannot change which page receives the terminal.
     @discardableResult
     mutating func place(_ slot: Int, on targetPage: Int, relativeTo target: Int? = nil) -> Bool {
-        var sections = paginatedSlots.map(Array.init)
+        var sections = pageSections
         guard sections.indices.contains(targetPage) else { return false }
         var after = false
         if let target {
-            guard target != slot, let targetIndex = sections[targetPage].firstIndex(of: target) else { return false }
-            after = sections[targetPage].firstIndex(of: slot).map { $0 < targetIndex } ?? false
-        } else if sections[targetPage].contains(slot) { return false }
-        for i in sections.indices { sections[i].removeAll { $0 == slot } }
-        if let target, let index = sections[targetPage].firstIndex(of: target) {
-            sections[targetPage].insert(slot, at: index + (after ? 1 : 0))
-        } else if sections[targetPage].count >= grid.capacity { sections[targetPage].insert(slot, at: 0) }
-        else { sections[targetPage].append(slot) }
-        sections.removeAll(where: \.isEmpty)
-        replacePages(sections)
+            guard target != slot, let targetIndex = sections[targetPage].slots.firstIndex(of: target) else { return false }
+            after = sections[targetPage].slots.firstIndex(of: slot).map { $0 < targetIndex } ?? false
+        } else if sections[targetPage].slots.contains(slot) { return false }
+        for i in sections.indices { sections[i].slots.removeAll { $0 == slot } }
+        if let target, let index = sections[targetPage].slots.firstIndex(of: target) {
+            sections[targetPage].slots.insert(slot, at: index + (after ? 1 : 0))
+        } else if sections[targetPage].slots.count >= sections[targetPage].grid.capacity {
+            sections[targetPage].slots.insert(slot, at: 0)
+        } else { sections[targetPage].slots.append(slot) }
+        setSections(sections)
         reveal(slot)
         return true
     }
 
     @discardableResult
     mutating func reorderPage(_ source: Int, to target: Int) -> Bool {
-        var sections = paginatedSlots.map(Array.init)
+        var sections = pageSections
         guard sections.indices.contains(source), sections.indices.contains(target), source != target else { return false }
         let anchor = visibleSlots.first
         let moved = sections.remove(at: source)
         sections.insert(moved, at: target)
-        replacePages(sections)
+        setSections(sections)
         if let anchor { reveal(anchor) }
         return true
     }
 
-    private mutating func replacePages(_ sections: [[Int]]) {
-        slots = sections.flatMap { $0 }
+    /// Every page as its own section, keeping its layout.
+    private var pageSections: [(slots: [Int], grid: ActivityGrid)] {
+        layoutPages.map { (Array(slots[$0.range]), $0.grid) }
+    }
+
+    /// Stores sections in order, each with an explicit layout; empty ones drop out.
+    private mutating func setSections(_ sections: [(slots: [Int], grid: ActivityGrid)]) {
+        let kept = sections.filter { !$0.slots.isEmpty }
+        slots = kept.flatMap(\.slots)
         var offset = 0
-        pageBreaks = sections.dropLast().map { section in offset += section.count; return offset }
+        pageBreaks = kept.dropLast().map { section in offset += section.slots.count; return offset }
+        pageGrids = kept.isEmpty ? nil : kept.map(\.grid)
+    }
+
+    /// A break was just appended; new sections follow `grid`.
+    mutating func padGrids(to breakCount: Int) {
+        guard var grids = pageGrids else { return }
+        while grids.count < breakCount + 1 { grids.append(nil) }
+        pageGrids = grids
+    }
+
+    /// Changes only the page holding `slot`, or the current page. When the page
+    /// holds more terminals than the new layout fits, they continue on the
+    /// following pages in the same layout. Leaving the one-terminal layout joins
+    /// the run of one-terminal pages around it back into one page.
+    mutating func setGrid(_ new: ActivityGrid, keeping slot: Int?) {
+        // Read the pages first: those without their own layout follow `grid`.
+        var sections = pageSections
+        let target = slot.flatMap { page(containing: $0) } ?? min(max(0, page), sections.count - 1)
+        grid = new
+        guard !sections.isEmpty else { page = 0; return }
+        var range = target...target
+        if sections[target].grid == .single && new != .single {
+            var low = target, high = target
+            while low > 0 && sections[low - 1].grid == .single { low -= 1 }
+            while high + 1 < sections.count && sections[high + 1].grid == .single { high += 1 }
+            range = low...high
+        }
+        let joined = (slots: range.flatMap { sections[$0].slots }, grid: new)
+        sections.replaceSubrange(range, with: [joined])
+        setSections(sections)
+        page = range.lowerBound
+        if let anchor = slot ?? joined.slots.first { reveal(anchor) }
     }
 
     func page(containing slot: Int) -> Int? {
@@ -203,7 +284,7 @@ struct ActivityBoards: Codable, Equatable {
         let id = boards.contains(where: { $0.id == board.id }) ? (boards.map(\.id).max() ?? 0) + 1 : board.id
         let title = board.customTitle ?? (id == board.id ? nil : board.title)
         boards.append(ActivityBoard(id: id, grid: board.grid, slots: slots, page: board.page,
-                                    pageBreaks: board.pageBreaks, customTitle: title))
+                                    pageBreaks: board.pageBreaks, pageGrids: board.pageGrids, customTitle: title))
         selected = id
     }
 
@@ -283,7 +364,10 @@ struct ActivityBoards: Codable, Equatable {
         guard let first = incoming.first else { return }
         if asPage {
             let offset = boards[i].slots.count
-            if offset > 0 { boards[i].pageBreaks = (boards[i].pageBreaks ?? []) + [offset] }
+            if offset > 0 {
+                boards[i].pageBreaks = (boards[i].pageBreaks ?? []) + [offset]
+                boards[i].padGrids(to: boards[i].pageBreaks?.count ?? 0)
+            }
             boards[i].slots += incoming
         } else {
             for slot in incoming { boards[i].insert(slot, startingPage: false) }
@@ -319,10 +403,7 @@ struct ActivityBoards: Codable, Equatable {
     }
 
     mutating func setGrid(_ grid: ActivityGrid, keeping slot: Int?) {
-        let anchor = slot ?? current.visibleSlots.first
-        boards[index].grid = grid
-        boards[index].page = 0
-        if let anchor { boards[index].reveal(anchor) }
+        boards[index].setGrid(grid, keeping: slot)
     }
 
     mutating func setPage(_ page: Int) {

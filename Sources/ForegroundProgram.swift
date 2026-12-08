@@ -28,7 +28,16 @@ enum ForegroundProgram {
         return nil
     }
 
+    /// Grok Build is installed as `agent`, `cursor-agent` and `grok`. The running
+    /// file is the versioned binary under `~/.grok`, so the process name alone
+    /// does not identify it.
     static func pathIcon(_ path: String) -> String? {
+        let resolved = URL(fileURLWithPath: path).resolvingSymlinksInPath().path.lowercased()
+        let resolvedParts = resolved.split(separator: "/").map(String.init)
+        if resolvedParts.contains(".grok"), let leaf = resolvedParts.last,
+           leaf == "agent" || leaf == "grok" || leaf == "cursor-agent" || leaf.hasPrefix("agent-host") {
+            return "cursor"
+        }
         let parts = path.lowercased().split(separator: "/").map(String.init)
         guard let leaf = parts.last else { return nil }
         if let idx = parts.lastIndex(of: "node_modules"), idx + 1 < parts.count {

@@ -42,6 +42,11 @@ targets:
         CURRENT_PROJECT_VERSION: "1"
         CODE_SIGN_IDENTITY: "-"
       configs:
+        Debug:
+          # A stable signature, so privacy permissions survive rebuilds.
+          CODE_SIGN_IDENTITY: Apple Development
+          CODE_SIGN_STYLE: Manual
+          DEVELOPMENT_TEAM: 48BUATF4VW
         Release:
           ENABLE_HARDENED_RUNTIME: YES
           CODE_SIGN_ENTITLEMENTS: bananaShell.entitlements

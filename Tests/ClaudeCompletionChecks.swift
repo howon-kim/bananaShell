@@ -17,13 +17,45 @@ import Foundation
         try write(".pending", "in progress")
         let events = ClaudeCompletion.drain(directory, now: now)
         precondition(events.count == 1 && events.first?.pane == id && events.first?.sender == .claude)
-        let test = try JSONDecoder().decode(ClaudeCompletion.self, from: Data("{\"pane\":\"\(id)\",\"timestamp\":999,\"source\":\"test\"}".utf8))
+        try write("test.json", "{\"pane\":\"\(id)\",\"timestamp\":999,\"source\":\"test\"}")
+        let test = ClaudeCompletion.drain(directory, now: now)[0]
         precondition(test.sender == .test && test.sender.name == "bananaShell Test")
-        precondition(test.summary == nil)
-        let preview = try JSONDecoder().decode(ClaudeCompletion.self, from: Data("{\"pane\":\"\(id)\",\"timestamp\":999,\"summary\":\"완료\"}".utf8))
-        precondition(preview.summary == "완료")
+        precondition(test.summary == nil && test.sender.logo == nil)
+        try write("preview.json", "{\"pane\":\"\(id)\",\"timestamp\":999,\"summary\":\"완료\"}")
+        precondition(ClaudeCompletion.drain(directory, now: now)[0].summary == "완료")
+
+        // Grok names its session; the app maps it to a terminal, or drops it.
+        try write("grok.json", "{\"session\":\"s-1\",\"timestamp\":999,\"source\":\"grok\"}")
+        try write("lost.json", "{\"session\":\"s-2\",\"timestamp\":999,\"source\":\"grok\"}")
+        let grok = ClaudeCompletion.drain(directory, now: now) { source, session in
+            source == .grok && session == "s-1" ? id : nil
+        }
+        precondition(grok.count == 1 && grok[0].pane == id && grok[0].sender.name == "Grok" && grok[0].sender.logo == "grok")
+        try write("codex.json", "{\"pane\":\"\(id)\",\"timestamp\":999,\"source\":\"codex\"}")
+        precondition(ClaudeCompletion.drain(directory, now: now)[0].sender.announcement == "Codex · Response complete")
+
+        // A session belongs to the terminal whose shell is its process or an ancestor.
+        let grokHome = directory.appendingPathComponent("grok")
+        try FileManager.default.createDirectory(at: grokHome, withIntermediateDirectories: true)
+        try Data("[{\"session_id\":\"mine\",\"pid\":\(getpid())}]".utf8).write(to: grokHome.appendingPathComponent("active_sessions.json"))
+        let shell = UUID(), other = UUID()
+        precondition(GrokCompletions.pane(session: "mine", panes: [shell: getppid(), other: 999_999], grokHome: grokHome) == shell)
+        precondition(GrokCompletions.pane(session: "mine", panes: [other: 999_999], grokHome: grokHome) == nil)
+        precondition(GrokCompletions.pane(session: "gone", panes: [shell: getppid()], grokHome: grokHome) == nil)
+
+        // The hook is installed only where Grok is, and quotes paths with spaces.
+        let scripts = URL(fileURLWithPath: "/Users/x/Library/Application Support/bananaShell/PromptSupport")
+        let completions = URL(fileURLWithPath: "/Users/x/Library/Application Support/bananaShell/TerminalSessions/completions")
+        let hook = try JSONSerialization.jsonObject(with: GrokCompletions.hookFile(scripts: scripts, completions: completions)) as! [String: Any]
+        let stop = (((hook["hooks"] as! [String: Any])["Stop"] as! [[String: Any]])[0]["hooks"] as! [[String: Any]])[0]
+        precondition(stop["command"] as? String == "'/bin/sh' '/Users/x/Library/Application Support/bananaShell/PromptSupport/agent-completed.sh' 'grok' '/Users/x/Library/Application Support/bananaShell/TerminalSessions/completions'")
+        precondition(GrokCompletions.shellQuoted("it's") == "'it'\\''s'")
+        GrokCompletions.install(scripts: scripts, completions: completions, profile: "-x", grokHome: directory.appendingPathComponent("missing"))
+        precondition(!FileManager.default.fileExists(atPath: directory.appendingPathComponent("missing").path))
+        GrokCompletions.install(scripts: scripts, completions: completions, profile: "-x", grokHome: grokHome)
+        precondition(FileManager.default.fileExists(atPath: grokHome.appendingPathComponent("hooks/bananashell-x.json").path))
         precondition(ClaudeCompletion.drain(directory, now: now).isEmpty)
         precondition(FileManager.default.fileExists(atPath: directory.appendingPathComponent(".pending").path))
-        print("Completion checks passed: routing, stale/future/malformed filtering, exactly-once consumption, atomic writes.")
+        print("Completion checks passed: routing, Grok sessions, the Grok hook file, stale/future/malformed filtering, exactly-once consumption, atomic writes.")
     }
 }

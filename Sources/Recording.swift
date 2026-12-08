@@ -149,7 +149,15 @@ struct InputTape {
             fconfigure $f -encoding utf-8
             puts $f $nonce; puts $f 0; puts $f [join $labels /]; puts -nonewline $f $question
             close $f; file rename -force "$pending.tmp" $pending
-            catch {exec /usr/bin/open -g -b local.bananaShell --args --automation-notification}
+            # Open the copy that last ran, by path: a bundle ID can resolve to
+            # any registered copy, including old builds.
+            set app {}
+            catch {set f [open [file join [file dirname [file dirname $base]] app-path] r]; set app [string trim [read $f]]; close $f}
+            if {$app ne {} && [file isdirectory $app]} {
+                catch {exec /usr/bin/open -g -a $app --args --automation-notification}
+            } else {
+                catch {exec /usr/bin/open -g -b local.bananaShell --args --automation-notification}
+            }
             while {$idx < 0} {
                 if {[llength [info commands updateTerminalSize]]} {updateTerminalSize}
                 if {[file exists $reply]} {

@@ -357,6 +357,29 @@ struct JobScheduler {
     }
 }
 
+/// How many automations are running, for the toolbar icon in every window.
+/// It reads launchd only while automations exist.
+@MainActor final class AutomationActivity: ObservableObject {
+    static let shared = AutomationActivity()
+    @Published private(set) var running = 0
+    private var poll: Task<Void, Never>?
+
+    func start() {
+        guard poll == nil else { return }
+        poll = Task { [weak self] in
+            while !Task.isCancelled {
+                let count = await Task.detached(priority: .utility) { () -> Int in
+                    guard let jobs = try? JobScheduler().jobs(), !jobs.isEmpty,
+                          let labels = try? JobScheduler.runningLabels() else { return 0 }
+                    return jobs.filter { labels.contains($0.label) }.count
+                }.value
+                if let self, self.running != count { self.running = count }
+                do { try await Task.sleep(nanoseconds: 2_000_000_000) } catch { break }
+            }
+        }
+    }
+}
+
 struct AutomationPanel: View {
     let openRequest: CurrentValueSubject<UUID?, Never>
     private let scheduler: JobScheduler

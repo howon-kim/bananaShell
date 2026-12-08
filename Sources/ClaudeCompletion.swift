@@ -3,31 +3,115 @@ import SwiftUI
 import CoreText
 import QuartzCore
 
-struct ClaudeCompletion: Decodable {
+struct ClaudeCompletion {
     enum Source: String, Decodable {
-        case claude, test
-        var name: String { self == .claude ? "Claude" : "bananaShell Test" }
-        var status: String { self == .claude ? "Response complete" : "Test complete" }
+        case claude, grok, codex, test
+        var name: String {
+            switch self {
+            case .claude: return "Claude"
+            case .grok: return "Grok"
+            case .codex: return "Codex"
+            case .test: return "bananaShell Test"
+            }
+        }
+        var status: String { self == .test ? "Test complete" : "Response complete" }
         var announcement: String { name + " · " + status }
+        /// The program logo in ProgramLogos.
+        var logo: String? {
+            switch self {
+            case .claude: return "claude"
+            case .grok: return "grok"
+            case .codex: return "openai"
+            case .test: return nil
+            }
+        }
     }
     let source: Source?
     var sender: Source { source ?? .claude }
     let pane: UUID
     let timestamp: TimeInterval
-    /// Plain-text preview of Claude's final reply, already trimmed by the hook.
+    /// Plain-text preview of the agent's final reply, already trimmed by the hook.
     let summary: String?
 
-    static func drain(_ directory: URL, now: Date = Date()) -> [ClaudeCompletion] {
+    /// What a hook writes: Claude and Codex name their terminal; Grok names its
+    /// session, which `resolve` maps to a terminal.
+    private struct Record: Decodable {
+        let source: Source?
+        let pane: UUID?
+        let session: String?
+        let timestamp: TimeInterval
+        let summary: String?
+    }
+
+    static func drain(_ directory: URL, now: Date = Date(),
+                      resolve: (_ source: Source, _ session: String) -> UUID? = { _, _ in nil }) -> [ClaudeCompletion] {
         let manager = FileManager.default
         let files = (try? manager.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.fileSizeKey])) ?? []
         return files.filter { $0.pathExtension == "json" }.compactMap { file in
             defer { try? manager.removeItem(at: file) }
             guard let size = try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize, size < 4096,
                   let data = try? Data(contentsOf: file),
-                  let event = try? JSONDecoder().decode(Self.self, from: data),
-                  (0...60).contains(now.timeIntervalSince1970 - event.timestamp) else { return nil }
-            return event
+                  let record = try? JSONDecoder().decode(Record.self, from: data),
+                  (0...60).contains(now.timeIntervalSince1970 - record.timestamp),
+                  let pane = record.pane ?? record.session.flatMap({ resolve(record.source ?? .claude, $0) })
+            else { return nil }
+            return ClaudeCompletion(source: record.source, pane: pane, timestamp: record.timestamp, summary: record.summary)
         }.sorted { $0.timestamp < $1.timestamp }
+    }
+}
+
+/// Grok Build reports finished replies through a hook file in its own folder.
+/// Its hooks may run in a background service that every terminal shares, so
+/// the event names the session, and Grok's list of open sessions names the
+/// process that shows it.
+enum GrokCompletions {
+    static var home: URL {
+        if let custom = ProcessInfo.processInfo.environment["GROK_HOME"], custom.hasPrefix("/") {
+            return URL(fileURLWithPath: custom, isDirectory: true)
+        }
+        return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".grok", isDirectory: true)
+    }
+
+    /// Install the hook when Grok is installed, pointing at the stable link to
+    /// the running app's scripts. The file is rewritten only when it differs.
+    /// The hook does nothing for a session bananaShell cannot find in one of
+    /// its terminals.
+    static func install(scripts: URL, completions: URL, profile: String, grokHome: URL = home) {
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: grokHome.path, isDirectory: &isDirectory), isDirectory.boolValue,
+              let data = try? hookFile(scripts: scripts, completions: completions) else { return }
+        let hooks = grokHome.appendingPathComponent("hooks", isDirectory: true)
+        let file = hooks.appendingPathComponent("bananashell" + profile + ".json")
+        guard (try? Data(contentsOf: file)) != data else { return }
+        try? FileManager.default.createDirectory(at: hooks, withIntermediateDirectories: true)
+        try? data.write(to: file, options: .atomic)
+    }
+
+    static func hookFile(scripts: URL, completions: URL) throws -> Data {
+        let command = ["/bin/sh", scripts.appendingPathComponent("agent-completed.sh").path, "grok", completions.path]
+            .map(shellQuoted).joined(separator: " ")
+        let hook: [String: Any] = ["hooks": ["Stop": [["hooks": [["type": "command", "command": command, "timeout": 5]]]]]]
+        return try JSONSerialization.data(withJSONObject: hook, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
+    }
+
+    static func shellQuoted(_ text: String) -> String { "'" + text.replacingOccurrences(of: "'", with: "'\\''") + "'" }
+
+    /// The terminal whose processes include the one showing this Grok session.
+    static func pane(session: String, panes: [UUID: pid_t], grokHome: URL = home) -> UUID? {
+        guard let data = try? Data(contentsOf: grokHome.appendingPathComponent("active_sessions.json")),
+              let sessions = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]],
+              let entry = sessions.first(where: { $0["session_id"] as? String == session }),
+              let number = entry["pid"] as? NSNumber else { return nil }
+        let owners = Dictionary(panes.map { ($0.value, $0.key) }, uniquingKeysWith: { first, _ in first })
+        var pid = pid_t(truncatingIfNeeded: number.int64Value)
+        for _ in 0..<32 where pid > 1 {
+            if let pane = owners[pid] { return pane }
+            var info = proc_bsdshortinfo()
+            let size = Int32(MemoryLayout<proc_bsdshortinfo>.size)
+            guard proc_pidinfo(pid, PROC_PIDT_SHORTBSDINFO, 0, &info, size) == size else { return nil }
+            pid = pid_t(bitPattern: info.pbsi_ppid)
+        }
+        return nil
     }
 }
 
@@ -44,16 +128,70 @@ struct IslandHeader {
     static let automation = IslandHeader(name: "Automation", status: "Needs input", icon: "gearshape.2.fill")
 }
 
-// Visual components below are ported from BananaCal's ToolsIslandController.swift.
-// Keep its metrics, surface, tracking, glass and button styles in sync; only the
-// notification data and terminal action differ. ObservableObject preserves macOS 13 support.
+/// Where a completion came from, shown on its card: the program's logo, the
+/// terminal's group (also its accent color) and the git branch.
+struct CompletionOrigin {
+    /// A template image, drawn in `logoTint`.
+    var logo: NSImage? = nil
+    var logoTint: NSColor? = nil
+    var group: String? = nil
+    var branch: String? = nil
+    var accent: NSColor? = nil
+    var meta: String? {
+        let parts = [group, branch].compactMap { $0 }.filter { !$0.isEmpty }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    /// Claude's brand color, for its logo.
+    static let claudeTint = NSColor(srgbRed: 0.851, green: 0.467, blue: 0.341, alpha: 1)
+
+    /// One color per group, by its position in the window.
+    static let groupAccents: [NSColor] = [.systemBlue, .systemPurple, .systemPink, .systemTeal,
+                                          .systemGreen, .systemYellow, .systemIndigo, .systemRed]
+
+    /// The checked-out branch (or short commit) of the repository containing `directory`.
+    static func branch(in directory: String) -> String? {
+        let fm = FileManager.default
+        var folder = URL(fileURLWithPath: directory)
+        for _ in 0..<32 {
+            let dotGit = folder.appendingPathComponent(".git")
+            var isDirectory: ObjCBool = false
+            if fm.fileExists(atPath: dotGit.path, isDirectory: &isDirectory) {
+                var gitDir = dotGit
+                if !isDirectory.boolValue {
+                    // Worktrees and submodules: ".git" is a file naming the real folder.
+                    guard let text = try? String(contentsOf: dotGit, encoding: .utf8),
+                          let line = text.split(separator: "\n").first, line.hasPrefix("gitdir: ") else { return nil }
+                    let path = String(line.dropFirst(8))
+                    gitDir = path.hasPrefix("/") ? URL(fileURLWithPath: path) : folder.appendingPathComponent(path)
+                }
+                guard let head = try? String(contentsOf: gitDir.appendingPathComponent("HEAD"), encoding: .utf8)
+                    .trimmingCharacters(in: .whitespacesAndNewlines) else { return nil }
+                if head.hasPrefix("ref: refs/heads/") { return String(head.dropFirst(16)) }
+                return head.count >= 7 ? String(head.prefix(7)) : nil
+            }
+            let parent = folder.deletingLastPathComponent()
+            if parent.path == folder.path { return nil }
+            folder = parent
+        }
+        return nil
+    }
+}
+
+// The surface, tracking, glass and tray buttons come from BananaCal's
+// ToolsIslandController.swift. This island starts as a small pill around the
+// notch and opens into a card on hover; several completions share one card.
+// ObservableObject preserves macOS 13 support.
 @MainActor final class ClaudeCompletionNotch {
     private struct Alert {
         /// Set for alerts that can be withdrawn, such as automation questions.
         var id: String? = nil
+        /// The terminal a completion belongs to; a newer one replaces it.
+        var terminal: UUID? = nil
         let title: String
         let summary: String?
         let header: IslandHeader
+        var origin = CompletionOrigin()
         let screen: NSScreen
         /// Answer buttons; a card with choices stays until answered, closed or withdrawn.
         var choices: [String] = []
@@ -62,16 +200,38 @@ struct IslandHeader {
         var persistent: Bool { !choices.isEmpty }
     }
     private var queue: [Alert] = []
-    private var current: Alert?
+    /// On screen: one question, or every completion that arrived while the
+    /// island was up, gathered on one card instead of taking turns.
+    private var shown: [Alert] = []
+    private var current: Alert? { shown.first }
     private var panel: CompletionIslandPanel?
     private var hideTask: Task<Void, Never>?
     private var screenObserver: NSObjectProtocol?
-    private var alertWasHovered = false
 
-    func show(title: String, summary: String? = nil, source: ClaudeCompletion.Source = .claude, screen: NSScreen?, open: @escaping () -> Void) {
+    /// How long completions stay; hovering pauses the countdown.
+    private static let hideDelay: TimeInterval = 20
+    /// Time left after the pointer leaves, at least.
+    private static let resumeMinimum: TimeInterval = 4
+
+    func show(title: String, summary: String? = nil, source: ClaudeCompletion.Source = .claude, terminal: UUID? = nil,
+              origin: CompletionOrigin = CompletionOrigin(), screen: NSScreen?, open: @escaping () -> Void) {
         guard let screen = screen ?? NSScreen.main ?? NSScreen.screens.first else { return }
         let summary = summary?.trimmingCharacters(in: .whitespacesAndNewlines)
-        queue.append(Alert(title: title, summary: summary?.isEmpty == false ? summary : nil, header: IslandHeader(source), screen: screen, open: open))
+        let alert = Alert(terminal: terminal, title: title, summary: summary?.isEmpty == false ? summary : nil,
+                          header: IslandHeader(source), origin: origin, screen: screen, open: open)
+        // One entry per terminal: its latest reply replaces the earlier one.
+        if let terminal { queue.removeAll { $0.terminal == terminal } }
+        if let panel, let current, !current.persistent, current.screen == screen {
+            if let terminal { shown.removeAll { $0.terminal == terminal } }
+            shown.append(alert)
+            if shown.count > CompletionIslandMetrics.pageLimit { shown.removeFirst() }
+            // Show the newest; dots and swipes reach the others.
+            panel.presentation.reset(count: shown.count, selected: shown.count - 1)
+            layout(panel)
+            restartCountdown()
+            return
+        }
+        queue.append(alert)
         if panel == nil { presentNext() }
     }
 
@@ -84,9 +244,9 @@ struct IslandHeader {
         let alert = Alert(id: id, title: automation, summary: question, header: .automation, screen: screen,
                           choices: options, answer: answer, open: open)
         queue.insert(alert, at: queue.firstIndex(where: { !$0.persistent }) ?? queue.endIndex)
-        guard let shown = current else { return presentNext() }
-        if !shown.persistent {
-            queue.insert(shown, at: queue.firstIndex(where: { !$0.persistent }) ?? queue.endIndex)
+        guard let current else { return presentNext() }
+        if !current.persistent {
+            queue.insert(contentsOf: shown, at: queue.firstIndex(where: { !$0.persistent }) ?? queue.endIndex)
             dismiss()
         }
     }
@@ -103,8 +263,8 @@ struct IslandHeader {
         panel?.collapseTask?.cancel()
         panel?.orderOut(nil)
         panel = nil
-        queue = ((current.map { [$0] } ?? []) + queue).filter(\.persistent)
-        current = nil
+        queue = (shown + queue).filter(\.persistent)
+        shown = []
         presentNext()
     }
 
@@ -113,7 +273,7 @@ struct IslandHeader {
         panel?.collapseTask?.cancel()
         panel?.orderOut(nil)
         panel = nil
-        current = nil
+        shown = []
         queue.removeAll()
         if let screenObserver { NotificationCenter.default.removeObserver(screenObserver) }
         screenObserver = nil
@@ -121,60 +281,99 @@ struct IslandHeader {
 
     private func presentNext() {
         guard !queue.isEmpty else { return }
-        let alert = queue.removeFirst()
-        guard let screen = NSScreen.screens.first(where: { $0 == alert.screen }) ?? NSScreen.main else { return }
-        alertWasHovered = false
-        current = alert
+        let first = queue.removeFirst()
+        var alerts = [first]
+        if !first.persistent {
+            // Completions waiting for the same display share one card.
+            while let index = queue.firstIndex(where: { !$0.persistent && $0.screen == first.screen }) {
+                alerts.append(queue.remove(at: index))
+            }
+        }
+        shown = Array(alerts.suffix(CompletionIslandMetrics.pageLimit))
         let panel = makePanel()
-        panel.title = alert.header.announcement
-        panel.size = .medium
-        let notchHeight = screen.safeAreaInsets.top
-        let notchWidth: CGFloat
-        if let left = screen.auxiliaryTopLeftArea, let right = screen.auxiliaryTopRightArea {
-            notchWidth = max(0, right.minX - left.maxX)
-        } else { notchWidth = 0 }
-        let compactWidth = notchHeight > 0 && notchWidth > 0 ? notchWidth : min(180, screen.frame.width - 16)
-        let width = min(max(CompletionIslandMetrics.mediumWidth, compactWidth), screen.frame.width - 16)
-        typealias M = CompletionIslandMetrics
-        let detail = M.lineHeight(11.5, .medium)
-        let detailLines = alert.summary == nil ? 1 : CompletionIslandMetrics.summaryLineLimit
-        let valueHeight = M.mediumValueHeight(lines: [max(M.lineHeight(11, .semibold), M.lineHeight(17, .medium)),
-                                                      M.lineHeight(15, .bold), detail * CGFloat(detailLines)])
-        panel.valueHeight = valueHeight
-        panel.topInset = M.topInset(for: notchHeight)
-        panel.topEdge = screen.frame.maxY
-        let size = NSSize(width: width, height: panel.topInset + M.bodyHeight(isExpanded: false, valueHeight: valueHeight))
-        let rootView = CompletionIslandView(title: alert.title, summary: alert.summary, header: alert.header, presentation: panel.presentation,
-            valueHeight: valueHeight, notchHeight: notchHeight, choices: alert.choices,
-            activate: { [weak self] in self?.dismiss(); alert.open() },
-            answer: { [weak self] index in self?.dismiss(); alert.answer(index) },
-            close: { [weak self] in self?.dismiss() },
-            expansionChanged: { [weak self, weak panel] expanded, animated in
-                guard let self, let panel else { return }
-                self.requestExpansion(expanded, for: panel, animated: animated)
-            })
-        panel.contentView = CompletionIslandSurfaceView(frame: NSRect(origin: .zero, size: size), rootView: rootView)
-        panel.setFrame(NSRect(x: screen.frame.midX - size.width / 2, y: screen.frame.maxY - size.height,
-                              width: size.width, height: size.height), display: true)
+        panel.presentation.reset(count: shown.count, selected: shown.count - 1)
+        // Questions open as a card at once; completions start as the pill.
+        panel.presentation.isExpanded = first.persistent
+        guard layout(panel) else { shown = []; return }
         self.panel = panel
         panel.orderFrontRegardless()
-        if !alert.persistent { scheduleHide(seconds: 12) }
+        if !first.persistent { runCountdown(Self.hideDelay) }
         if screenObserver == nil {
             screenObserver = NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
                 object: nil, queue: .main) { [weak self] _ in Task { @MainActor in self?.screensChanged() } }
         }
     }
 
+    /// Sizes the pill and the card for the alerts on screen and installs their
+    /// view. Also used when a completion joins the card already showing.
+    @discardableResult
+    private func layout(_ panel: CompletionIslandPanel) -> Bool {
+        guard let alert = shown.first,
+              let screen = NSScreen.screens.first(where: { $0 == alert.screen }) ?? NSScreen.main else { return false }
+        typealias M = CompletionIslandMetrics
+        let several = shown.count > 1
+        panel.title = several ? alert.header.name + " · \(shown.count) terminals" : alert.header.announcement
+        let notchHeight = screen.safeAreaInsets.top
+        let notchWidth: CGFloat
+        if let left = screen.auxiliaryTopLeftArea, let right = screen.auxiliaryTopRightArea {
+            notchWidth = max(0, right.minX - left.maxX)
+        } else { notchWidth = 0 }
+        let hasNotch = notchHeight > 0 && notchWidth > 0
+        let cardWidth = min(max(M.mediumWidth, hasNotch ? notchWidth : 0), screen.frame.width - 16)
+        let pill = hasNotch
+            ? CGSize(width: cardWidth, height: notchHeight + M.pillChin)
+            : CGSize(width: min(cardWidth, M.pillWidth), height: M.pillHeight)
+        let geometry = IslandGeometry(notchHeight: notchHeight, notchWidth: hasNotch ? notchWidth : 0,
+                                      hasNotch: hasNotch, cardWidth: cardWidth,
+                                      valueHeight: M.cardValueHeight(header: !hasNotch), pill: pill)
+        let cardSize = NSSize(width: cardWidth, height: geometry.cardHeight)
+        panel.cardFrame = NSRect(x: screen.frame.midX - cardSize.width / 2, y: screen.frame.maxY - cardSize.height,
+                                 width: cardSize.width, height: cardSize.height)
+        panel.pillFrame = NSRect(x: screen.frame.midX - pill.width / 2, y: screen.frame.maxY - pill.height,
+                                 width: pill.width, height: pill.height)
+        panel.pillRadius = M.pillRadius(height: pill.height)
+        let entries = shown.map { CompletionIslandView.Entry(title: $0.title, summary: $0.summary, header: $0.header, origin: $0.origin) }
+        let rootView = CompletionIslandView(entries: entries, geometry: geometry, presentation: panel.presentation,
+            choices: alert.choices,
+            activate: { [weak self, weak panel] in
+                guard let self else { return }
+                if several, let panel { self.openListed(panel.presentation.selected) } else { self.dismiss(); alert.open() }
+            },
+            answer: { [weak self] index in self?.dismiss(); alert.answer(index) },
+            close: { [weak self] in self?.dismiss() },
+            expansionChanged: { [weak self, weak panel] expanded, animated in
+                guard let self, let panel else { return }
+                self.requestExpansion(expanded, for: panel, animated: animated)
+            })
+        let expanded = panel.presentation.isExpanded
+        panel.setFrame(expanded ? panel.cardFrame : panel.pillFrame, display: false)
+        let surface = CompletionIslandSurfaceView(frame: NSRect(origin: .zero, size: panel.frame.size), rootView: rootView,
+            canvas: geometry.canvas, visible: expanded ? panel.cardFrame.size : panel.pillFrame.size,
+            cornerRadius: expanded ? M.cornerRadius : panel.pillRadius)
+        let presentation = panel.presentation
+        surface.swiped = { step in presentation.step(step) }
+        panel.contentView = surface
+        panel.display()
+        return true
+    }
+
+    /// Opens one completion of several; the others stay on the card.
+    private func openListed(_ index: Int) {
+        guard shown.indices.contains(index) else { return }
+        let alert = shown.remove(at: index)
+        if shown.isEmpty { dismiss() } else if let panel {
+            panel.presentation.reset(count: shown.count, selected: min(panel.presentation.selected, shown.count - 1))
+            layout(panel)
+        }
+        alert.open()
+    }
+
     private func requestExpansion(_ expanded: Bool, for panel: CompletionIslandPanel, animated: Bool) {
         panel.collapseTask?.cancel()
-        if expanded {
-            alertWasHovered = true
-            hideTask?.cancel()
-        } else if alertWasHovered, current?.persistent == false {
-            scheduleHide(seconds: 4)
-        }
+        let persistent = current?.persistent == true
+        if !persistent { expanded ? pauseCountdown() : resumeCountdown() }
         // Answer buttons must stay reachable without hovering.
-        let expanded = expanded || current?.persistent == true
+        let expanded = expanded || persistent
         if expanded || !animated {
             setExpanded(expanded, for: panel, animated: animated)
         } else {
@@ -186,11 +385,37 @@ struct IslandHeader {
         }
     }
 
-    private func scheduleHide(seconds: UInt64) {
+    // MARK: Countdown
+
+    private func runCountdown(_ seconds: TimeInterval) {
+        panel?.presentation.countdown = CompletionCountdown(total: Self.hideDelay, deadline: Date().addingTimeInterval(seconds))
         hideTask?.cancel()
         hideTask = Task { [weak self] in
-            do { try await Task.sleep(nanoseconds: seconds * 1_000_000_000) } catch { return }
+            do { try await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000)) } catch { return }
             self?.dismiss()
+        }
+    }
+
+    private func pauseCountdown() {
+        guard let panel, var countdown = panel.presentation.countdown, countdown.paused == nil else { return }
+        hideTask?.cancel()
+        countdown.paused = countdown.remaining(at: Date())
+        panel.presentation.countdown = countdown
+    }
+
+    private func resumeCountdown() {
+        guard let paused = panel?.presentation.countdown?.paused else { return }
+        runCountdown(max(paused, Self.resumeMinimum))
+    }
+
+    /// A new completion restarts the full time; paused while the card is open.
+    private func restartCountdown() {
+        guard let panel else { return }
+        if panel.presentation.isExpanded {
+            hideTask?.cancel()
+            panel.presentation.countdown = CompletionCountdown(total: Self.hideDelay, deadline: Date(), paused: Self.hideDelay)
+        } else {
+            runCountdown(Self.hideDelay)
         }
     }
 
@@ -199,7 +424,7 @@ struct IslandHeader {
         panel?.collapseTask?.cancel()
         panel?.orderOut(nil)
         panel = nil
-        current = nil
+        shown = []
         presentNext()
     }
     private func makePanel() -> CompletionIslandPanel {
@@ -218,37 +443,32 @@ struct IslandHeader {
         return panel
     }
 
+    /// Opens the pill into the card, or closes it back. The window grows before
+    /// the reveal and shrinks after the close, so only the mask animates.
     private func setExpanded(_ expanded: Bool, for panel: CompletionIslandPanel, animated: Bool) {
-        guard self.panel === panel,
-              panel.presentation.isExpanded != expanded else { return }
+        guard self.panel === panel, panel.presentation.isExpanded != expanded,
+              let surface = panel.contentView as? CompletionIslandSurfaceView else { return }
         let animationID = UUID()
         panel.animationID = animationID
-        let height = panel.topInset + CompletionIslandMetrics.bodyHeight(isExpanded: expanded, valueHeight: panel.valueHeight)
-        var frame = panel.frame
-        frame.origin.y = panel.topEdge - height
-        frame.size.height = height
-        // Grow the transparent canvas before revealing the tray. Never animate the
-        // NSWindow as well: two layout clocks made the glass and content shear apart.
         if expanded || !animated {
-            panel.setFrame(frame, display: true)
+            panel.setFrame(expanded ? panel.cardFrame : panel.pillFrame, display: true)
         }
         panel.presentation.isExpanded = expanded
-        guard let surface = panel.contentView as? CompletionIslandSurfaceView else { return }
-        surface.setVisibleHeight(height, animated: animated) { [weak self, weak panel] in
+        surface.setVisible(expanded ? panel.cardFrame.size : panel.pillFrame.size,
+                           cornerRadius: expanded ? CompletionIslandMetrics.cornerRadius : panel.pillRadius,
+                           animated: animated) { [weak self, weak panel] in
             guard let self, let panel, self.panel === panel,
                   panel.animationID == animationID, !panel.presentation.isExpanded else { return }
-            // Trim the transparent canvas only after the visible surface settles.
-            panel.setFrame(frame, display: true)
+            panel.setFrame(panel.pillFrame, display: true)
         }
     }
 }
 @MainActor
 private final class CompletionIslandPanel: NSPanel {
     let presentation = CompletionIslandPresentation()
-    var size: CompletionIslandSize = .compact
-    var valueHeight: CGFloat = CompletionIslandMetrics.compactValueHeight
-    var topInset: CGFloat = 0
-    var topEdge: CGFloat = 0
+    var cardFrame = NSRect.zero
+    var pillFrame = NSRect.zero
+    var pillRadius: CGFloat = 12
     var animationID = UUID()
     var collapseTask: Task<Void, Never>?
     override var canBecomeKey: Bool { false }
@@ -262,27 +482,85 @@ private final class CompletionIslandPanel: NSPanel {
     @objc func hasKeyAppearance() -> Bool { true }
 }
 
-@MainActor
-private final class CompletionIslandPresentation: ObservableObject {
-    @Published var isExpanded = false
+/// Time left before completions close. Paused while the card is open.
+private struct CompletionCountdown: Equatable {
+    let total: TimeInterval
+    var deadline: Date
+    var paused: TimeInterval? = nil
+    func remaining(at now: Date) -> TimeInterval { paused ?? max(0, deadline.timeIntervalSince(now)) }
 }
 
-/// Compact islands show one value; the medium island is the next-event card.
-private enum CompletionIslandSize { case compact, medium }
+@MainActor
+private final class CompletionIslandPresentation: ObservableObject {
+    /// The card (with its buttons) instead of the pill.
+    @Published var isExpanded = false
+    /// Which of several completions the card shows.
+    @Published private(set) var selected = 0
+    /// +1 when moving to a later completion, -1 to an earlier one.
+    @Published private(set) var direction: CGFloat = 1
+    @Published var countdown: CompletionCountdown?
+    private(set) var count = 1
+
+    func reset(count: Int, selected: Int) {
+        self.count = max(1, count)
+        self.selected = min(max(0, selected), self.count - 1)
+    }
+
+    func select(_ index: Int) {
+        guard index != selected, (0..<count).contains(index) else { return }
+        direction = index > selected ? 1 : -1
+        let reduce = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        withAnimation(reduce ? nil : .easeOut(duration: 0.22)) { selected = index }
+    }
+
+    func step(_ delta: Int) { select(selected + delta) }
+}
+
+/// Sizes of the pill and the card on one display.
+private struct IslandGeometry {
+    let notchHeight: CGFloat
+    let notchWidth: CGFloat
+    let hasNotch: Bool
+    let cardWidth: CGFloat
+    let valueHeight: CGFloat
+    let pill: CGSize
+    var topInset: CGFloat { CompletionIslandMetrics.topInset(for: notchHeight) }
+    /// Room for the page dots in the right ear.
+    var cardEarWidth: CGFloat { (cardWidth - notchWidth) / 2 - CompletionIslandMetrics.earTrailing - 2 }
+    /// The open card below the top of the screen.
+    var cardHeight: CGFloat { topInset + CompletionIslandMetrics.bodyHeight(isExpanded: true, valueHeight: valueHeight) }
+    var canvas: CGSize {
+        CGSize(width: cardWidth, height: CompletionIslandMetrics.bezelOverflow + cardHeight)
+    }
+}
 
 private enum CompletionIslandMetrics {
     static let bezelOverflow: CGFloat = 20
     static let mediumWidth: CGFloat = 340
     /// Reply previews wrap to this many lines; the card height reserves them up front.
     static let summaryLineLimit = 3
+    /// A card holds at most this many completions, one shown at a time.
+    static let pageLimit = 9
+    /// Up to this many completions show as dots; more show "3 / 9".
+    static let dotLimit = 7
 
-    static let compactValueHeight: CGFloat = 44
+    /// The pill is as wide as the card, with a chin below the notch for the countdown.
+    static let pillChin: CGFloat = 6
+    /// The card text's right edge; the ears' count and dots end there too.
+    static let earTrailing: CGFloat = 18
+    /// The card text's left edge, past the group's color strip when there is
+    /// one; the ears' logo starts there too.
+    static func contentLeading(accent: Bool) -> CGFloat { accent ? 21 : 18 }
+    /// The pill on displays without a notch.
+    static let pillWidth: CGFloat = 240
+    static let pillHeight: CGFloat = 30
+    static func pillRadius(height: CGFloat) -> CGFloat { min(16, height / 2) }
+
     /// Medium cards: padding above the first line, spacing between lines, and the
     /// gap kept between the last line and the black-to-glass fade / hover tray.
     static let mediumTopPadding: CGFloat = 4
     static let mediumLineSpacing: CGFloat = 5
     static let mediumBottomGap: CGFloat = 10
-    static let progressRowHeight: CGFloat = 5  // 3 pt bar + 2 pt top padding
 
     private static var lineHeights: [String: CGFloat] = [:]
 
@@ -297,16 +575,24 @@ private enum CompletionIslandMetrics {
         return height
     }
 
+    @MainActor static var headerHeight: CGFloat { max(lineHeight(11, .semibold), lineHeight(17, .medium)) }
+    /// Header, title, then three lines: the group and branch line, when there
+    /// is one, takes the first of them. Every card is this tall, so switching
+    /// between completions never resizes it.
+    /// Beside a notch the header's logo and dots sit in the ears instead.
+    @MainActor static func cardValueHeight(header: Bool) -> CGFloat {
+        mediumValueHeight(lines: (header ? [headerHeight] : [])
+                          + [lineHeight(15, .bold), lineHeight(11.5, .medium) * CGFloat(summaryLineLimit)])
+    }
+
     /// Height of a medium card from its line heights, top to bottom.
     static func mediumValueHeight(lines: [CGFloat]) -> CGFloat {
         mediumTopPadding + lines.reduce(0, +)
             + mediumLineSpacing * CGFloat(max(0, lines.count - 1)) + mediumBottomGap
     }
-    static let collapsedTrayHeight: CGFloat = 0
     /// The 34 pt buttons sit at the bottom of this band, leaving a 10 pt gap
     /// between the content and the controls.
     static let expandedTrayHeight: CGFloat = 44
-    static let expansionDuration: TimeInterval = 0.28
     static let collapseDelay: Duration = .milliseconds(160)
     /// Glass band at the very bottom, collapsed or expanded. Kept short so the
     /// island fits its content; the fade doesn't need to cover the whole band.
@@ -320,7 +606,7 @@ private enum CompletionIslandMetrics {
     static let cornerRadius: CGFloat = 20
 
     static func bodyHeight(isExpanded: Bool, valueHeight: CGFloat) -> CGFloat {
-        valueHeight + (isExpanded ? expandedTrayHeight : collapsedTrayHeight) + glassRimHeight
+        valueHeight + (isExpanded ? expandedTrayHeight : 0) + glassRimHeight
     }
 
     static func topInset(for notchHeight: CGFloat) -> CGFloat {
@@ -328,13 +614,37 @@ private enum CompletionIslandMetrics {
     }
 }
 
-private struct CompletionIslandView: View {
-    let title: String
-    let summary: String?
+/// The sender's logo when bananaShell has one, else the header's symbol.
+private struct IslandLogo: View {
     let header: IslandHeader
+    let origin: CompletionOrigin
+    let size: CGFloat
+
+    var body: some View {
+        if let image = origin.logo {
+            Image(nsImage: image).renderingMode(.template).resizable().scaledToFit()
+                .frame(width: size, height: size)
+                .foregroundStyle(origin.logoTint.map { Color(nsColor: $0) } ?? .orange)
+        } else {
+            Image(systemName: header.icon)
+                .font(.system(size: size * 0.75, weight: .semibold))
+                .foregroundStyle(.orange)
+                .frame(width: size, height: size)
+        }
+    }
+}
+
+private struct CompletionIslandView: View {
+    struct Entry {
+        let title: String
+        let summary: String?
+        let header: IslandHeader
+        let origin: CompletionOrigin
+    }
+    /// Oldest first; the card shows one at a time.
+    let entries: [Entry]
+    let geometry: IslandGeometry
     @ObservedObject var presentation: CompletionIslandPresentation
-    let valueHeight: CGFloat
-    let notchHeight: CGFloat
     let choices: [String]
     let activate: () -> Void
     let answer: (Int) -> Void
@@ -344,32 +654,73 @@ private struct CompletionIslandView: View {
     @State private var isHovered = false
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private typealias M = CompletionIslandMetrics
 
-    private var showsControls: Bool { presentation.isExpanded }
+    private var expanded: Bool { presentation.isExpanded }
+    private var index: Int { min(max(0, presentation.selected), entries.count - 1) }
+    private var entry: Entry { entries[index] }
+    private var several: Bool { entries.count > 1 }
+    private var accent: Color { entry.origin.accent.map { Color(nsColor: $0) } ?? .orange }
 
     var body: some View {
-        VStack(spacing: 0) {
-            Button(action: activate) {
-                CompletionAlertIslandCard(title: title, summary: summary, header: header)
+        let g = geometry
+        ZStack(alignment: .top) {
+            islandGlass
+            notchBlend
+            // The pill's contents leave at once and return once the card has closed.
+            Group {
+                pillContent
+                    .frame(width: g.pill.width, height: g.pill.height, alignment: .top)
+                // On the pill only: the open card holds the countdown anyway.
+                if choices.isEmpty {
+                    CompletionCountdownBar(presentation: presentation, color: accent)
+                        .frame(width: g.hasNotch ? g.pill.width - 2 * M.earTrailing
+                                                : g.pill.width - 2 * max(14, M.pillRadius(height: g.pill.height)),
+                               height: 2)
+                        .offset(y: g.pill.height - 4)
+                        .accessibilityHidden(true)
+                }
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(header.announcement)
-            .accessibilityValue(summary.map { title + ", " + $0 } ?? title)
-            .accessibilityHint(choices.isEmpty ? "Open terminal" : "Open automation")
-            .help(choices.isEmpty ? "Open terminal" : "Open automation")
-            .frame(height: valueHeight, alignment: .top)
-
-            trayControls
-            .frame(maxWidth: .infinity)
-            .frame(height: CompletionIslandMetrics.expandedTrayHeight, alignment: .bottom)
-            .opacity(showsControls ? 1 : 0)
-            .animation(reduceMotion ? nil : .easeInOut(duration: 0.14), value: showsControls)
-            .allowsHitTesting(showsControls)
-            .accessibilityHidden(!showsControls)
+            .offset(y: M.bezelOverflow)
+            .opacity(expanded ? 0 : 1)
+            .animation(reduceMotion ? nil : expanded ? .easeOut(duration: 0.08) : .easeOut(duration: 0.18).delay(0.14),
+                       value: expanded)
+            .accessibilityHidden(expanded)
+            // The card's contents drop down from the menu bar as the island
+            // opens, and slide back up into the notch first when it closes.
+            if g.hasNotch {
+                // The logo stays put in the left ear, pill or card.
+                IslandLogo(header: entry.header, origin: entry.origin, size: 15)
+                    .padding(.leading, M.contentLeading(accent: entry.origin.accent != nil))
+                    .frame(width: g.pill.width, height: g.notchHeight, alignment: .leading)
+                    .offset(y: M.bezelOverflow)
+                    .accessibilityHidden(true)
+            }
+            cardContent
+                .padding(.top, M.bezelOverflow + g.topInset)
+                .frame(width: g.cardWidth)
+                .opacity(expanded ? 1 : 0)
+                .offset(y: expanded || reduceMotion ? 0 : -14)
+                .animation(reduceMotion ? nil : expanded ? .spring(response: 0.42, dampingFraction: 0.86).delay(0.05)
+                                                        : .easeIn(duration: 0.12),
+                           value: expanded)
+                .allowsHitTesting(expanded)
+                .accessibilityHidden(!expanded)
+            if g.hasNotch && several {
+                // The open card's dots, in the right ear where the pill shows the count.
+                CompletionPageDots(count: entries.count, titles: entries.map(\.title), presentation: presentation,
+                                   maxWidth: g.cardEarWidth)
+                    .padding(.trailing, M.earTrailing)
+                    .frame(width: g.cardWidth, height: g.notchHeight, alignment: .trailing)
+                    .offset(y: M.bezelOverflow)
+                    .opacity(expanded ? 1 : 0)
+                    .animation(reduceMotion ? nil : expanded ? .easeOut(duration: 0.2).delay(0.08) : .easeIn(duration: 0.1),
+                               value: expanded)
+                    .allowsHitTesting(expanded)
+                    .accessibilityHidden(!expanded)
+            }
         }
-        .padding(.top, CompletionIslandMetrics.bezelOverflow + CompletionIslandMetrics.topInset(for: notchHeight))
-        .frame(maxWidth: .infinity)
-        .frame(height: CompletionIslandMetrics.bezelOverflow + CompletionIslandMetrics.topInset(for: notchHeight) + CompletionIslandMetrics.bodyHeight(isExpanded: true, valueHeight: valueHeight), alignment: .top)
+        .frame(width: g.canvas.width, height: g.canvas.height, alignment: .top)
         .contentShape(Rectangle())
         .background {
             IslandHoverTracker { hovered in
@@ -383,27 +734,17 @@ private struct CompletionIslandView: View {
         .onChange(of: voiceOverEnabled) { enabled in
             DispatchQueue.main.async { expansionChanged(isHovered || enabled, !reduceMotion) }
         }
-        .background(alignment: .top) {
-            notchBlend
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-        }
-        .background(alignment: .top) {
-            islandGlass
-                .accessibilityHidden(true)
-        }
     }
 
-    private var visibleHeight: CGFloat {
-        CompletionIslandMetrics.bezelOverflow + CompletionIslandMetrics.topInset(for: notchHeight)
-            + CompletionIslandMetrics.bodyHeight(isExpanded: presentation.isExpanded, valueHeight: valueHeight)
-    }
+    // Glass and black always fill the whole card. The surface's mask alone
+    // shapes the pill and the card, so the outline moves on one clock.
+    private var cardSize: CGSize { CGSize(width: geometry.cardWidth, height: M.bezelOverflow + geometry.cardHeight) }
 
-    /// The official SwiftUI Liquid Glass, sized to the visible island so its
-    /// refracting edge sits on the actual bottom rim and follows the tray reveal.
+    /// The official SwiftUI Liquid Glass, sized to the card so its refracting
+    /// edge sits on the card's bottom rim.
     @ViewBuilder
     private var islandGlass: some View {
-        let shape = RoundedRectangle(cornerRadius: CompletionIslandMetrics.cornerRadius, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: M.cornerRadius, style: .continuous)
         Group {
             if #available(macOS 26.0, *) {
                 Color.clear.glassEffect(.clear, in: shape)
@@ -411,38 +752,102 @@ private struct CompletionIslandView: View {
                 shape.fill(.ultraThinMaterial)
             }
         }
-        .frame(height: visibleHeight)
-        .animation(reduceMotion ? nil : .easeInOut(duration: CompletionIslandMetrics.expansionDuration),
-                   value: presentation.isExpanded)
+        .frame(width: cardSize.width, height: cardSize.height)
+        .accessibilityHidden(true)
     }
 
     /// Solid black where the panel meets the hardware notch, melting into the
-    /// clear glass so only the lower rim reads as glass. Tracks the tray reveal.
+    /// clear glass so only the card's rim reads as glass. The pill lies wholly
+    /// inside the solid part.
     private var notchBlend: some View {
-        let solid = CompletionIslandMetrics.bezelOverflow + CompletionIslandMetrics.topInset(for: notchHeight)
-        let height = solid + CompletionIslandMetrics.bodyHeight(isExpanded: presentation.isExpanded, valueHeight: valueHeight)
-        // Solid black behind the content, then one long, gentle fade from just
-        // above the last line to the bottom edge. The hover tray sits inside the
-        // fade (partly dark, so its glyphs stay legible) and the bottom keeps a
-        // faint tint. Smoothstep keeps both ends flat, avoiding visible bands.
-        let fadeStart = max(solid, solid + valueHeight - CompletionIslandMetrics.fadeOverlap) / height
-        let floor = CompletionIslandMetrics.fadeEndOpacity
+        let g = geometry
+        let solid = M.bezelOverflow + g.topInset
+        let height = M.bezelOverflow + g.cardHeight
+        // One long, gentle fade from just above the last line to the bottom
+        // edge; the tray sits inside it and the bottom keeps a faint tint.
+        // Smoothstep keeps both ends flat, avoiding visible bands.
+        let fadeStart = max(solid, solid + g.valueHeight - M.fadeOverlap) / height
+        let floor = M.fadeEndOpacity
         let samples = 32
         let stops: [Gradient.Stop] = [.init(color: .black, location: 0)]
             + (0...samples).map { step in
                 let u = Double(step) / Double(samples)
-                // Half linear, half smoothstep: flat where it leaves the black, but a
-                // gentler middle than pure smoothstep (peak slope 1.25 instead of 1.5).
                 let eased = 0.5 * u + 0.5 * u * u * (3 - 2 * u)
                 return .init(color: .black.opacity(1 - (1 - floor) * eased),
                              location: fadeStart + (1 - fadeStart) * u)
             }
         return LinearGradient(stops: stops, startPoint: .top, endPoint: .bottom)
-        .frame(height: height)
-        // Match the glass outline; a bare rectangle shows square corners past the rounded rim.
-        .clipShape(RoundedRectangle(cornerRadius: CompletionIslandMetrics.cornerRadius, style: .continuous))
-        .animation(reduceMotion ? nil : .easeInOut(duration: CompletionIslandMetrics.expansionDuration),
-                   value: presentation.isExpanded)
+        .frame(width: cardSize.width, height: height)
+        .clipShape(RoundedRectangle(cornerRadius: M.cornerRadius, style: .continuous))
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    /// The closed island: the sender's logo in the left ear, the count (or the
+    /// group's color) in the right. Without a notch the title sits between.
+    private var pillContent: some View {
+        HStack(spacing: 8) {
+            if !geometry.hasNotch {
+                IslandLogo(header: entry.header, origin: entry.origin, size: 15)
+                Text(verbatim: entry.title)
+                    .font(SuiteFont.font(size: 12, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 0)
+            if several {
+                Text(verbatim: String(entries.count))
+                    .font(SuiteFont.font(size: 11, weight: .bold))
+                    .monospacedDigit()
+                    .foregroundStyle(Color.black.opacity(0.86))
+                    .padding(.horizontal, 5)
+                    .frame(minWidth: 17, minHeight: 17)
+                    .background(Color.orange, in: Capsule())
+                    .contentTransition(.numericText())
+            } else {
+                Circle().fill(accent).frame(width: 7, height: 7)
+            }
+        }
+        .padding(.leading, 12)
+        .padding(.trailing, geometry.hasNotch ? M.earTrailing : 12)
+        .frame(height: geometry.hasNotch ? geometry.notchHeight : geometry.pill.height)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(several ? entry.header.name + ", \(entries.count) terminals" : entry.header.announcement)
+        .accessibilityValue(entry.title)
+    }
+
+    private var cardContent: some View {
+        VStack(spacing: 0) {
+            Button(action: activate) {
+                ZStack(alignment: .topLeading) {
+                    CompletionAlertIslandCard(entry: entry, showsHeader: !geometry.hasNotch, showsStatus: !several)
+                        .id(index)
+                        .transition(.asymmetric(
+                            insertion: .offset(x: 28 * presentation.direction).combined(with: .opacity),
+                            removal: .offset(x: -28 * presentation.direction).combined(with: .opacity)))
+                }
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+                .clipped()
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(entry.header.announcement)
+            .accessibilityValue(entry.summary.map { entry.title + ", " + $0 } ?? entry.title)
+            .accessibilityHint(choices.isEmpty ? "Open terminal" : "Open automation")
+            .help(choices.isEmpty ? "Open terminal" : "Open automation")
+            // Outside the card's button, so a dot switches instead of opening.
+            .overlay(alignment: .topTrailing) {
+                if several && !geometry.hasNotch {
+                    CompletionPageDots(count: entries.count, titles: entries.map(\.title), presentation: presentation)
+                        .padding(.top, M.mediumTopPadding)
+                        .padding(.trailing, 14)
+                }
+            }
+            .frame(height: geometry.valueHeight, alignment: .top)
+
+            trayControls
+                .frame(maxWidth: .infinity)
+                .frame(height: M.expandedTrayHeight, alignment: .bottom)
+        }
     }
 
     private var trayControls: some View {
@@ -464,50 +869,161 @@ private struct CompletionIslandView: View {
                 .help(choices.isEmpty ? "Open terminal" : "Open automation")
                 .accessibilityLabel(choices.isEmpty ? "Open terminal" : "Open automation")
             Button(action: close) { Image(systemName: "xmark") }
-                .buttonStyle(IslandTrayButtonStyle(title: "Close"))
-                .help("Dismiss alert")
-                .accessibilityLabel("Dismiss alert")
+                .buttonStyle(IslandTrayButtonStyle(title: several ? "Close all" : "Close"))
+                .help(several ? "Dismiss all alerts" : "Dismiss alert")
+                .accessibilityLabel(several ? "Dismiss all alerts" : "Dismiss alert")
         }
         .padding(.horizontal, 16)
     }
 }
 
 private struct CompletionAlertIslandCard: View {
-    let title: String
-    let summary: String?
-    let header: IslandHeader
+    let entry: CompletionIslandView.Entry
+    /// Off beside a notch, whose ears hold the logo and dots.
+    var showsHeader = true
+    /// Off when page dots take the status's place.
+    var showsStatus = true
+    private typealias M = CompletionIslandMetrics
+
     var body: some View {
-        VStack(alignment: .leading, spacing: CompletionIslandMetrics.mediumLineSpacing) {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Image(systemName: header.icon)
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(.orange)
-                Text(verbatim: header.name)
-                    .font(SuiteFont.font(size: 11, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.6))
-                Spacer(minLength: 8)
-                Text(verbatim: header.status)
-                    .font(SuiteFont.font(size: 17, weight: .medium))
-                    .monospacedDigit()
-                    .foregroundStyle(.orange)
+        let meta = entry.origin.meta
+        HStack(alignment: .top, spacing: 9) {
+            if let accent = entry.origin.accent {
+                // The group's color, down the card's left edge.
+                Capsule().fill(Color(nsColor: accent))
+                    .frame(width: 3)
+                    .frame(maxHeight: .infinity)
+                    .accessibilityHidden(true)
             }
-            Text(verbatim: title)
-                .font(SuiteFont.font(size: 15, weight: .bold))
-                .foregroundStyle(.white)
-                .lineLimit(1)
-            Text(verbatim: summary ?? "Check the terminal for the result")
-                .font(SuiteFont.font(size: 11.5, weight: .medium))
-                .foregroundStyle(.white.opacity(0.7))
-                .lineLimit(summary == nil ? 1 : CompletionIslandMetrics.summaryLineLimit)
-                .fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: M.mediumLineSpacing) {
+                if showsHeader {
+                HStack(spacing: 6) {
+                    IslandLogo(header: entry.header, origin: entry.origin, size: 12)
+                    Text(verbatim: entry.header.name)
+                        .font(SuiteFont.font(size: 11, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.6))
+                    Spacer(minLength: 8)
+                    Text(verbatim: entry.header.status)
+                        .font(SuiteFont.font(size: 17, weight: .medium))
+                        .monospacedDigit()
+                        .foregroundStyle(.orange)
+                        .opacity(showsStatus ? 1 : 0)
+                        .accessibilityHidden(!showsStatus)
+                }
+                .frame(height: M.headerHeight)
+                }
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(verbatim: entry.title)
+                        .font(SuiteFont.font(size: 15, weight: .bold))
+                        .foregroundStyle(.white)
+                    if let meta {
+                        Text(verbatim: meta)
+                            .font(SuiteFont.font(size: 11.5, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.45))
+                    }
+                }
+                Text(verbatim: entry.summary ?? "Check the terminal for the result")
+                    .font(SuiteFont.font(size: 11.5, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.7))
+                    .lineLimit(entry.summary == nil ? 1 : M.summaryLineLimit - (meta == nil ? 0 : 1))
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+            }
         }
         .lineLimit(1)
         .truncationMode(.tail)
-        .frame(maxWidth: .infinity, alignment: .topLeading)
-        .padding(.horizontal, 18)
-        .padding(.top, CompletionIslandMetrics.mediumTopPadding)
+        .padding(.leading, entry.origin.accent == nil ? M.contentLeading(accent: false) : 9)
+        .padding(.trailing, M.earTrailing)
+        .padding(.top, M.mediumTopPadding)
+        .padding(.bottom, M.mediumBottomGap)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// Dots for switching between completions on one card, oldest first. Past
+/// `dotLimit` they read "3 / 9". A two-finger swipe also switches.
+private struct CompletionPageDots: View {
+    let count: Int
+    let titles: [String]
+    @ObservedObject var presentation: CompletionIslandPresentation
+    /// Falls back to "3 / 9" when the dots would be wider.
+    var maxWidth: CGFloat = .infinity
+
+    private var compact: Bool { maxWidth.isFinite }
+    private var dotsFit: Bool {
+        count <= CompletionIslandMetrics.dotLimit
+            && CompletionPageDot.width(selected: true, compact: compact)
+                + CGFloat(count - 1) * CompletionPageDot.width(selected: false, compact: compact) <= maxWidth
+    }
+
+    var body: some View {
+        Group {
+            if dotsFit {
+                HStack(spacing: 0) {
+                    ForEach(0..<count, id: \.self) { index in
+                        CompletionPageDot(selected: presentation.selected == index, compact: compact) { presentation.select(index) }
+                            .accessibilityLabel("Show \(titles[index])")
+                            .accessibilityValue("\(index + 1) of \(count)")
+                            .accessibilityAddTraits(presentation.selected == index ? .isSelected : [])
+                    }
+                }
+            } else {
+                Text(verbatim: "\(presentation.selected + 1) / \(count)")
+                    .font(SuiteFont.font(size: 12, weight: .semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(.white.opacity(0.7))
+                    .accessibilityLabel("\(presentation.selected + 1) of \(count)")
+            }
+        }
+        .frame(height: compact ? nil : CompletionIslandMetrics.headerHeight)
+        .animation(.spring(response: 0.3, dampingFraction: 0.8), value: presentation.selected)
+    }
+}
+
+private struct CompletionPageDot: View {
+    let selected: Bool
+    /// Tighter spacing, to fit beside a notch.
+    var compact = false
+    let action: () -> Void
+    @State private var hovered = false
+
+    /// The width each dot takes, its hit area included.
+    static func width(selected: Bool, compact: Bool) -> CGFloat {
+        (selected ? 14 : 6) + (compact ? 4 : 6)
+    }
+
+    var body: some View {
+        Button(action: action) {
+            Capsule()
+                .fill(selected ? Color.orange : Color.white.opacity(hovered ? 0.75 : 0.35))
+                .frame(width: selected ? 14 : 6, height: 6)
+                .frame(width: Self.width(selected: selected, compact: compact), height: 22)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        // The island never becomes key; this tracker reports hover anyway.
+        .background { IslandButtonHoverTracker { hovered = $0 } }
+    }
+}
+
+/// A thin bar that empties as the time to close runs out, and holds while paused.
+private struct CompletionCountdownBar: View {
+    @ObservedObject var presentation: CompletionIslandPresentation
+    let color: Color
+
+    var body: some View {
+        let countdown = presentation.countdown
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: countdown == nil || countdown?.paused != nil)) { context in
+            let fraction = countdown.map { min(1, $0.remaining(at: context.date) / $0.total) } ?? 0
+            GeometryReader { proxy in
+                Capsule().fill(color.opacity(0.9))
+                    .frame(width: proxy.size.width * fraction)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .opacity(countdown == nil ? 0 : 1)
     }
 }
 
@@ -678,56 +1194,129 @@ private struct IslandHoverTracker: NSViewRepresentable {
     }
 }
 
-/// Keep the clipping surface outside the SwiftUI hosting tree so only its frame
-/// animates and the foreground is revealed by it, never resized. The glass itself
-/// is SwiftUI's `glassEffect`, drawn inside the hosted view.
+/// Hosts the island at a fixed size and reveals part of it through a mask, so
+/// opening and closing only animates the mask: the content never resizes or
+/// moves while the window grows before an opening or shrinks after a close.
 @MainActor
 private final class CompletionIslandSurfaceView: NSView {
-    private let surface: NSView
-    override var isFlipped: Bool { true }
+    private let host: NSView
+    private let shape = CALayer()
+    private let canvas: CGSize
+    private var visible: CGSize
+    private var radius: CGFloat
+    /// Called with +1 or -1 for a two-finger swipe left or right.
+    var swiped: (Int) -> Void = { _ in }
+    private var swipe: CGFloat = 0
+    private var swipeUsed = false
 
-    init(frame: NSRect, rootView: CompletionIslandView) {
-        let content = IslandGlassContentView()
-        content.clipsToBounds = true
+    init(frame: NSRect, rootView: CompletionIslandView, canvas: CGSize, visible: CGSize, cornerRadius: CGFloat) {
         let host = NSHostingView(rootView: rootView)
         host.sizingOptions = []
-        host.translatesAutoresizingMaskIntoConstraints = false
-        content.addSubview(host)
-        NSLayoutConstraint.activate([
-            host.leadingAnchor.constraint(equalTo: content.leadingAnchor),
-            host.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-            host.topAnchor.constraint(equalTo: content.topAnchor),
-            host.heightAnchor.constraint(equalToConstant: CompletionIslandMetrics.bezelOverflow
-                + CompletionIslandMetrics.topInset(for: rootView.notchHeight)
-                + CompletionIslandMetrics.bodyHeight(isExpanded: true, valueHeight: rootView.valueHeight))
-        ])
-        surface = content
+        self.host = host
+        self.canvas = canvas
+        self.visible = visible
+        self.radius = cornerRadius
         super.init(frame: frame)
-        clipsToBounds = true
-        surface.autoresizingMask = [.width]
-        surface.frame = surfaceFrame(height: frame.height)
-        addSubview(surface)
+        wantsLayer = true
+        addSubview(host)
+        shape.backgroundColor = NSColor.black.cgColor
+        shape.cornerCurve = .continuous
+        layer?.mask = shape
+        place()
     }
 
     required init?(coder: NSCoder) { nil }
 
-    func setVisibleHeight(_ height: CGFloat, animated: Bool, completion: @escaping () -> Void) {
-        // Reserve window space separately; the clip follows the glass on the same curve.
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = animated ? CompletionIslandMetrics.expansionDuration : 0
-            context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-            surface.animator().frame = surfaceFrame(height: height)
-        } completionHandler: {
-            completion()
+    override var isFlipped: Bool { false }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        place()
+    }
+
+    /// Keeps the content centered under the top edge and the mask on the visible part.
+    private func place() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        host.frame = NSRect(x: (bounds.width - canvas.width) / 2,
+                            y: bounds.height + CompletionIslandMetrics.bezelOverflow - canvas.height,
+                            width: canvas.width, height: canvas.height)
+        shape.frame = maskRect(visible)
+        shape.cornerRadius = radius
+        CATransaction.commit()
+    }
+
+    /// Centered at the top; it extends above the window so only the bottom corners show.
+    private func maskRect(_ size: CGSize) -> CGRect {
+        CGRect(x: (bounds.width - size.width) / 2, y: bounds.height - size.height,
+               width: size.width, height: size.height + CompletionIslandMetrics.bezelOverflow)
+    }
+
+    /// Opening springs out from the pill; closing tucks back quickly. Each
+    /// starts from what is on screen, so a reversal midway never jumps.
+    func setVisible(_ size: CGSize, cornerRadius: CGFloat, animated: Bool, completion: @escaping () -> Void) {
+        let opening = size.width * size.height > visible.width * visible.height
+        // Only the size on screen carries over: the window may have just grown,
+        // and the last rendered position still sits in its old coordinates.
+        let shown = shape.presentation() ?? shape
+        let start = maskRect(CGSize(width: shown.bounds.width,
+                                    height: shown.bounds.height - CompletionIslandMetrics.bezelOverflow))
+        let from = (bounds: CGRect(origin: .zero, size: start.size),
+                    position: CGPoint(x: start.midX, y: start.midY), radius: shown.cornerRadius)
+        visible = size
+        radius = cornerRadius
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        CATransaction.setCompletionBlock(completion)
+        shape.frame = maskRect(size)
+        shape.cornerRadius = cornerRadius
+        if animated {
+            shape.removeAllAnimations()
+            // Opening reads like a menu dropping from the menu bar: the width
+            // snaps out first, then the height falls on a slightly softer spring.
+            // Closing pulls the bottom up into the notch.
+            let to = (bounds: shape.bounds, position: shape.position)
+            let changes: [(key: String, from: CGFloat, to: CGFloat, horizontal: Bool)] = [
+                ("bounds.size.width", from.bounds.width, to.bounds.width, true),
+                ("position.x", from.position.x, to.position.x, true),
+                ("bounds.size.height", from.bounds.height, to.bounds.height, false),
+                ("position.y", from.position.y, to.position.y, false),
+                ("cornerRadius", from.radius, cornerRadius, false),
+            ]
+            for change in changes where change.from != change.to {
+                let animation: CABasicAnimation
+                if opening {
+                    // Nearly critically damped: a soft settle without overshooting
+                    // the window, which would clip the outline flat.
+                    let spring = CASpringAnimation(keyPath: change.key)
+                    spring.mass = 1
+                    spring.stiffness = change.horizontal ? 420 : 230
+                    spring.damping = change.horizontal ? 40 : 28
+                    spring.duration = spring.settlingDuration
+                    if !change.horizontal { spring.beginTime = CACurrentMediaTime() + 0.03; spring.fillMode = .backwards }
+                    animation = spring
+                } else {
+                    animation = CABasicAnimation(keyPath: change.key)
+                    animation.duration = change.horizontal ? 0.26 : 0.22
+                    animation.timingFunction = CAMediaTimingFunction(controlPoints: 0.4, 0, 0.2, 1)
+                }
+                animation.fromValue = change.from
+                animation.toValue = change.to
+                shape.add(animation, forKey: change.key)
+            }
+        }
+        CATransaction.commit()
+    }
+
+    /// One page per trackpad swipe; momentum and mouse wheels are ignored.
+    override func scrollWheel(with event: NSEvent) {
+        guard event.hasPreciseScrollingDeltas, event.momentumPhase.isEmpty else { return }
+        if event.phase.contains(.began) { swipe = 0; swipeUsed = false }
+        guard !swipeUsed, abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY) else { return }
+        swipe += event.scrollingDeltaX
+        if abs(swipe) > 36 {
+            swipeUsed = true
+            swiped(swipe < 0 ? 1 : -1)
         }
     }
-
-    private func surfaceFrame(height: CGFloat) -> NSRect {
-        NSRect(x: 0, y: -CompletionIslandMetrics.bezelOverflow, width: bounds.width,
-               height: height + CompletionIslandMetrics.bezelOverflow)
-    }
-}
-
-private final class IslandGlassContentView: NSView {
-    override var isFlipped: Bool { true }
 }

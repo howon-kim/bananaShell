@@ -56,7 +56,7 @@ enum DebugSnapshots {
             }
             exit(0)
         }
-        let modes = ["--render-marketplace", "--render-tabbar", "--render-settings", "--render-prompt-options", "--render-automations", "--render-extensions", "--render-terminal"]
+        let modes = ["--render-marketplace", "--render-tabbar", "--render-settings", "--render-prompt-options", "--render-automations", "--render-extensions", "--render-terminal", "--render-terminalbar", "--render-maximized"]
         guard let flag = args.firstIndex(where: modes.contains), args.indices.contains(flag + 1) else { return }
         let mode = args[flag]
         let tabBar = mode == "--render-tabbar"
@@ -78,6 +78,42 @@ enum DebugSnapshots {
             state.selected = ["keys": .keys, "automations": .automations, "themes": .themes, "settings": .settings][selection ?? ""] ?? .activity
             host = NSHostingView(rootView: ThemedRoot(content: FavoriteTabs(state: state, select: { _ in })
                 .frame(maxWidth: .infinity, maxHeight: .infinity).background(Color(nsColor: shellSurface))))
+        } else if mode == "--render-terminalbar" {
+            // The terminal bar over three pages: two open, one collapsed; the
+            // last argument "single" shows one page only.
+            let state = WorkspaceState()
+            let names = ["✳ Daily schedule", "✳ Terminal startup issue", "⠂ Claude Code", "xb", "~/Github/bananaShell", "npm run dev", "htop"]
+            let icons: [String?] = ["claude", "claude", "claude", nil, nil, nil, nil]
+            state.tabs = names.indices.map { TabActivity(id: $0 + 1, shortcutSlot: $0, programIcon: icons[$0], name: names[$0],
+                                                         status: "", directory: "~", busy: false, limits: []) }
+            state.activityBoards.reconcile(with: Array(names.indices))
+            if selection != "single" {
+                state.activityBoards.setGrid(.quad, keeping: 0)
+                state.activityBoards.receive([], in: 1, asPage: true)
+                _ = state.activityBoards.transfer([4, 5, 6], from: 1, to: 1, asPage: false, on: 1)
+            } else {
+                state.activityBoards = ActivityBoards()
+                state.activityBoards.reconcile(with: [0, 1, 2, 3])
+            }
+            state.selected = .activity
+            state.activityTerminal = 2
+            host = NSHostingView(rootView: ThemedRoot(content: VStack(spacing: 0) {
+                TerminalToolbar(state: state, select: { _ in }, focusTerminal: { _ in }, close: { _ in }, move: { _, _ in })
+                    .frame(height: 36)
+                Color(nsColor: shellSurface)
+            }.frame(maxWidth: .infinity, maxHeight: .infinity)))
+        } else if mode == "--render-maximized" {
+            // The title bar of a maximized terminal running a busy build.
+            let state = WorkspaceState()
+            state.tabs = [TabActivity(id: 1, shortcutSlot: 0, programIcon: "claude", name: "✳ Fix the release script",
+                                      status: "claude running", directory: "~/Github/bananaShell", busy: true, limits: [],
+                                      resources: ProcessResources(cpuPercent: 142, memoryBytes: 1_288_490_189, processCount: 6))]
+            state.activityBoards.reconcile(with: [0])
+            state.selected = .shell(1)
+            host = NSHostingView(rootView: ThemedRoot(content: VStack(spacing: 0) {
+                MaximizedTerminalHeader(state: state, restore: { _ in }, close: { _ in }).frame(height: ActivityTileLayout.header)
+                Color(nsColor: PromptSetup.background(forShell: "/bin/zsh"))
+            }.frame(maxWidth: .infinity, maxHeight: .infinity).background(Color(nsColor: PromptSetup.background(forShell: "/bin/zsh")))))
         } else if mode == "--render-settings" {
             host = NSHostingView(rootView: ThemedRoot(content: PromptSettings(initialSection: selection, didChange: {})
                 .background(Color(nsColor: shellSurface))))

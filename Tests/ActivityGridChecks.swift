@@ -21,16 +21,22 @@ struct ActivityGridChecks {
             precondition(abs(layout.cardSize.height * CGFloat(grid.rows) + 6 * CGFloat(grid.rows - 1) + 20 - 700) < 0.001)
             var boards = ActivityBoards()
             boards.reconcile(with: Array(0..<17))
-            boards.setGrid(grid, keeping: 16)
-            precondition(boards.current.visibleSlots.contains(16))
-            precondition(boards.current.pageCount == (17 + grid.capacity - 1) / grid.capacity)
+            // Only the page holding the kept terminal changes; what it no longer
+            // fits continues on following pages in the same layout.
+            boards.setGrid(grid, keeping: 0)
+            precondition(boards.current.visibleSlots.contains(0))
+            let firstPages = (4 + grid.capacity - 1) / grid.capacity
+            precondition(boards.current.pageCount == firstPages + 4)
+            precondition((0..<firstPages).allSatisfy { boards.current.grid(on: $0) == grid })
+            precondition((firstPages..<firstPages + 4).allSatisfy { boards.current.grid(on: $0) == .quad })
+            precondition(Array(boards.current.slots(on: firstPages)) == [4, 5, 6, 7])
             let snapshot = try JSONEncoder().encode(boards)
             let restored = try JSONDecoder().decode(ActivityBoards.self, from: snapshot)
             precondition(restored == boards)
             boards.setPage(0)
             precondition(boards.current.paginatedSlots.map(Array.init) ==
                 (0..<boards.current.pageCount).map { Array(boards.current.slots(on: $0)) })
-            precondition(Array(boards.current.visibleSlots) == Array(0..<grid.capacity))
+            precondition(Array(boards.current.visibleSlots) == Array(0..<min(4, grid.capacity)))
             // Explicit pages must remain separate when switching between rectangular layouts.
             boards.insert(17, startingPage: true)
             boards.setGrid(.dual, keeping: 17)
@@ -38,6 +44,37 @@ struct ActivityGridChecks {
             boards.setGrid(.six, keeping: 17)
             precondition(Array(boards.current.visibleSlots) == [17])
         }
+        // Each page keeps its own layout. Leaving the one-terminal layout joins
+        // the run of one-terminal pages back into one page.
+        var perPage = ActivityBoards()
+        perPage.reconcile(with: Array(0..<10))
+        perPage.setPage(1)
+        perPage.setGrid(.dual, keeping: nil)
+        precondition(perPage.current.paginatedSlots.map(Array.init) == [[0, 1, 2, 3], [4, 5], [6, 7], [8, 9]])
+        precondition([0, 1, 2, 3].map { perPage.current.grid(on: $0) } == [.quad, .dual, .dual, .quad])
+        precondition(perPage.current.page == 1 && perPage.current.visibleGrid == .dual)
+        perPage.setGrid(.single, keeping: 5)
+        precondition(perPage.current.paginatedSlots.map(Array.init) == [[0, 1, 2, 3], [4], [5], [6, 7], [8, 9]])
+        precondition(Array(perPage.current.visibleSlots) == [5] && !perPage.current.isAllSingle)
+        perPage.setGrid(.six, keeping: 4)
+        precondition(perPage.current.paginatedSlots.map(Array.init) == [[0, 1, 2, 3], [4, 5], [6, 7], [8, 9]])
+        precondition([0, 1, 2, 3].map { perPage.current.grid(on: $0) } == [.quad, .six, .dual, .quad])
+        // New pages take the layout picked last; removing a terminal keeps every page's layout.
+        perPage.insert(10, startingPage: true)
+        precondition(perPage.current.visibleGrid == .six)
+        perPage.remove(0)
+        precondition([0, 1, 2, 3, 4].map { perPage.current.grid(on: $0) } == [.quad, .six, .dual, .quad, .six])
+        let perPageRestored = try JSONDecoder().decode(ActivityBoards.self, from: JSONEncoder().encode(perPage))
+        precondition(perPageRestored == perPage)
+        // Boards saved before per-page layouts show every page in the group's layout.
+        let legacy = try JSONDecoder().decode(ActivityBoard.self, from: Data(#"{"id":1,"grid":5,"slots":[0,1,2,3,4],"page":0,"pageBreaks":[1]}"#.utf8))
+        precondition(legacy.paginatedSlots.map(Array.init) == [[0], [1, 2], [3, 4]])
+        precondition((0..<3).allSatisfy { legacy.grid(on: $0) == .dual })
+        var allSingle = ActivityBoards()
+        allSingle.reconcile(with: [0, 1, 2])
+        allSingle.setGrid(.single, keeping: nil)
+        precondition(allSingle.current.isAllSingle && allSingle.current.pageCount == 3)
+
         // A detached group preserves page breaks, selection, name and layout,
         // while its terminals stop belonging to the source window.
         var source = ActivityBoards()

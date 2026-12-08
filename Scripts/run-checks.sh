@@ -23,6 +23,8 @@ checks=(
   "TerminalStatusPollerChecks|Sources/PersistentTerminal.swift|"
   "PromptEngineChecks|Sources/PromptEngine.swift|"
   "TerminalSlotChecks|Sources/TerminalSlots.swift|"
+  "ForegroundProgramChecks|Sources/ForegroundProgram.swift|"
+  "ProcessResourcesChecks|Sources/ProcessResources.swift|"
   "ExtensionCatalogChecks|Sources/ExtensionCatalog.swift|zstd"
 )
 
@@ -48,7 +50,7 @@ for entry in "${checks[@]}"; do
   fi
 done
 
-for check in claude_completion_checks.py xcode_quick_build_checks.py; do
+for check in claude_completion_checks.py agent_completion_checks.py cursor_usage_checks.py xcode_quick_build_checks.py; do
   echo "::group::$check"
   if python3 "Tests/$check"; then
     echo "::endgroup::"
