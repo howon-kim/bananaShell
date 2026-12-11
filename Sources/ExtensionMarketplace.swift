@@ -3,15 +3,28 @@ import SwiftUI
 
 // MARK: - Items
 
-/// One card in the marketplace: a zsh extension, a prompt engine or the built-in tmux layer.
+/// One card in the marketplace: a zsh extension, a prompt engine or a built-in terminal feature.
 private enum ExtensionItem: Hashable, Identifiable {
     case plugin(ShellPlugin)
     case engine(PromptEngine)
-    case tmux
+    case usage
+    case resources
+
+    static let builtIns: [ExtensionItem] = [.usage, .resources]
+
+    /// The setting a built-in feature's switch turns on and off.
+    var builtInKey: String? {
+        switch self {
+        case .usage: return TerminalReadouts.usageKey
+        case .resources: return TerminalReadouts.resourcesKey
+        case .plugin, .engine: return nil
+        }
+    }
 
     var id: String {
         switch self {
-        case .tmux: return "builtin-tmux"
+        case .usage: return "builtin-ai-usage"
+        case .resources: return "builtin-resources"
         case .plugin(let plugin): return "plugin-" + plugin.id
         case .engine(let engine): return "engine-" + engine.rawValue
         }
@@ -20,7 +33,8 @@ private enum ExtensionItem: Hashable, Identifiable {
     /// “zsh-history-substring-search” → “History Substring Search”.
     var name: String {
         switch self {
-        case .tmux: return "tmux"
+        case .usage: return "AI Usage"
+        case .resources: return "CPU and Memory"
         case .engine(let engine): return engine.title
         case .plugin(let plugin):
             if plugin == .xcodeBuild { return "Xcode Quick Build" }
@@ -31,7 +45,8 @@ private enum ExtensionItem: Hashable, Identifiable {
 
     var identifier: String {
         switch self {
-        case .tmux: return "tmux"
+        case .usage: return "ai-usage"
+        case .resources: return "resource-usage"
         case .plugin(let plugin): return plugin.id
         case .engine(let engine): return engine.rawValue
         }
@@ -41,7 +56,8 @@ private enum ExtensionItem: Hashable, Identifiable {
         switch self {
         case .engine(.starship): return "sparkles"
         case .engine(.posh): return "chevron.right.square"
-        case .tmux: return "rectangle.split.3x1"
+        case .usage: return "gauge.with.dots.needle.33percent"
+        case .resources: return "cpu"
         case .plugin(let plugin):
             switch plugin.id {
             case ShellPlugin.suggestions.id: return "text.line.last.and.arrowtriangle.forward"
@@ -62,7 +78,7 @@ private enum ExtensionItem: Hashable, Identifiable {
         switch self {
         case .plugin: return "Shell extension"
         case .engine: return "Prompt engine"
-        case .tmux: return "Terminal layer"
+        case .usage, .resources: return "Terminal readout"
         }
     }
 }
@@ -89,7 +105,6 @@ struct ExtensionMarketplaceView: View {
     @State private var removal: ShellPlugin?
     @State private var installingEngine: EngineInstall?
     @State private var installedEngines: Set<PromptEngine> = []
-    @AppStorage(PersistentTerminal.interactionKey) private var tmuxInteraction = true
 
     private struct EngineInstall: Identifiable {
         let engine: PromptEngine
@@ -115,7 +130,7 @@ struct ExtensionMarketplaceView: View {
         switch item {
         case .plugin(let plugin): return catalog.installed.contains(plugin)
         case .engine(let engine): return installedEngines.contains(engine)
-        case .tmux: return true
+        case .usage, .resources: return true
         }
     }
 
@@ -169,8 +184,8 @@ struct ExtensionMarketplaceView: View {
         .onAppear {
             refreshEngines()
             if let id = initialSelection {
-                selection = id == ExtensionItem.tmux.identifier ? .tmux
-                    : PromptEngine(rawValue: id).map(ExtensionItem.engine) ?? .plugin(ShellPlugin(id: id))
+                selection = ExtensionItem.builtIns.first { $0.identifier == id }
+                    ?? PromptEngine(rawValue: id).map(ExtensionItem.engine) ?? .plugin(ShellPlugin(id: id))
             }
         }
         .task { await catalog.refresh(ifOlderThan: 86_400) }
@@ -237,30 +252,36 @@ struct ExtensionMarketplaceView: View {
         .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.white.opacity(0.07)))
     }
 
-    /// The built-in tmux layer is always installed, so it shows outside Updates when the search matches.
-    private var showsTmux: Bool {
-        section != .updates && ExtensionIndex.matches(query, in: ["tmux", "mouse scrollback copy selection terminal"])
+    /// Built-in features are always installed, so they show outside Updates when the search matches.
+    private var builtIns: [ExtensionItem] {
+        guard section != .updates else { return [] }
+        return ExtensionItem.builtIns.filter { ExtensionIndex.matches(query, in: [$0.name, $0.identifier, summary($0)]) }
     }
 
-    private var tmuxSwitch: some View {
-        Toggle("Enabled", isOn: Binding(get: { tmuxInteraction }, set: { enabled in
-            guard tmuxInteraction != enabled else { return }
-            tmuxInteraction = enabled
-            // Reload once for the change, even when several windows show the setting.
-            (try? PersistentTerminal())?.reattachClients()
-        })).toggleStyle(.switch).labelsHidden().controlSize(.small)
-            .accessibilityLabel("Enable tmux mouse and scrollback")
+    /// Readouts apply at the next status update, within a second.
+    private struct ReadoutSwitch: View {
+        let item: ExtensionItem
+        @AppStorage var enabled: Bool
+        init(_ item: ExtensionItem) {
+            self.item = item
+            _enabled = AppStorage(wrappedValue: true, item.builtInKey ?? "")
+        }
+        var body: some View {
+            Toggle("Enabled", isOn: $enabled).toggleStyle(.switch).labelsHidden().controlSize(.small)
+                .accessibilityLabel("Show " + item.name)
+        }
     }
 
     @ViewBuilder private var content: some View {
         let plugins = plugins(for: section)
         let engines = engines(for: section)
-        if plugins.isEmpty && engines.isEmpty && !showsTmux {
+        let builtIns = builtIns
+        if plugins.isEmpty && engines.isEmpty && builtIns.isEmpty {
             emptyState
         } else {
             VStack(alignment: .leading, spacing: MarketplaceMetrics.shelfSpacing) {
-            if showsTmux {
-                shelf("Terminal", subtitle: "Built into bananaShell. Applies to open terminals.", count: 1, items: [.tmux])
+            if !builtIns.isEmpty {
+                shelf("Terminal", subtitle: "Built into bananaShell. Applies to open terminals.", count: builtIns.count, items: builtIns)
             }
             if !plugins.isEmpty {
                 shelf(section == .updates ? "Updates available" : "Shell extensions",
@@ -312,14 +333,15 @@ struct ExtensionMarketplaceView: View {
         switch item {
         case .plugin(let plugin): return catalog.formulae[plugin]?.desc ?? plugin.detail
         case .engine(let engine): return "Prompt engine for " + engine.title + " themes, installed with Homebrew."
-        case .tmux: return "Select, scroll back and copy with tmux. Turn off to use the native terminal."
+        case .usage: return "Show the plan limits Claude, Cursor and Grok report on each terminal's card."
+        case .resources: return "Show CPU and memory for each terminal's processes on its tab and card."
         }
     }
 
     private func meta(_ item: ExtensionItem) -> [String] {
         switch item {
         case .engine: return ["Homebrew"]
-        case .tmux: return ["Built-in"]
+        case .usage, .resources: return ["Built-in"]
         case .plugin(let plugin):
             guard let formula = catalog.formulae[plugin] else {
                 return ShellPlugin.localExtensions.contains(plugin) ? ["Bundled"] : ["Local copy"]
@@ -331,8 +353,8 @@ struct ExtensionMarketplaceView: View {
     /// Install, update or enable controls. Cards show the compact form; the inspector shows the large one.
     @ViewBuilder private func accessory(for item: ExtensionItem, compact: Bool) -> some View {
         switch item {
-        case .tmux:
-            tmuxSwitch
+        case .usage, .resources:
+            ReadoutSwitch(item)
         case .engine(let engine):
             if installedEngines.contains(engine) {
                 statusLabel("Installed")
@@ -421,8 +443,8 @@ struct ExtensionMarketplaceView: View {
 
     @ViewBuilder private func inspectorActions(_ item: ExtensionItem) -> some View {
         switch item {
-        case .tmux:
-            enabledRow("Applies to open terminals.") { tmuxSwitch }
+        case .usage, .resources:
+            enabledRow("Applies to open terminals.") { ReadoutSwitch(item) }
         case .plugin(let plugin) where catalog.installed.contains(plugin):
             VStack(alignment: .leading, spacing: 10) {
                 enabledRow("Loads in new zsh tabs.") {
@@ -447,9 +469,12 @@ struct ExtensionMarketplaceView: View {
 
     @ViewBuilder private func details(_ item: ExtensionItem) -> some View {
         switch item {
-        case .tmux:
+        case .usage:
             info("Source", "bananaShell")
-            info("Features", "Mouse selection, scrollback, copy")
+            info("Shows", "Session and weekly limits from coding agents")
+        case .resources:
+            info("Source", "bananaShell")
+            info("Shows", "CPU and memory on cards; a CPU badge on busy tabs")
         case .engine(let engine):
             info("Source", "Homebrew")
             info("Used by", engine.title + " themes")

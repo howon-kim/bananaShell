@@ -114,6 +114,27 @@ struct TabActivity: Identifiable, Equatable {
             ? name : String(trimmed)
     }
 
+    /// The last folder of the terminal's directory, usually the project's name.
+    var projectName: String? {
+        var path = directory
+        if path.hasPrefix("Started in: ") { path.removeFirst("Started in: ".count) }
+        guard !path.isEmpty else { return nil }
+        let folder = path == "/" ? "/" : path.split(separator: "/").last.map(String.init) ?? path
+        return folder == displayName ? nil : folder
+    }
+
+    /// The title, or only the project's folder when the whole title does not fit.
+    @ViewBuilder func fittingTitle(selected: Bool) -> some View {
+        if titlePath == nil, let projectName {
+            ViewThatFits(in: .horizontal) {
+                titleLabel(selected: selected).fixedSize()
+                Text(verbatim: projectName).font(TabTypography.path(size: 12))
+            }
+        } else {
+            titleLabel(selected: selected)
+        }
+    }
+
     func titleLabel(selected: Bool) -> Text {
         guard let path = titlePath else { return Text(verbatim: displayName).font(TabTypography.tabTitle(selected: selected)) }
         let component = path.split(separator: "/").last.map(String.init) ?? "/"
@@ -234,6 +255,28 @@ final class WorkspaceState: ObservableObject {
     /// name, on the bar itself, or a tab is being dragged.
     @Published var hoveredGroupTab: Int?
     @Published var hoveringTerminalBar = false
+    private var groupTabUnhover: DispatchWorkItem?
+    /// How long a group tab keeps its hover controls after the pointer leaves.
+    static let groupTabHoverGrace: TimeInterval = 0.6
+
+    /// Marks a group tab hovered at once; clears it only after a grace period,
+    /// so the controls inside the tab don't vanish the moment the pointer slips off.
+    func groupTabHover(_ id: Int, inside: Bool) {
+        groupTabUnhover?.cancel()
+        groupTabUnhover = nil
+        if inside {
+            withAnimation(.easeOut(duration: 0.12)) { hoveredGroupTab = id }
+            return
+        }
+        guard hoveredGroupTab == id else { return }
+        let clear = DispatchWorkItem { [weak self] in
+            guard let self, self.hoveredGroupTab == id else { return }
+            self.groupTabUnhover = nil
+            withAnimation(.easeOut(duration: 0.12)) { self.hoveredGroupTab = nil }
+        }
+        groupTabUnhover = clear
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.groupTabHoverGrace, execute: clear)
+    }
     @Published var draggingWorkspaceItem = false
     var displayedGrid: ActivityGrid? {
         switch selected {
@@ -308,6 +351,25 @@ enum SurfaceRadius {
     static let tab: CGFloat = 7
     static let tile: CGFloat = 9
     static let panel: CGFloat = 12
+
+    /// The system's window corner radius, read once from a window styled like the
+    /// workspace window: 16 on macOS 26 and later, 10 before.
+    @MainActor static let window: CGFloat = {
+        let probe = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300),
+                             styleMask: [.titled, .closable, .resizable, .miniaturizable, .fullSizeContentView],
+                             backing: .buffered, defer: true)
+        probe.isReleasedWhenClosed = false
+        probe.toolbarStyle = .unifiedCompact
+        let key = "_cornerRadius"
+        if probe.responds(to: NSSelectorFromString(key)), let radius = probe.value(forKey: key) as? CGFloat,
+           radius > 0, radius < 64 { return radius }
+        if #available(macOS 26, *) { return 16 }
+        return 10
+    }()
+
+    /// Terminal cards sit `ActivityTileLayout.outerInset` inside the window, so their
+    /// corners follow the window's: its radius less that inset.
+    @MainActor static var terminalCard: CGFloat { max(4, window - ActivityTileLayout.outerInset) }
 }
 
 private enum TabMotion {
@@ -527,7 +589,7 @@ private func selectedTabFill(on window: NSColor) -> NSColor {
         : window.blended(withFraction: 0.07, of: .black) ?? window
 }
 
-/// A page's color, like a browser's tab groups: its label and the line under its tabs.
+/// A page's color, like a browser's tab groups: its label, the line under its tabs and the selected tab's outline.
 private func pageColor(_ page: Int) -> Color { Color(nsColor: pageNSColor(page)) }
 private func pageNSColor(_ page: Int) -> NSColor {
     CompletionOrigin.groupAccents[page % CompletionOrigin.groupAccents.count]
@@ -716,12 +778,7 @@ struct FavoriteTabs: View {
                                 .accessibilityLabel("Close group " + board.title)
                             }
                             .tabFace(selected: selected)
-                            .onHover { inside in
-                                withAnimation(.easeOut(duration: 0.12)) {
-                                    if inside { state.hoveredGroupTab = board.id }
-                                    else if state.hoveredGroupTab == board.id { state.hoveredGroupTab = nil }
-                                }
-                            }
+                            .onHover { state.groupTabHover(board.id, inside: $0) }
                             .modifier(TabDragSource(lifted: drag.groupPayload == WorkspaceGroupDragPayload(sourceWindow: state.id, sourceGroup: board.id)))
                             .overlay(RoundedRectangle(cornerRadius: SurfaceRadius.tab).strokeBorder(
                                 drag.target == .group(state.id, board.id) ? sessionAccent : .clear, lineWidth: 2)
@@ -929,12 +986,16 @@ private final class WorkspaceTabDrag: ObservableObject {
     @Published var groupPayload: WorkspaceGroupDragPayload?
     @Published var groupTarget: UUID?
     @Published var groupReorderTarget: Target?
+    /// Which part of a terminal card the pointer is over, while over one.
+    @Published var cardEdge: CardEdge?
 
     enum Target: Equatable {
         case group(UUID, Int)
         case terminal(UUID, Int, Int)
         case page(UUID, Int, Int)
         case list(UUID, Int, Int)
+        /// A terminal card on the group's page: window, group, terminal slot.
+        case card(UUID, Int, Int)
 
         func accepts(_ payload: WorkspaceDragPayload) -> Bool {
             switch self {
@@ -947,6 +1008,9 @@ private final class WorkspaceTabDrag: ObservableObject {
                 return payload.isPage ? payload.sourceWindow == window && payload.sourceGroup == group : payload.slots.count == 1
             case .list:
                 return !payload.isPage && payload.slots.count == 1
+            case let .card(window, _, slot):
+                return !payload.isPage && payload.slots.count == 1 &&
+                    (payload.sourceWindow != window || payload.slots.first != slot)
             }
         }
     }
@@ -989,9 +1053,9 @@ private final class WorkspaceTabDrag: ObservableObject {
         return matches.first(where: { if case .list = $0.dropTarget { return false }; return true }) ?? matches.first
     }
 
-    func hover(_ next: Target?) {
-        guard target != next else { return }
-        withAnimation(TabMotion.hover) { target = next }
+    func hover(_ next: Target?, edge: CardEdge? = nil) {
+        guard target != next || cardEdge != edge else { return }
+        withAnimation(TabMotion.hover) { target = next; cardEdge = edge }
     }
 
     func hover(group window: UUID?, reorder: Target?) {
@@ -1001,7 +1065,7 @@ private final class WorkspaceTabDrag: ObservableObject {
 
     func end() {
         withAnimation(TabMotion.lift) {
-            target = nil; payload = nil; groupPayload = nil; groupTarget = nil; groupReorderTarget = nil
+            target = nil; payload = nil; groupPayload = nil; groupTarget = nil; groupReorderTarget = nil; cardEdge = nil
         }
     }
 }
@@ -1069,7 +1133,7 @@ private struct WorkspaceItemDragArea: NSViewRepresentable {
             let point = window.convertPoint(toScreen: event.locationInWindow)
             preview?.follow(point)
             let target = WorkspaceTabDrag.shared.destination(at: point, payload: payload)
-            WorkspaceTabDrag.shared.hover(target?.dropTarget)
+            WorkspaceTabDrag.shared.hover(target?.dropTarget, edge: (target as? CardDropArea.HitArea)?.edge(at: point))
         }
         override func mouseUp(with event: NSEvent) {
             guard origin != nil, let window else { clear(); return }
@@ -1127,6 +1191,83 @@ private struct WorkspaceItemDragArea: NSViewRepresentable {
     }
 }
 
+/// The part of a terminal card a dragged terminal is over: an edge, or the middle.
+enum CardEdge: Equatable {
+    case center, left, right, top, bottom
+    var zone: ActivityDropZone {
+        switch self {
+        case .center: return .swap
+        case .left: return .left
+        case .right: return .right
+        case .top: return .top
+        case .bottom: return .bottom
+        }
+    }
+}
+
+// A passive region over a whole card takes terminal drops without intercepting
+// clicks or typing; where the drop lands on the card picks how the layout changes.
+private struct CardDropArea: NSViewRepresentable {
+    let target: WorkspaceTabDrag.Target
+    let receive: (WorkspaceDragPayload, CardEdge) -> Bool
+    final class HitArea: WorkspaceDragDestinationView {
+        var receiveAt: ((WorkspaceDragPayload, CardEdge) -> Bool)?
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        /// The nearest edge within a quarter of the card, or the middle.
+        func edge(at screen: NSPoint) -> CardEdge {
+            guard let window, bounds.width > 0, bounds.height > 0 else { return .center }
+            let local = convert(window.convertPoint(fromScreen: screen), from: nil)
+            let x = local.x / bounds.width
+            let y = isFlipped ? local.y / bounds.height : 1 - local.y / bounds.height
+            let distances: [(CardEdge, CGFloat)] = [(.left, x), (.right, 1 - x), (.top, y), (.bottom, 1 - y)]
+            let nearest = distances.min { $0.1 < $1.1 }!
+            return nearest.1 < 0.25 ? nearest.0 : .center
+        }
+    }
+    func makeNSView(context: Context) -> HitArea { HitArea() }
+    func updateNSView(_ view: HitArea, context: Context) {
+        view.dropTarget = target
+        view.receiveAt = receive
+        view.receive = { [weak view] payload in
+            guard let view, let receiveAt = view.receiveAt else { return false }
+            return receiveAt(payload, view.edge(at: NSEvent.mouseLocation))
+        }
+    }
+}
+
+/// Shows where a dropped terminal would go: the half of the card at an edge,
+/// or the whole card for a swap.
+private struct CardDropPreview: View {
+    let edge: CardEdge
+    var body: some View {
+        GeometryReader { geometry in
+            let size = geometry.size
+            let rect: CGRect = {
+                switch edge {
+                case .center: return CGRect(origin: .zero, size: size)
+                case .left: return CGRect(x: 0, y: 0, width: size.width / 2, height: size.height)
+                case .right: return CGRect(x: size.width / 2, y: 0, width: size.width / 2, height: size.height)
+                case .top: return CGRect(x: 0, y: 0, width: size.width, height: size.height / 2)
+                case .bottom: return CGRect(x: 0, y: size.height / 2, width: size.width, height: size.height / 2)
+                }
+            }()
+            RoundedRectangle(cornerRadius: SurfaceRadius.terminalCard, style: .continuous)
+                .fill(sessionAccent.opacity(0.16))
+                .overlay(RoundedRectangle(cornerRadius: SurfaceRadius.terminalCard, style: .continuous).strokeBorder(sessionAccent, lineWidth: 2))
+                .overlay {
+                    if edge == .center {
+                        Label("Swap", systemImage: "arrow.left.arrow.right").font(.callout.weight(.semibold))
+                            .padding(.horizontal, 10).padding(.vertical, 5)
+                            .background(.black.opacity(0.55), in: Capsule())
+                    }
+                }
+                .frame(width: rect.width, height: rect.height)
+                .offset(x: rect.minX, y: rect.minY)
+        }
+        .allowsHitTesting(false)
+    }
+}
+
 // A passive region behind the scroll view catches drops in the list's blank
 // space without intercepting clicks, terminal selection or scrolling.
 private struct WorkspaceListDropArea: NSViewRepresentable {
@@ -1142,25 +1283,18 @@ private struct WorkspaceListDropArea: NSViewRepresentable {
     }
 }
 
+/// A layout's shape in miniature: every terminal's tile at its size.
 private struct GridLayoutIcon: Shape {
-    let columns: Int
-    let rows: Int
+    let grid: ActivityGrid
 
     func path(in rect: CGRect) -> Path {
         let side = min(rect.width, rect.height)
-        let gap: CGFloat = columns == 1 ? 0 : 1.5
-        let cellWidth = (side - gap * CGFloat(columns - 1)) / CGFloat(columns)
-        let cellHeight = (side - gap * CGFloat(rows - 1)) / CGFloat(rows)
-        let origin = CGPoint(x: rect.midX - side / 2, y: rect.midY - side / 2)
+        let frame = CGRect(x: rect.midX - side / 2, y: rect.midY - side / 2, width: side, height: side)
         var path = Path()
-        for row in 0..<rows {
-            for column in 0..<columns {
-                let tile = CGRect(x: origin.x + CGFloat(column) * (cellWidth + gap),
-                                  y: origin.y + CGFloat(row) * (cellHeight + gap), width: cellWidth, height: cellHeight)
-                let cell = min(cellWidth, cellHeight)
-                path.addRoundedRect(in: tile, cornerSize: CGSize(width: min(1.5, cell * 0.22), height: min(1.5, cell * 0.22)))
-            }
-        }
+        grid.root.place(in: frame, gap: grid.capacity == 1 ? 0 : 1.5, minimum: .zero, leaf: { tile in
+            let corner = min(1.5, min(tile.width, tile.height) * 0.22)
+            path.addRoundedRect(in: tile, cornerSize: CGSize(width: corner, height: corner))
+        }, divider: { _ in })
         return path
     }
 }
@@ -1199,32 +1333,47 @@ struct GroupTerminalControls: View {
     let focusTerminal: (Int) -> Void
     let create: () -> Void
 
+    private func apply(_ grid: ActivityGrid) {
+        if case .shell(let id) = state.selected {
+            state.activityBoards.setGrid(grid, keeping: state.tab(id: id)?.shortcutSlot)
+            focusTerminal(id)
+        } else {
+            let slot = state.activityTerminal.flatMap { state.tab(id: $0) }?.shortcutSlot
+            state.activityBoards.setGrid(grid, keeping: slot)
+        }
+    }
+
     var body: some View {
         HStack(spacing: 0) {
             // Also shown while one terminal is expanded: picking a layout returns
             // to the grid with that terminal in view and focused.
             if let displayedGrid = state.displayedGrid {
-                ForEach(ActivityGrid.allCases, id: \.self) { grid in
+                ForEach(ActivityGrid.presets, id: \.self) { grid in
                     let selected = grid == displayedGrid
-                    Button {
-                        if case .shell(let id) = state.selected {
-                            state.activityBoards.setGrid(grid, keeping: state.tab(id: id)?.shortcutSlot)
-                            focusTerminal(id)
-                        } else {
-                            let slot = state.activityTerminal.flatMap { state.tab(id: $0) }?.shortcutSlot
-                            state.activityBoards.setGrid(grid, keeping: slot)
-                        }
-                    } label: {
+                    Button { apply(grid) } label: {
                         TabActionBox(selected: selected) {
-                            GridLayoutIcon(columns: grid.columns, rows: grid.rows).frame(width: 11, height: 11)
+                            GridLayoutIcon(grid: grid).frame(width: 11, height: 11)
                                 .foregroundStyle(selected ? Color.black.opacity(0.86) : .primary)
                                 .accessibilityHidden(true)
                         }
                     }
                     .buttonStyle(.plain)
-                    .help("Show \(grid.capacity) \(grid == .single ? "terminal" : "terminals")")
-                    .accessibilityLabel("Show \(grid.capacity) \(grid == .single ? "terminal" : "terminals")")
+                    .help("Show " + grid.title)
+                    .accessibilityLabel("Show " + grid.title)
                     .accessibilityAddTraits(selected ? .isSelected : [])
+                }
+                // A layout made by dragging terminals shows as one more selected box;
+                // it only marks the layout and opens nothing.
+                if !displayedGrid.isPreset {
+                    TabActionBox(selected: true) {
+                        GridLayoutIcon(grid: displayedGrid).frame(width: 11, height: 11)
+                            .foregroundStyle(Color.black.opacity(0.86))
+                            .accessibilityHidden(true)
+                    }
+                    .help("Custom layout: " + displayedGrid.title)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("Custom layout: " + displayedGrid.title)
+                    .accessibilityAddTraits(.isSelected)
                 }
             }
             Button(action: create) { TabActionIcon(symbol: "plus", glyph: 8) }
@@ -1534,11 +1683,12 @@ private struct TerminalTabStrip: View {
                                 .transition(.offset(x: -6).combined(with: .opacity))
                             }
                         }
-                        // The page's color runs under its open tabs; the selected
-                        // tab covers it where it joins the content.
+                        // The page's color runs under its open tabs, unselected ones
+                        // included; the selected tab covers it where it joins the content.
                         .background(alignment: .bottom) {
-                            if grouped && expanded {
-                                Capsule().fill(pageColor(page)).frame(height: 2).padding(.leading, 6)
+                            if expanded {
+                                Capsule().fill(grouped ? pageColor(page) : sessionAccent).frame(height: 2)
+                                    .padding(.leading, grouped ? 6 : 0)
                                     .allowsHitTesting(false)
                             }
                         }
@@ -1593,6 +1743,8 @@ struct ActivityPanel: View {
     let create: () -> Void
     let releaseFocus: () -> Void
     let expand: (Int) -> Void
+    /// A terminal from another window dropped on a card: payload, group, target terminal slot, zone.
+    var receiveCard: (WorkspaceDragPayload, Int, Int, ActivityDropZone) -> Bool = { _, _, _, _ in false }
 
     private var board: ActivityBoard { state.activityBoards.current }
 
@@ -1619,16 +1771,25 @@ struct ActivityPanel: View {
             } else {
                 GeometryReader { geometry in
                     let layout = ActivityTileLayout(viewport: geometry.size, grid: board.visibleGrid)
-                    let gap = ActivityTileLayout.gap
                     ScrollView(.vertical) {
-                        LazyVGrid(columns: Array(repeating: GridItem(.fixed(layout.cardSize.width), spacing: gap), count: board.visibleGrid.columns), spacing: gap) {
-                            ForEach(Array(board.visibleSlots), id: \.self) { slot in
-                                if let tab = state.tab(slot: slot) {
-                                    card(tab, layout: layout).frame(width: layout.cardSize.width, height: layout.cardSize.height).clipped()
+                        ZStack(alignment: .topLeading) {
+                            ForEach(Array(board.visibleSlots.enumerated()), id: \.element) { index, slot in
+                                if let tab = state.tab(slot: slot), layout.frames.indices.contains(index) {
+                                    let frame = layout.frames[index]
+                                    card(tab, size: frame.size).frame(width: frame.width, height: frame.height).clipped()
+                                        .offset(x: frame.minX, y: frame.minY)
+                                }
+                            }
+                            ForEach(Array(layout.dividerLines.enumerated()), id: \.offset) { _, line in
+                                LayoutDivider(sideBySide: line.direction == .horizontal, frame: line.frame) { delta in
+                                    state.activityBoards.setLayout(layout.resized(line, by: delta), on: board.page)
+                                } reset: {
+                                    state.activityBoards.setLayout(layout.evened(line), on: board.page)
                                 }
                             }
                         }
-                    }.padding(ActivityTileLayout.outerInset)
+                        .frame(width: layout.contentSize.width, height: layout.contentSize.height, alignment: .topLeading)
+                    }
                 }
             }
         }
@@ -1657,8 +1818,8 @@ struct ActivityPanel: View {
                 drag.payload?.isPage == false && drag.payload?.slots.contains(tab.shortcutSlot) == true))
     }
 
-    private func card(_ tab: TabActivity, layout: ActivityTileLayout) -> some View {
-        let width = layout.cardSize.width
+    private func card(_ tab: TabActivity, size: CGSize) -> some View {
+        let width = size.width
         let focused = state.activityTerminal == tab.id
         return VStack(spacing: 0) {
             HStack(spacing: 4) {
@@ -1682,15 +1843,67 @@ struct ActivityPanel: View {
              }
 
             if state.selected == .activity, let terminal = terminalView(tab.id) {
-                ActivityTerminal(terminal: terminal, size: layout.terminalSize, isVisible: {
+                ActivityTerminal(terminal: terminal, size: ActivityTileLayout.terminalSize(for: size), isVisible: {
                     state.selected == .activity && state.activityBoards.current.visibleSlots.contains(tab.shortcutSlot)
                 }, wantsFocus: {
                     state.selected == .activity && state.activityTerminal == tab.id
                 }).padding([.horizontal, .bottom], ActivityTileLayout.inset)
             } else { Spacer() }
         }.background(Color(nsColor: state.tabColor))
-         .clipShape(RoundedRectangle(cornerRadius: SurfaceRadius.tile))
-         .overlay(RoundedRectangle(cornerRadius: SurfaceRadius.tile).strokeBorder(focused ? sessionAccent : .white.opacity(0.14)).allowsHitTesting(false))
+         .clipShape(RoundedRectangle(cornerRadius: SurfaceRadius.terminalCard, style: .continuous))
+         .overlay(RoundedRectangle(cornerRadius: SurfaceRadius.terminalCard, style: .continuous).strokeBorder(focused ? sessionAccent : .white.opacity(0.14)).allowsHitTesting(false))
+         .overlay {
+             let target = WorkspaceTabDrag.Target.card(state.id, board.id, tab.shortcutSlot)
+             ZStack {
+                 CardDropArea(target: target) { payload, edge in
+                     guard let slot = payload.slots.first else { return false }
+                     guard payload.sourceWindow == state.id else {
+                         return receiveCard(payload, board.id, tab.shortcutSlot, edge.zone)
+                     }
+                     return withAnimation(TabMotion.settle) {
+                         state.activityBoards.drop(slot, onto: tab.shortcutSlot, zone: edge.zone)
+                     }
+                 }
+                 if drag.target == target, let edge = drag.cardEdge { CardDropPreview(edge: edge) }
+             }
+             .allowsHitTesting(false)
+         }
+    }
+}
+
+/// The gap between two lines of a page: drag it to resize them, double-click to even them out.
+private struct LayoutDivider: View {
+    /// True between terminals side by side, so the gap runs top to bottom.
+    let sideBySide: Bool
+    let frame: CGRect
+    let move: (CGFloat) -> Void
+    let reset: () -> Void
+    @State private var applied: CGFloat = 0
+    @State private var hovered = false
+
+    var body: some View {
+        let columns = sideBySide
+        // A wider grip than the gap itself, centered on it.
+        let grip = frame.insetBy(dx: columns ? -3 : 0, dy: columns ? 0 : -3)
+        Rectangle().fill(sessionAccent.opacity(hovered ? 0.55 : 0))
+            .frame(width: columns ? 2 : nil, height: columns ? nil : 2)
+            .frame(width: grip.width, height: grip.height)
+            .contentShape(Rectangle())
+            .offset(x: grip.minX, y: grip.minY)
+            .onHover { inside in
+                hovered = inside
+                if inside { (columns ? NSCursor.resizeLeftRight : NSCursor.resizeUpDown).push() } else { NSCursor.pop() }
+            }
+            .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                .onChanged { value in
+                    let total = columns ? value.translation.width : value.translation.height
+                    move(total - applied)
+                    applied = total
+                }
+                .onEnded { _ in applied = 0 })
+            .onTapGesture(count: 2, perform: reset)
+            .help("Drag to resize; double-click to even out")
+            .accessibilityHidden(true)
     }
 }
 
@@ -1711,7 +1924,7 @@ struct TerminalTitleLabel: View {
                 tab.icon(fallback: "terminal", size: 14)
                     .foregroundStyle(tab.busy ? sessionAccent : .secondary)
             }
-            tab.titleLabel(selected: true).lineLimit(1)
+            tab.fittingTitle(selected: true).lineLimit(1).layoutPriority(0.5)
             if width >= 390 {
                 Text(verbatim: tab.directory).font(TabTypography.path(size: NSFont.preferredFont(forTextStyle: .caption1).pointSize)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
             }
@@ -1968,3 +2181,14 @@ struct PanelActionButton: View {
         .help(title)
     }
 }
+
+#if DEBUG
+/// Debug renders only: shows a terminal drag hovering over a card's edge.
+@MainActor enum DebugCardDrag {
+    static func hover(window: UUID, group: Int, from slot: Int, over target: Int, edge: CardEdge) {
+        WorkspaceTabDrag.shared.payload = WorkspaceDragPayload(sourceWindow: window, sourceGroup: group, slots: [slot], isPage: false)
+        WorkspaceTabDrag.shared.target = .card(window, group, target)
+        WorkspaceTabDrag.shared.cardEdge = edge
+    }
+}
+#endif

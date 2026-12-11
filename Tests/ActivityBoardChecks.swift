@@ -65,7 +65,7 @@ struct ActivityBoardChecks {
         let terminals = Dictionary(uniqueKeysWithValues: ids.map { ($0, ProbeTerminal()) })
         state.activityBoards.reconcile(with: ids.map { $0 - 1 })
         // A full-size shell can be opened or restored over any saved group grid.
-        for grid in ActivityGrid.allCases {
+        for grid in ActivityGrid.presets {
             state.activityBoards.setGrid(grid, keeping: 16)
             let saved = state.activityBoards
             state.selected = .shell(17)
@@ -92,7 +92,7 @@ struct ActivityBoardChecks {
             }
         }
         func checkGrid(_ grid: ActivityGrid) {
-            let n = grid.columns
+            let n = grid.lineForm!.lines[0]
             settle()
             for i in 0..<grid.capacity {
                 let t = terminals[i + 1]!
@@ -106,10 +106,18 @@ struct ActivityBoardChecks {
             }
             precondition(terminals[grid.capacity + 1]!.window == nil)
         }
-        for layout in ActivityGrid.allCases {
+        for layout in ActivityGrid.presets {
             state.activityBoards.setGrid(layout, keeping: 0)
             checkGrid(layout)
         }
+        // A custom layout places each terminal in its own frame: one tall card beside five.
+        state.activityBoards.setGrid(ActivityGrid(.columns, [1, 5]), keeping: 0)
+        settle()
+        let tall = terminals[1]!.convert(terminals[1]!.bounds, to: host)
+        let stacked = (2...6).map { terminals[$0]!.convert(terminals[$0]!.bounds, to: host) }
+        precondition(stacked.allSatisfy { $0.minX > tall.maxX && abs($0.width - tall.width) < 2 && $0.height < tall.height / 4 })
+        precondition(zip(stacked, stacked.dropFirst()).allSatisfy { abs($0.minY - $1.minY) > 30 })
+        precondition(terminals[7]!.window == nil)
         state.focusActivityTerminal.send(17)
         settle()
         precondition(state.activityBoards.current.page == 1 && window.firstResponder === terminals[17])

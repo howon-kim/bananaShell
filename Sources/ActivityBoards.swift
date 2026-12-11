@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 struct WorkspaceGroupDragPayload: Equatable {
@@ -12,25 +13,304 @@ struct WorkspaceDragPayload: Equatable {
     let isPage: Bool
 }
 
-enum ActivityGrid: Int, Codable, CaseIterable {
-    // Preserve the saved values of the original square layouts.
-    case single = 1, dual = 5, quad = 2, six = 6, sixteen = 4
-    var columns: Int {
+/// A page's arrangement as a split tree, like tmux panes: each terminal is a
+/// leaf, and each split lays its children side by side or stacked, sized by
+/// weight. Terminals fill the leaves in depth-first order.
+indirect enum LayoutNode: Hashable {
+    enum Direction: String, Codable { case horizontal, vertical }
+    case terminal
+    /// Children left to right (horizontal) or top to bottom (vertical); nil weights share evenly.
+    case split(Direction, [LayoutNode], [Double]?)
+
+    var leafCount: Int {
         switch self {
-        case .single: return 1
-        case .dual, .quad: return 2
-        case .six: return 3
-        case .sixteen: return 4
+        case .terminal: return 1
+        case .split(_, let children, _): return children.reduce(0) { $0 + $1.leafCount }
         }
     }
-    var rows: Int {
-        switch self {
-        case .single, .dual: return 1
-        case .quad, .six: return 2
-        case .sixteen: return 4
+
+    static func shares(_ weights: [Double]?, count: Int) -> [Double] {
+        guard let weights, weights.count == count, weights.allSatisfy({ $0.isFinite && $0 > 0 }) else {
+            return Array(repeating: 1 / Double(max(1, count)), count: count)
+        }
+        let total = weights.reduce(0, +)
+        return weights.map { $0 / total }
+    }
+
+    /// One form for each arrangement: a split of one child is that child, a split
+    /// inside a split of the same direction joins it (keeping every size), and
+    /// even weights are dropped.
+    func normalized() -> LayoutNode {
+        guard case let .split(direction, children, weights) = self, !children.isEmpty else { return .terminal }
+        let shares = Self.shares(weights, count: children.count)
+        var flat: [LayoutNode] = [], flatShares: [Double] = []
+        for (child, share) in zip(children.map { $0.normalized() }, shares) {
+            if case let .split(inner, grandchildren, innerWeights) = child, inner == direction {
+                for (grandchild, innerShare) in zip(grandchildren, Self.shares(innerWeights, count: grandchildren.count)) {
+                    flat.append(grandchild)
+                    flatShares.append(share * innerShare)
+                }
+            } else {
+                flat.append(child)
+                flatShares.append(share)
+            }
+        }
+        if flat.count == 1 { return flat[0] }
+        // Rounded so the same sizes reached different ways compare equal.
+        let rounded = flatShares.map { ($0 * 1_000_000).rounded() / 1_000_000 }
+        let even = rounded.allSatisfy { abs($0 - rounded[0]) < 0.000_01 }
+        return .split(direction, flat, even ? nil : rounded)
+    }
+
+    /// The tree without leaf `index`, or nil when this is that leaf.
+    func removingLeaf(_ index: Int) -> LayoutNode? {
+        guard case let .split(direction, children, weights) = self else { return index == 0 ? nil : self }
+        let shares = Self.shares(weights, count: children.count)
+        var kept: [LayoutNode] = [], keptShares: [Double] = []
+        var offset = 0
+        for (child, share) in zip(children, shares) {
+            let count = child.leafCount
+            if (offset..<offset + count).contains(index) {
+                if let rest = child.removingLeaf(index - offset) { kept.append(rest); keptShares.append(share) }
+            } else {
+                kept.append(child)
+                keptShares.append(share)
+            }
+            offset += count
+        }
+        return kept.isEmpty ? nil : .split(direction, kept, keptShares)
+    }
+
+    /// The tree with leaf `index` replaced by `node`.
+    func replacingLeaf(_ index: Int, with node: LayoutNode) -> LayoutNode {
+        guard case let .split(direction, children, weights) = self else { return index == 0 ? node : self }
+        var offset = 0
+        return .split(direction, children.map { child in
+            defer { offset += child.leafCount }
+            return (offset..<offset + child.leafCount).contains(index) ? child.replacingLeaf(index - offset, with: node) : child
+        }, weights)
+    }
+
+    /// The tree with the split at `path` (child indices from the root) given new weights.
+    func reweighting(at path: ArraySlice<Int>, to weights: [Double]?) -> LayoutNode {
+        guard case let .split(direction, children, current) = self else { return self }
+        guard let first = path.first else { return .split(direction, children, weights) }
+        var updated = children
+        if updated.indices.contains(first) {
+            updated[first] = updated[first].reweighting(at: path.dropFirst(), to: weights)
+        }
+        return .split(direction, updated, current)
+    }
+
+    /// Child indices from the root down to the split holding leaf `index`, then the leaf itself.
+    func path(toLeaf index: Int) -> [Int] {
+        guard case let .split(_, children, _) = self else { return [] }
+        var offset = 0
+        for (i, child) in children.enumerated() {
+            if index < offset + child.leafCount { return [i] + child.path(toLeaf: index - offset) }
+            offset += child.leafCount
+        }
+        return []
+    }
+
+    func node(at path: ArraySlice<Int>) -> LayoutNode? {
+        guard let first = path.first else { return self }
+        guard case let .split(_, children, _) = self, children.indices.contains(first) else { return nil }
+        return children[first].node(at: path.dropFirst())
+    }
+
+    /// Every split's weights dropped, so each splits its space evenly.
+    var evened: LayoutNode {
+        guard case let .split(direction, children, _) = self else { return self }
+        return .split(direction, children.map(\.evened), nil)
+    }
+    var hasCustomSizes: Bool {
+        guard case let .split(_, children, weights) = self else { return false }
+        return weights != nil || children.contains(where: \.hasCustomSizes)
+    }
+
+    /// The smallest size that keeps every leaf at least `minimum`.
+    func minimumSize(_ minimum: CGSize, gap: CGFloat) -> CGSize {
+        guard case let .split(direction, children, _) = self else { return minimum }
+        let sizes = children.map { $0.minimumSize(minimum, gap: gap) }
+        let gaps = gap * CGFloat(children.count - 1)
+        return direction == .horizontal
+            ? CGSize(width: sizes.reduce(0) { $0 + $1.width } + gaps, height: sizes.map(\.height).max() ?? 0)
+            : CGSize(width: sizes.map(\.width).max() ?? 0, height: sizes.reduce(0) { $0 + $1.height } + gaps)
+    }
+
+    /// Lays the tree out in `rect`: leaves in fill order, and the gap between each pair of siblings.
+    func place(in rect: CGRect, gap: CGFloat, minimum: CGSize, path: [Int] = [],
+               leaf: (CGRect) -> Void, divider: (ActivityTileLayout.Divider) -> Void) {
+        guard case let .split(direction, children, weights) = self else { leaf(rect); return }
+        let horizontal = direction == .horizontal
+        let length = max(1, (horizontal ? rect.width : rect.height) - gap * CGFloat(children.count - 1))
+        let minimums = children.map { child -> CGFloat in
+            let size = child.minimumSize(minimum, gap: gap)
+            return horizontal ? size.width : size.height
+        }
+        let sizes = Self.allocate(length, shares: Self.shares(weights, count: children.count), minimums: minimums)
+        var position = horizontal ? rect.minX : rect.minY
+        for (i, child) in children.enumerated() {
+            let frame = horizontal
+                ? CGRect(x: position, y: rect.minY, width: sizes[i], height: rect.height)
+                : CGRect(x: rect.minX, y: position, width: rect.width, height: sizes[i])
+            child.place(in: frame, gap: gap, minimum: minimum, path: path + [i], leaf: leaf, divider: divider)
+            position += sizes[i]
+            if i + 1 < children.count {
+                divider(ActivityTileLayout.Divider(
+                    path: path, index: i, direction: direction, length: length, minimums: (minimums[i], minimums[i + 1]),
+                    frame: horizontal ? CGRect(x: position, y: rect.minY, width: gap, height: rect.height)
+                        : CGRect(x: rect.minX, y: position, width: rect.width, height: gap)))
+                position += gap
+            }
         }
     }
-    var capacity: Int { columns * rows }
+
+    /// Sizes by share, raising any child below its minimum and sharing what is
+    /// left among the rest; by share alone when the minimums cannot all fit.
+    static func allocate(_ length: CGFloat, shares: [Double], minimums: [CGFloat]) -> [CGFloat] {
+        guard minimums.reduce(0, +) < length else { return shares.map { CGFloat($0) * length } }
+        var fixed = Set<Int>()
+        while true {
+            let free = length - fixed.reduce(0) { $0 + minimums[$1] }
+            let open = shares.indices.filter { !fixed.contains($0) }
+            let total = open.reduce(0) { $0 + shares[$1] }
+            let sizes = shares.indices.map { fixed.contains($0) ? minimums[$0] : CGFloat(shares[$0] / total) * free }
+            let short = open.filter { sizes[$0] < minimums[$0] }
+            if short.isEmpty { return sizes }
+            fixed.formUnion(short)
+        }
+    }
+}
+
+extension LayoutNode: Codable {
+    private enum CodingKeys: String, CodingKey { case split, children, weights }
+
+    init(from decoder: Decoder) throws {
+        if (try? decoder.singleValueContainer().decode(String.self)) == "terminal" { self = .terminal; return }
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let children = try container.decode([LayoutNode].self, forKey: .children)
+        guard !children.isEmpty else {
+            throw DecodingError.dataCorruptedError(forKey: .children, in: container, debugDescription: "Empty split")
+        }
+        self = .split(try container.decode(Direction.self, forKey: .split), children,
+                      try container.decodeIfPresent([Double].self, forKey: .weights))
+    }
+
+    func encode(to encoder: Encoder) throws {
+        switch self {
+        case .terminal:
+            var container = encoder.singleValueContainer()
+            try container.encode("terminal")
+        case let .split(direction, children, weights):
+            var container = encoder.container(keyedBy: CodingKeys.self)
+            try container.encode(direction, forKey: .split)
+            try container.encode(children, forKey: .children)
+            try container.encodeIfPresent(weights, forKey: .weights)
+        }
+    }
+}
+
+/// How a page arranges its terminals. Built from lines in the layout editor
+/// ("columns of 1 and 5") or by dropping terminals onto each other, which
+/// splits a single card in two.
+struct ActivityGrid: Hashable, Codable {
+    enum Axis: String, Codable, CaseIterable { case rows, columns }
+
+    static let maxLines = 6
+    static let maxPerLine = 8
+    static let maxTerminals = maxLines * maxPerLine
+
+    let root: LayoutNode
+
+    init(_ root: LayoutNode) { self.root = root.normalized() }
+
+    /// Lines of terminals: with `.rows` the lines run top to bottom and fill left
+    /// to right; with `.columns` they run left to right and fill top to bottom,
+    /// so `[1, 5]` in columns puts one tall terminal beside a stack of five.
+    init(_ axis: Axis, _ lines: [Int], weights: [Double]? = nil) {
+        var lines = Array(lines.prefix(Self.maxLines)).map { min(max(1, $0), Self.maxPerLine) }
+        if lines.isEmpty { lines = [1] }
+        let outer: LayoutNode.Direction = axis == .rows ? .vertical : .horizontal
+        let inner: LayoutNode.Direction = axis == .rows ? .horizontal : .vertical
+        self.init(.split(outer, lines.map { .split(inner, Array(repeating: .terminal, count: $0), nil) }, weights))
+    }
+
+    // Uniform grids fill row by row, as the original fixed layouts did.
+    static let single = ActivityGrid(.rows, [1])
+    static let dual = ActivityGrid(.rows, [2])
+    static let quad = ActivityGrid(.rows, [2, 2])
+    static let six = ActivityGrid(.rows, [3, 3])
+    static let sixteen = ActivityGrid(.rows, [4, 4, 4, 4])
+    static let presets: [ActivityGrid] = [.single, .dual, .quad, .six, .sixteen]
+    // The values saved before layouts became flexible.
+    private static let legacy: [Int: ActivityGrid] = [1: .single, 5: .dual, 2: .quad, 6: .six, 4: .sixteen]
+
+    var capacity: Int { root.leafCount }
+    var isPreset: Bool { Self.presets.contains(self) }
+    var hasCustomSizes: Bool { root.hasCustomSizes }
+    var evened: ActivityGrid { ActivityGrid(root.evened) }
+
+    /// The layout as lines when it is one (each child of the root a single
+    /// terminal or a plain row or column of them), for the layout editor.
+    var lineForm: (axis: Axis, lines: [Int], weights: [Double]?)? {
+        switch root {
+        case .terminal: return (.rows, [1], nil)
+        case let .split(direction, children, weights):
+            var lines: [Int] = []
+            for child in children {
+                switch child {
+                case .terminal: lines.append(1)
+                case let .split(_, leaves, _) where leaves.allSatisfy({ $0 == .terminal }): lines.append(leaves.count)
+                default: return nil
+                }
+            }
+            // An evenly shared row is one line across; an evenly shared stack is one column.
+            if lines.allSatisfy({ $0 == 1 }) && weights == nil {
+                return (direction == .horizontal ? .rows : .columns, [lines.count], nil)
+            }
+            return (direction == .vertical ? .rows : .columns, lines, weights)
+        }
+    }
+
+    /// "4 terminals", or the shape for custom layouts: "Columns 1 + 5".
+    var title: String {
+        if isPreset { return capacity == 1 ? "1 terminal" : "\(capacity) terminals" }
+        guard let form = lineForm else { return "Custom · \(capacity) terminals" }
+        return (form.axis == .columns ? "Columns " : "Rows ") + form.lines.map(String.init).joined(separator: " + ")
+    }
+
+    init(from decoder: Decoder) throws {
+        if let raw = try? decoder.singleValueContainer().decode(Int.self) {
+            guard let grid = Self.legacy[raw] else {
+                throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Unknown layout \(raw)"))
+            }
+            self = grid
+            return
+        }
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(try container.decode(LayoutNode.self, forKey: .layout))
+    }
+
+    // The fixed layouts keep their old saved form, so earlier versions still read them.
+    func encode(to encoder: Encoder) throws {
+        if let raw = Self.legacy.first(where: { $0.value == self })?.key {
+            var container = encoder.singleValueContainer()
+            try container.encode(raw)
+            return
+        }
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(root, forKey: .layout)
+    }
+
+    private enum CodingKeys: String, CodingKey { case layout }
+}
+
+/// Where a dragged terminal lands on another one: its middle trades places;
+/// an edge splits the target in two, with the dragged terminal on that side.
+enum ActivityDropZone: Equatable {
+    case swap, left, right, top, bottom
 }
 
 // Share the actual pane dimensions with the PTY before the shell prints its first prompt.
@@ -39,19 +319,132 @@ struct ActivityTileLayout {
     static let gap: CGFloat = 6
     static let header: CGFloat = 28
     static let inset: CGFloat = 4
-    let cardSize: CGSize
-    var terminalSize: CGSize {
-        CGSize(width: max(1, cardSize.width - 2 * Self.inset),
-               height: max(1, cardSize.height - Self.header - Self.inset))
+    static let minimumCard = CGSize(width: 120, height: 82)
+
+    /// The gap between two siblings of a split, which a drag can move.
+    struct Divider {
+        /// The split's position in the tree, and the sibling before this gap.
+        let path: [Int]
+        let index: Int
+        let direction: LayoutNode.Direction
+        /// The split's space, without its gaps, and the two siblings' smallest sizes.
+        let length: CGFloat
+        let minimums: (CGFloat, CGFloat)
+        let frame: CGRect
+    }
+
+    /// Each card's frame, in fill order, inside the viewport's coordinates.
+    let frames: [CGRect]
+    /// The extent of the cards and the outer inset; taller than the viewport
+    /// only when the cards would fall below their minimum height.
+    let contentSize: CGSize
+    let dividers: [Divider]
+    private let grid: ActivityGrid
+
+    var cardSize: CGSize { frames.first?.size ?? .zero }
+    var terminalSize: CGSize { Self.terminalSize(for: cardSize) }
+    func terminalSize(at index: Int) -> CGSize {
+        Self.terminalSize(for: frames.indices.contains(index) ? frames[index].size : cardSize)
+    }
+    static func terminalSize(for card: CGSize) -> CGSize {
+        CGSize(width: max(1, card.width - 2 * inset), height: max(1, card.height - header - inset))
     }
 
     init(viewport: CGSize, grid: ActivityGrid) {
-        let columns = CGFloat(grid.columns), rows = CGFloat(grid.rows)
-        let horizontalSpacing = 2 * Self.outerInset + (columns - 1) * Self.gap
-        let verticalSpacing = 2 * Self.outerInset + (rows - 1) * Self.gap
-        cardSize = CGSize(width: max(1, (viewport.width - horizontalSpacing) / columns),
-                          height: max(82, (viewport.height - verticalSpacing) / rows))
+        self.grid = grid
+        let inset = Self.outerInset
+        let needed = grid.root.minimumSize(Self.minimumCard, gap: Self.gap)
+        let area = CGRect(x: inset, y: inset, width: max(1, viewport.width - 2 * inset),
+                          height: max(1, viewport.height - 2 * inset, needed.height))
+        var frames: [CGRect] = [], dividers: [Divider] = []
+        grid.root.place(in: area, gap: Self.gap, minimum: Self.minimumCard,
+                        leaf: { frames.append($0) }, divider: { dividers.append($0) })
+        self.frames = frames
+        self.dividers = dividers
+        contentSize = CGSize(width: viewport.width, height: area.height + 2 * inset)
     }
+
+    /// Dividers that continue one another across the page, such as the column
+    /// gaps of every row in an even grid: drawn and dragged as one line, the way
+    /// the gap between two rows already runs the full width.
+    struct DividerLine {
+        let dividers: [Divider]
+        var direction: LayoutNode.Direction { dividers[0].direction }
+        var frame: CGRect { dividers.dropFirst().reduce(dividers[0].frame) { $0.union($1.frame) } }
+    }
+
+    var dividerLines: [DividerLine] {
+        func start(_ divider: Divider) -> CGFloat {
+            divider.direction == .horizontal ? divider.frame.minY : divider.frame.minX
+        }
+        // Whether `next` picks up where `last` ends, across at most one gap.
+        func continues(_ last: Divider, _ next: Divider) -> Bool {
+            guard last.direction == next.direction else { return false }
+            let a = last.frame, b = next.frame, slack: CGFloat = 0.5
+            if last.direction == .horizontal {
+                let step = b.minY - a.maxY
+                return abs(a.minX - b.minX) < slack && abs(a.width - b.width) < slack && step > -slack && step < Self.gap + slack
+            }
+            let step = b.minX - a.maxX
+            return abs(a.minY - b.minY) < slack && abs(a.height - b.height) < slack && step > -slack && step < Self.gap + slack
+        }
+        var lines: [[Divider]] = []
+        for divider in dividers.sorted(by: { start($0) < start($1) }) {
+            if let i = lines.firstIndex(where: { continues($0[$0.count - 1], divider) }) { lines[i].append(divider) }
+            else { lines.append([divider]) }
+        }
+        return lines.map(DividerLine.init)
+    }
+
+    /// How far `divider` can move each way while both sides keep their smallest size.
+    private func range(of divider: Divider) -> ClosedRange<CGFloat> {
+        guard let node = grid.root.node(at: divider.path[...]),
+              case let .split(_, children, weights) = node, children.indices.contains(divider.index + 1) else { return 0...0 }
+        let shares = LayoutNode.shares(weights, count: children.count)
+        let length = Double(divider.length), i = divider.index
+        let low = Double(divider.minimums.0) / length, high = Double(divider.minimums.1) / length
+        let pair = shares[i] + shares[i + 1]
+        guard pair > low + high else { return 0...0 }
+        let lower = CGFloat((low - shares[i]) * length), upper = CGFloat((pair - high - shares[i]) * length)
+        return min(lower, 0)...max(upper, 0)
+    }
+
+    private static func moving(_ root: LayoutNode, _ divider: Divider, by delta: CGFloat) -> LayoutNode {
+        guard let node = root.node(at: divider.path[...]),
+              case let .split(_, children, weights) = node, children.indices.contains(divider.index + 1) else { return root }
+        var shares = LayoutNode.shares(weights, count: children.count)
+        let i = divider.index, pair = shares[i] + shares[i + 1]
+        shares[i] += Double(delta) / Double(divider.length)
+        shares[i + 1] = pair - shares[i]
+        return root.reweighting(at: divider.path[...], to: shares)
+    }
+
+    /// The layout after dragging `divider` by `delta` points; each side keeps its smallest size.
+    func resized(_ divider: Divider, by delta: CGFloat) -> ActivityGrid {
+        resized(DividerLine(dividers: [divider]), by: delta)
+    }
+
+    /// The layout after dragging a whole line by `delta` points: every part moves
+    /// the same distance, as far as the tightest one allows, so the line stays straight.
+    func resized(_ line: DividerLine, by delta: CGFloat) -> ActivityGrid {
+        let ranges = line.dividers.map(range(of:))
+        let lower = ranges.map(\.lowerBound).max() ?? 0, upper = ranges.map(\.upperBound).min() ?? 0
+        guard lower <= upper else { return grid }
+        let delta = min(max(delta, lower), upper)
+        guard delta != 0 else { return grid }
+        return ActivityGrid(line.dividers.reduce(grid.root) { Self.moving($0, $1, by: delta) })
+    }
+
+    /// The layout with the split at `divider` shared evenly again.
+    func evened(_ divider: Divider) -> ActivityGrid {
+        evened(DividerLine(dividers: [divider]))
+    }
+
+    /// The layout with every split along `line` shared evenly again.
+    func evened(_ line: DividerLine) -> ActivityGrid {
+        ActivityGrid(line.dividers.reduce(grid.root) { $0.reweighting(at: $1.path[...], to: nil) })
+    }
+
 }
 
 struct ActivityBoard: Codable, Identifiable, Equatable {
@@ -249,6 +642,80 @@ struct ActivityBoard: Codable, Identifiable, Equatable {
     func page(containing slot: Int) -> Int? {
         pages.firstIndex { slots[$0].contains(slot) }
     }
+
+    /// Moves `slot` onto the page holding `target`. A swap trades their places;
+    /// an edge splits the target's card in two, the moved terminal on that side,
+    /// and closes the gap it leaves. A slot not yet in this group (arriving from
+    /// another group or window) takes the target's place on a swap. Cards left
+    /// empty on the page drop out, so the terminals fill it. False when the
+    /// target is not in this group or the page would hold too many terminals.
+    @discardableResult
+    mutating func drop(_ slot: Int, onto target: Int, zone: ActivityDropZone) -> Bool {
+        guard slot != target else { return false }
+        var sections = pageSections
+        guard let page = sections.firstIndex(where: { $0.slots.contains(target) }) else { return false }
+        let home = sections.firstIndex(where: { $0.slots.contains(slot) })
+        if zone == .swap {
+            let b = sections[page].slots.firstIndex(of: target)!
+            if let home {
+                let a = sections[home].slots.firstIndex(of: slot)!
+                sections[home].slots[a] = target
+                sections[page].slots[b] = slot
+            } else {
+                sections[page].slots.insert(slot, at: b)
+            }
+            setSections(sections)
+            reveal(slot)
+            return true
+        }
+        // The page's leaves in fill order, each holding its terminal or nothing yet.
+        var root = sections[page].grid.root
+        var leaves: [Int?] = sections[page].slots.map { $0 }
+        leaves += Array(repeating: nil, count: max(0, root.leafCount - leaves.count))
+        if home == page {
+            let index = leaves.firstIndex(of: slot)!
+            guard let rest = root.removingLeaf(index) else { return false }
+            root = rest
+            leaves.remove(at: index)
+        } else if let home {
+            sections[home].slots.removeAll { $0 == slot }
+        }
+        // Empty cards would leave a blank gap beside the new arrangement.
+        while let empty = leaves.lastIndex(of: nil), let rest = root.removingLeaf(empty) {
+            root = rest
+            leaves.remove(at: empty)
+        }
+        let index = leaves.firstIndex(of: target)!
+        let direction: LayoutNode.Direction = zone == .left || zone == .right ? .horizontal : .vertical
+        let first = zone == .left || zone == .top
+        root = root.replacingLeaf(index, with: .split(direction, [.terminal, .terminal], nil))
+        leaves.insert(slot, at: first ? index : index + 1)
+        var grid = ActivityGrid(root)
+        // Above or below another card, the terminal joins that column, and every
+        // terminal in the column takes the same height.
+        if direction == .vertical, let leaf = leaves.firstIndex(of: slot) {
+            let column = grid.root.path(toLeaf: leaf).dropLast()
+            if case .split(.vertical, _, _) = grid.root.node(at: column) {
+                grid = ActivityGrid(grid.root.reweighting(at: column, to: nil))
+            }
+        }
+        guard grid.capacity <= ActivityGrid.maxTerminals else { return false }
+        sections[page] = (leaves.compactMap { $0 }, grid)
+        setSections(sections)
+        reveal(slot)
+        return true
+    }
+
+    /// Replaces one page's layout with another of the same size, such as a resize,
+    /// without moving any terminal.
+    mutating func setLayout(_ grid: ActivityGrid, on page: Int) {
+        var sections = pageSections
+        guard sections.indices.contains(page), sections[page].grid.capacity == grid.capacity else { return }
+        sections[page].grid = grid
+        let current = self.page
+        setSections(sections)
+        self.page = current
+    }
 }
 
 // Stable storage slots keep board membership intact across window restoration.
@@ -404,6 +871,31 @@ struct ActivityBoards: Codable, Equatable {
 
     mutating func setGrid(_ grid: ActivityGrid, keeping slot: Int?) {
         boards[index].setGrid(grid, keeping: slot)
+    }
+
+    mutating func setLayout(_ grid: ActivityGrid, on page: Int) {
+        boards[index].setLayout(grid, on: page)
+    }
+
+    /// Drops a terminal onto another, from the same group or another one in
+    /// this window; see `ActivityBoard.drop`. Slots in no group arrive from
+    /// another window.
+    @discardableResult
+    mutating func drop(_ slot: Int, onto target: Int, zone: ActivityDropZone) -> Bool {
+        guard let i = boards.firstIndex(where: { $0.slots.contains(target) }) else { return false }
+        var board = boards[i]
+        guard board.drop(slot, onto: target, zone: zone) else { return false }
+        if !boards[i].slots.contains(slot) { remove(slot) }
+        boards[i] = board
+        selected = board.id
+        return true
+    }
+
+    /// Whether `drop` would take a terminal from elsewhere onto `target`.
+    func accepts(onto target: Int, zone: ActivityDropZone) -> Bool {
+        guard var board = boards.first(where: { $0.slots.contains(target) }) else { return false }
+        let incoming = (Set(boards.flatMap(\.slots)).max() ?? 0) + 1
+        return board.drop(incoming, onto: target, zone: zone)
     }
 
     mutating func setPage(_ page: Int) {

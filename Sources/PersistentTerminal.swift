@@ -65,21 +65,9 @@ struct PersistentTerminal: Sendable {
     private static func failure(_ message: String) -> NSError {
         NSError(domain: "bananaShell.tmux", code: 1, userInfo: [NSLocalizedDescriptionKey: message])
     }
-    /// UserDefaults key. When false, tmux only keeps sessions alive: no mouse
-    /// handling, copy mode, scrollback or menus; the native terminal does those.
-    static let interactionKey = "tmuxInteraction"
-    static var interactive: Bool { UserDefaults.standard.object(forKey: interactionKey) as? Bool ?? true }
-
+    /// tmux always owns mouse selection, copy mode and scrollback.
     private static var configuration: String {
-        let mode = interactive
-            ? "set -g mouse on\nset -s terminal-overrides 'linux*:AX@'"
-            // Without the alternate screen, lines tmux scrolls off the top land
-            // in the native terminal's scrollback. linux*:AX@ is tmux's default.
-            // indn@: scroll with one newline per line. tmux otherwise scrolls a
-            // burst with CSI n S, and SwiftTerm (like xterm.js) drops lines that
-            // scroll off that way, so streamed output left gaps in scrollback.
-            : "set -g mouse off\nset -s terminal-overrides 'linux*:AX@,*:smcup@:rmcup@:indn@'"
-        return mode + "\n" + baseConfiguration
+        "set -g mouse on\nset -s terminal-overrides 'linux*:AX@'\n" + baseConfiguration
     }
     private static let baseConfiguration = """
     set -g status off
@@ -144,23 +132,6 @@ struct PersistentTerminal: Sendable {
 
     /// Attach without displacing an existing window or notch client.
     func attachment(_ id: UUID) -> [String] { arguments + ["attach-session", "-E", "-t", Self.sessionTarget(id)] }
-
-    /// Terminal overrides (alternate screen, scrolling) apply only when a client
-    /// attaches. After the tmux mode changes, replace every client with a fresh
-    /// attachment: the old one restores the outer terminal (leaving the alternate
-    /// screen) and the new one sets it up for the new mode. Each client execs the
-    /// new attachment in place, so the app's terminal views keep their process.
-    func reattachClients() {
-        guard let list = try? run(["list-clients", "-F", "#{client_name}\t#{session_name}"], allowMissingServer: true) else { return }
-        for line in list.split(separator: "\n") {
-            let fields = line.split(separator: "\t", maxSplits: 1).map(String.init)
-            guard fields.count == 2, fields[1].hasPrefix("banana-"),
-                  let id = UUID(uuidString: String(fields[1].dropFirst(7))) else { continue }
-            let attach = [executable.path] + attachment(id)
-            let command = "exec " + attach.map(Self.shellQuoted).joined(separator: " ")
-            _ = try? run(["detach-client", "-t", fields[0], "-E", command])
-        }
-    }
 
     private static func shellQuoted(_ value: String) -> String {
         "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
@@ -347,9 +318,7 @@ struct PersistentTerminal: Sendable {
 
     /// Whether the session's visible program has asked for mouse events.
     func wantsMouse(_ id: UUID) -> Bool {
-        // With tmux mouse off, clicks never reach the program through tmux.
-        guard Self.interactive else { return false }
-        return (try? run(["display-message", "-p", "-t", Self.name(id), "#{mouse_any_flag}"]))?
+        (try? run(["display-message", "-p", "-t", Self.name(id), "#{mouse_any_flag}"]))?
             .trimmingCharacters(in: .whitespacesAndNewlines) == "1"
     }
 

@@ -21,11 +21,20 @@ enum ProcessResourcesChecks {
         defer { spinner.terminate() }
         let me = getpid(), id = UUID(), sampler = ProcessResourceSampler()
         precondition(ProcessResourceSampler.children()[me]?.contains(spinner.processIdentifier) == true)
-        let first = sampler.sample([(id, me)])[id]
+        // Measure the spinner's own CPU time over the same window: on a loaded machine it
+        // may get far less than a full core, so compare with that rather than a fixed figure.
+        let start = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+        let spinnerStart = ProcessResourceSampler.usage(spinner.processIdentifier)!.cpu
+        let first = sampler.sample([(id, me)], now: start)[id]
         precondition(first?.cpuPercent == 0 && (first?.processCount ?? 0) >= 2 && (first?.memoryBytes ?? 0) > 0)
-        Thread.sleep(forTimeInterval: 0.5)
-        let second = sampler.sample([(id, me)])[id]!
-        precondition(second.cpuPercent > 50 && second.cpuPercent < 250, "spinner measured \(second.cpuPercent)%")
+        Thread.sleep(forTimeInterval: 1)
+        let end = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+        let spinnerUsed = Double(ProcessResourceSampler.usage(spinner.processIdentifier)!.cpu - spinnerStart) / Double(end - start) * 100
+        let second = sampler.sample([(id, me)], now: end)[id]!
+        // The tree holds the spinner plus this mostly idle check, and never counts a core twice.
+        precondition(spinnerUsed > 0.5, "spinner got no CPU time")
+        precondition(second.cpuPercent >= spinnerUsed * 0.9 && second.cpuPercent < spinnerUsed + 30 && second.cpuPercent < 250,
+                     "tree measured \(second.cpuPercent)% while the spinner used \(spinnerUsed)%")
         print("Process resource checks passed: a busy child measured \(second.summary).")
     }
 }

@@ -56,7 +56,7 @@ enum DebugSnapshots {
             }
             exit(0)
         }
-        let modes = ["--render-marketplace", "--render-tabbar", "--render-settings", "--render-prompt-options", "--render-automations", "--render-extensions", "--render-terminal", "--render-terminalbar", "--render-maximized"]
+        let modes = ["--render-marketplace", "--render-tabbar", "--render-settings", "--render-prompt-options", "--render-automations", "--render-extensions", "--render-terminal", "--render-terminalbar", "--render-maximized", "--render-layout"]
         guard let flag = args.firstIndex(where: modes.contains), args.indices.contains(flag + 1) else { return }
         let mode = args[flag]
         let tabBar = mode == "--render-tabbar"
@@ -114,6 +114,32 @@ enum DebugSnapshots {
                 MaximizedTerminalHeader(state: state, restore: { _ in }, close: { _ in }).frame(height: ActivityTileLayout.header)
                 Color(nsColor: PromptSetup.background(forShell: "/bin/zsh"))
             }.frame(maxWidth: .infinity, maxHeight: .infinity).background(Color(nsColor: PromptSetup.background(forShell: "/bin/zsh")))))
+        } else if mode == "--render-layout" {
+            // A custom layout: one wide terminal beside a stack of five.
+            let state = WorkspaceState()
+            let names = ["✳ Refactor the layout model and terminal drag and drop handling", "npm run dev", "htop", "git log", "tail -f build.log", "~/Github/bananaShell"]
+            state.tabs = names.indices.map { TabActivity(id: $0 + 1, shortcutSlot: $0, programIcon: $0 == 0 ? "claude" : nil, name: names[$0],
+                                                         status: "", directory: "~/Github/bananaShell", busy: false, limits: []) }
+            let grid = ActivityGrid(.columns, [1, 5], weights: [0.62, 0.38])
+            state.activityBoards = ActivityBoards(board: ActivityBoard(id: 1, grid: grid, slots: Array(names.indices)))
+            if selection == "split" {
+                // A 2×2 grid after dropping the fourth terminal on the first one's bottom edge.
+                state.activityBoards = ActivityBoards(board: ActivityBoard(id: 1, grid: .quad, slots: [0, 1, 2, 3]))
+                state.activityBoards.drop(3, onto: 0, zone: .bottom)
+            }
+            state.selected = .activity
+            let views: [Int: NSView] = Dictionary(uniqueKeysWithValues: names.indices.map { i in
+                let view = NSView()
+                view.wantsLayer = true
+                view.layer?.backgroundColor = PromptSetup.background(forShell: "/bin/zsh").cgColor
+                return (i + 1, view)
+            })
+            host = NSHostingView(rootView: ThemedRoot(content: ZStack(alignment: .topTrailing) {
+                ActivityPanel(state: state, terminalView: { views[$0] }, close: { _ in }, create: {}, releaseFocus: {}, expand: { _ in })
+                if selection == "drag" {
+                    Color.clear.onAppear { DebugCardDrag.hover(window: state.id, group: 1, from: 5, over: 0, edge: .right) }
+                }
+            }.frame(maxWidth: .infinity, maxHeight: .infinity).background(Color(nsColor: shellSurface))))
         } else if mode == "--render-settings" {
             host = NSHostingView(rootView: ThemedRoot(content: PromptSettings(initialSection: selection, didChange: {})
                 .background(Color(nsColor: shellSurface))))

@@ -124,3 +124,13 @@ final class ProcessResourceSampler: @unchecked Sendable {
         return (cpu.overflow ? UInt64.max / 2 : cpu.partialValue / timebase.denom, info.ri_phys_footprint)
     }
 }
+
+/// Built-in readouts on terminal tabs and cards, turned on and off under Extensions.
+enum TerminalReadouts {
+    static let usageKey = "showAIUsage"
+    static let resourcesKey = "showResourceUsage"
+    /// Plan limits that coding agents (Claude, Cursor, Grok) report, shown on the terminal's card.
+    static var showsUsage: Bool { UserDefaults.standard.object(forKey: usageKey) as? Bool ?? true }
+    /// CPU and memory of each terminal's processes, shown on tabs and cards.
+    static var showsResources: Bool { UserDefaults.standard.object(forKey: resourcesKey) as? Bool ?? true }
+}

@@ -4,7 +4,7 @@ import Foundation
 @main
 struct ActivityGridChecks {
     static func main() throws {
-        precondition(ActivityGrid.allCases.map(\.capacity) == [1, 2, 4, 6, 16])
+        precondition(ActivityGrid.presets.map(\.capacity) == [1, 2, 4, 6, 16])
         for (saved, expected) in [(1, ActivityGrid.single), (2, .quad), (4, .sixteen)] {
             let grid = try JSONDecoder().decode(ActivityGrid.self, from: Data(String(saved).utf8))
             precondition(grid == expected)
@@ -15,10 +15,20 @@ struct ActivityGridChecks {
         let six = ActivityTileLayout(viewport: viewport, grid: .six)
         precondition(abs(six.cardSize.width - 968.0 / 3) < 0.001 && six.cardSize.height == 337)
         precondition(dual.terminalSize.width == 479 && dual.terminalSize.height == 648)
-        for grid in ActivityGrid.allCases {
+        for grid in ActivityGrid.presets {
             let layout = ActivityTileLayout(viewport: viewport, grid: grid)
-            precondition(abs(layout.cardSize.width * CGFloat(grid.columns) + 6 * CGFloat(grid.columns - 1) + 20 - 1000) < 0.001)
-            precondition(abs(layout.cardSize.height * CGFloat(grid.rows) + 6 * CGFloat(grid.rows - 1) + 20 - 700) < 0.001)
+            let columns = grid.lineForm!.lines[0], rows = grid.lineForm!.lines.count
+            precondition(abs(layout.cardSize.width * CGFloat(columns) + 6 * CGFloat(columns - 1) + 20 - 1000) < 0.001)
+            precondition(abs(layout.cardSize.height * CGFloat(rows) + 6 * CGFloat(rows - 1) + 20 - 700) < 0.001)
+            // Fixed layouts still fill row by row and encode as their old saved values.
+            precondition(layout.frames.count == grid.capacity && layout.contentSize == viewport)
+            precondition(layout.frames.enumerated().allSatisfy { i, frame in
+                abs(frame.minX - (10 + CGFloat(i % columns) * (layout.cardSize.width + 6))) < 0.001
+                    && abs(frame.minY - (10 + CGFloat(i / columns) * (layout.cardSize.height + 6))) < 0.001 })
+            let saved = try JSONEncoder().encode(grid)
+            let reread = try JSONDecoder().decode(ActivityGrid.self, from: saved)
+            precondition(reread == grid)
+            precondition(Int(String(decoding: saved, as: UTF8.self)) != nil)
             var boards = ActivityBoards()
             boards.reconcile(with: Array(0..<17))
             // Only the page holding the kept terminal changes; what it no longer
@@ -240,6 +250,164 @@ struct ActivityGridChecks {
         let closedRoundTrip = try JSONDecoder().decode(ActivityBoards.self, from: JSONEncoder().encode(closingGroups))
         precondition(closedRoundTrip == closingGroups)
         precondition(closingGroups.current.paginatedSlots.count == 1 && closingGroups.current.paginatedSlots[0].isEmpty)
-        print("Grid geometry, legacy persistence, pagination and focus checks passed.")
+        // Flexible layouts: one tall terminal beside a stack of five.
+        let stack = ActivityGrid(.columns, [1, 5])
+        precondition(stack.capacity == 6 && !stack.isPreset && stack.title == "Columns 1 + 5")
+        precondition(stack.lineForm!.axis == .columns && stack.lineForm!.lines == [1, 5])
+        let stackLayout = ActivityTileLayout(viewport: viewport, grid: stack)
+        let tall = stackLayout.frames[0], small = Array(stackLayout.frames.dropFirst())
+        precondition(tall.height == 680 && abs(tall.width - 487) < 0.001 && tall.minX == 10)
+        precondition(small.allSatisfy { abs($0.minX - 503) < 0.001 && abs($0.width - 487) < 0.001 })
+        precondition(abs(small[0].height - (680 - 24) / 5) < 0.001)
+        precondition(zip(small, small.dropFirst()).allSatisfy { abs($1.minY - $0.maxY - 6) < 0.001 })
+        // One gap between the columns, four inside the stack.
+        let columnGap = stackLayout.dividers.first { $0.path.isEmpty }!
+        precondition(stackLayout.dividers.count == 5 && abs(columnGap.frame.minX - 497) < 0.001)
+        // Dragging a gap resizes its two sides, never below a usable card.
+        let wider = stackLayout.resized(columnGap, by: 194)
+        let widerLayout = ActivityTileLayout(viewport: viewport, grid: wider)
+        precondition(abs(widerLayout.frames[0].width - 681) < 0.01 && abs(widerLayout.frames[1].width - 293) < 0.01)
+        let squeezed = stackLayout.resized(columnGap, by: 5000)
+        precondition(abs(ActivityTileLayout(viewport: viewport, grid: squeezed).frames[1].width - 120) < 0.01)
+        let rowGap = stackLayout.dividers.first { $0.path == [1] && $0.index == 0 }!
+        let taller = ActivityTileLayout(viewport: viewport, grid: stackLayout.resized(rowGap, by: 40))
+        precondition(abs(taller.frames[1].height - (656.0 / 5 + 40)) < 0.01 && abs(taller.frames[2].height - (656.0 / 5 - 40)) < 0.01)
+        precondition(ActivityTileLayout(viewport: viewport, grid: wider).evened(ActivityTileLayout(viewport: viewport, grid: wider).dividers[0]) == stack)
+        precondition(wider.hasCustomSizes && wider.evened == stack && ActivityGrid(.columns, [1, 5], weights: [2, 2]) == stack)
+        // The column gaps of a grid's rows line up into one line, top to bottom,
+        // like the gap between the rows that runs the full width.
+        let quadLayout = ActivityTileLayout(viewport: viewport, grid: .quad)
+        let quadLines = quadLayout.dividerLines
+        precondition(quadLayout.dividers.count == 3 && quadLines.count == 2)
+        let columnLine = quadLines.first { $0.direction == .horizontal }!
+        precondition(columnLine.dividers.count == 2 && columnLine.frame.minY == 10 && columnLine.frame.maxY == 690)
+        let shifted = ActivityTileLayout(viewport: viewport, grid: quadLayout.resized(columnLine, by: 100))
+        precondition(abs(shifted.frames[0].width - 587) < 0.01 && abs(shifted.frames[2].width - 587) < 0.01)
+        precondition(shifted.dividerLines.count == 2)
+        // The whole line stops where its tightest part must.
+        let pinned = ActivityTileLayout(viewport: viewport, grid: quadLayout.resized(columnLine, by: 5000))
+        precondition(abs(pinned.frames[1].width - 120) < 0.01 && abs(pinned.frames[3].width - 120) < 0.01)
+        precondition(shifted.evened(shifted.dividerLines.first { $0.direction == .horizontal }!) == .quad)
+        // Rows whose columns don't line up keep separate gaps.
+        let uneven = ActivityTileLayout(viewport: viewport, grid: ActivityGrid(.rows, [2, 3]))
+        precondition(uneven.dividerLines.count == uneven.dividers.count)
+        // Rows fill left to right; a crowded column scrolls instead of shrinking cards away.
+        let rows = ActivityTileLayout(viewport: viewport, grid: ActivityGrid(.rows, [1, 3]))
+        precondition(rows.frames[0].width == 980 && abs(rows.frames[1].minY - 353) < 0.001)
+        let crowded = ActivityTileLayout(viewport: viewport, grid: ActivityGrid(.columns, [8]))
+        precondition(crowded.frames.allSatisfy { $0.height == 82 } && crowded.contentSize.height == 8 * 82 + 7 * 6 + 20)
+        // Counts and line numbers stay in range; one terminal is always the single layout,
+        // and a stack of single terminals reads the same as rows or a column.
+        precondition(ActivityGrid(.columns, [1]) == .single && ActivityGrid(.columns, []) == .single)
+        precondition(ActivityGrid(.columns, [0, 99, 1, 1, 1, 1, 1, 1]).capacity == 13)
+        precondition(ActivityGrid(.rows, [1, 1, 1]) == ActivityGrid(.columns, [3]))
+        // Custom layouts save with their sizes and restore through a whole board.
+        let encoded = try JSONEncoder().encode(wider)
+        let decoded = try JSONDecoder().decode(ActivityGrid.self, from: encoded)
+        precondition(decoded == wider)
+        var flexible = ActivityBoards()
+        flexible.reconcile(with: Array(0..<9))
+        flexible.setGrid(stack, keeping: 0)
+        // Only the page holding the kept terminal takes the layout.
+        precondition(flexible.current.paginatedSlots.map(Array.init) == [[0, 1, 2, 3], [4, 5, 6, 7], [8]])
+        precondition(flexible.current.grid(on: 0) == stack && flexible.current.grid(on: 1) == .quad)
+        flexible.setPage(1)
+        flexible.setLayout(wider, on: 0)
+        flexible.setLayout(.single, on: 1)
+        precondition(flexible.current.page == 1 && flexible.current.grid(on: 0) == wider && flexible.current.grid(on: 1) == .quad)
+        precondition(flexible.current.paginatedSlots.map(Array.init) == [[0, 1, 2, 3], [4, 5, 6, 7], [8]])
+        let flexibleRestored = try JSONDecoder().decode(ActivityBoards.self, from: JSONEncoder().encode(flexible))
+        precondition(flexibleRestored == flexible)
+
+        // Dropping a terminal on another's edge splits that terminal's card in two.
+        func board(_ grid: ActivityGrid, _ count: Int) -> ActivityBoards {
+            ActivityBoards(board: ActivityBoard(id: 1, grid: grid, slots: Array(0..<count)))
+        }
+        func frames(_ boards: ActivityBoards) -> [Int: CGRect] {
+            let layout = ActivityTileLayout(viewport: viewport, grid: boards.current.visibleGrid)
+            return Dictionary(uniqueKeysWithValues: zip(boards.current.visibleSlots, layout.frames))
+        }
+        // In a 2×2 grid, dropping 3 below 0 halves 0's card: 1 and 2 keep theirs,
+        // and nothing spans the full width.
+        var dropping = board(.quad, 4)
+        let before = frames(dropping)
+        precondition(dropping.drop(3, onto: 0, zone: .bottom))
+        var after = frames(dropping)
+        precondition(dropping.current.visibleGrid.capacity == 4)
+        precondition(after[1] == before[1] && after[0]!.width == before[0]!.width && after[3]!.width == before[0]!.width)
+        precondition(after[0]!.minY == before[0]!.minY && after[3]!.minX == before[0]!.minX && after[3]!.minY > after[0]!.maxY)
+        precondition(abs(after[0]!.height + after[3]!.height + 6 - before[0]!.height) < 0.01)
+        precondition(after[2]!.width == before[0]!.width * 2 + 6)
+        // To the right of a card in a stack: only that card halves sideways.
+        dropping = board(ActivityGrid(.columns, [1, 3]), 4)
+        let stackBefore = frames(dropping)
+        precondition(dropping.drop(0, onto: 2, zone: .right))
+        after = frames(dropping)
+        precondition(after[1]!.width == 980 && after[3]!.width == 980 && after[2]!.minY == stackBefore[2]!.minY)
+        precondition(after[0]!.minY == after[2]!.minY && after[0]!.minX > after[2]!.maxX && abs(after[0]!.width - after[2]!.width) < 0.01)
+        precondition(dropping.current.visibleSlots.map { $0 } == [1, 2, 0, 3])
+        // Above or below a card in a column, every terminal in the column takes the
+        // same height, even after a resize; the column it left closes up.
+        dropping = board(ActivityGrid(.columns, [1, 2]), 3)
+        dropping.setLayout(ActivityTileLayout(viewport: viewport, grid: dropping.current.visibleGrid)
+            .resized(ActivityTileLayout(viewport: viewport, grid: dropping.current.visibleGrid).dividers.first { $0.path == [1] }!, by: 120), on: 0)
+        precondition(dropping.current.visibleGrid.hasCustomSizes)
+        precondition(dropping.drop(0, onto: 1, zone: .top))
+        precondition(dropping.current.visibleGrid == ActivityGrid(.columns, [3]))
+        precondition(dropping.current.visibleSlots.map { $0 } == [0, 1, 2])
+        after = frames(dropping)
+        precondition(after.values.allSatisfy { abs($0.height - after[0]!.height) < 0.01 } && after[0]!.width == 980)
+        dropping = board(ActivityGrid(.columns, [2, 2]), 4)
+        precondition(dropping.drop(0, onto: 3, zone: .bottom))
+        after = frames(dropping)
+        precondition(dropping.current.visibleSlots.map { $0 } == [1, 2, 3, 0])
+        precondition([2, 3, 0].allSatisfy { abs(after[$0]!.height - (680.0 - 12) / 3) < 0.01 } && after[1]!.height == 680)
+        // From one terminal, edges build layouts; emptied splits close up.
+        dropping = board(ActivityGrid(.rows, [2]), 2)
+        precondition(dropping.drop(1, onto: 0, zone: .bottom))
+        precondition(dropping.current.visibleGrid == ActivityGrid(.columns, [2]))
+        precondition(dropping.drop(0, onto: 1, zone: .right))
+        precondition(dropping.current.visibleGrid == .dual && dropping.current.visibleSlots.map { $0 } == [1, 0])
+        // Swapping keeps the layout, even across pages.
+        dropping = board(ActivityGrid(.columns, [1, 2]), 5)
+        precondition(dropping.current.paginatedSlots.map(Array.init) == [[0, 1, 2], [3, 4]])
+        precondition(dropping.drop(4, onto: 0, zone: .swap))
+        precondition(dropping.current.paginatedSlots.map(Array.init) == [[4, 1, 2], [3, 0]])
+        precondition(dropping.current.grid(on: 0) == ActivityGrid(.columns, [1, 2]))
+        // From another page: it leaves its page and splits the target here.
+        precondition(dropping.drop(3, onto: 1, zone: .bottom))
+        precondition(dropping.current.paginatedSlots.map(Array.init) == [[4, 1, 3, 2], [0]])
+        precondition(dropping.current.grid(on: 0).capacity == 4)
+        // Itself, and targets outside every group, are refused untouched.
+        let untouched = dropping
+        precondition(!dropping.drop(0, onto: 0, zone: .left) && !dropping.drop(0, onto: 99, zone: .left) && dropping == untouched)
+        // Cards left empty close up, so a page that was not full still fills the window.
+        dropping = board(.quad, 3)
+        precondition(dropping.drop(2, onto: 1, zone: .bottom))
+        after = frames(dropping)
+        precondition(dropping.current.visibleGrid.capacity == 3 && dropping.current.visibleSlots.map { $0 } == [0, 1, 2])
+        precondition(after[0]!.height == 680 && abs(after[1]!.height + after[2]!.height + 6 - 680) < 0.01)
+        // A terminal from another window splits the target like one from this group.
+        dropping = board(.dual, 2)
+        precondition(dropping.accepts(onto: 1, zone: .bottom) && !dropping.accepts(onto: 99, zone: .bottom))
+        precondition(dropping.drop(7, onto: 1, zone: .bottom))
+        precondition(dropping.current.visibleGrid == ActivityGrid(.columns, [1, 2]) && dropping.current.visibleSlots.map { $0 } == [0, 1, 7])
+        // Swapped in from elsewhere, it takes the target's place and the rest move along.
+        precondition(dropping.drop(8, onto: 0, zone: .swap) && dropping.current.slots == [8, 0, 1, 7])
+        // From another group in this window: it leaves that group.
+        var groups = board(.dual, 2)
+        groups.add()
+        groups.insert(5)
+        precondition(groups.drop(5, onto: 0, zone: .right))
+        precondition(groups.current.id == 1 && groups.current.slots == [0, 5, 1] && groups.boards[1].slots.isEmpty)
+        precondition(groups.current.visibleGrid.capacity == 3)
+        // Split layouts are not lines, save whole, and even out on request.
+        dropping = board(.quad, 4)
+        precondition(dropping.drop(3, onto: 0, zone: .bottom))
+        let split = dropping.current.visibleGrid
+        precondition(split.lineForm == nil && split.title == "Custom · 4 terminals")
+        let splitRestored = try JSONDecoder().decode(ActivityBoards.self, from: JSONEncoder().encode(dropping))
+        precondition(splitRestored == dropping)
+        print("Terminal drops, flexible layouts, grid geometry, legacy persistence, pagination and focus checks passed.")
     }
 }

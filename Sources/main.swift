@@ -227,7 +227,8 @@ private struct TerminalStatus: Sendable {
     let resources: ProcessResources?
 
     static func capture(_ panes: [PersistentTerminal.Pane], directory: URL, server: PersistentTerminal? = nil) -> [UUID: TerminalStatus] {
-        let resources = ProcessResourceSampler.shared.sample(panes.map { ($0.id, $0.pid) })
+        let showsUsage = TerminalReadouts.showsUsage
+        let resources = TerminalReadouts.showsResources ? ProcessResourceSampler.shared.sample(panes.map { ($0.id, $0.pid) }) : [:]
         return Dictionary(panes.map { pane in
             let group = pane.foregroundProcessGroup
             let busy = group > 0 && group != pane.pid
@@ -239,7 +240,7 @@ private struct TerminalStatus: Sendable {
             if pane.holdsScroll != holdsScroll {
                 try? server?.setScrollHold(holdsScroll, for: pane.id)
             }
-            let limits = ["claude", "cursor", "grok"].contains(icon ?? "")
+            let limits = showsUsage && ["claude", "cursor", "grok"].contains(icon ?? "")
                 ? ClaudeLimits.rows(at: directory.appendingPathComponent("limits-\(pane.id.uuidString)-\(group)")) : []
             return (pane.id, TerminalStatus(pane: pane, busy: busy, status: status, icon: icon, limits: limits,
                                              resources: resources[pane.id]))
@@ -293,7 +294,11 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
         self?.sessions.first(where: { $0.id == id })?.view
     }, close: { [weak self] in self?.removeShell($0) }, create: { [weak self] in self?.createTerminalTab(selecting: false) },
        releaseFocus: { [weak self] in self?.releaseActivityFocus() },
-       expand: { [weak self] id in self?.select(.shell(id)) }))
+       expand: { [weak self] id in self?.select(.shell(id)) },
+       receiveCard: { [weak self] payload, group, terminal, zone in
+           guard let self else { return false }
+           return self.owner?.moveItems(payload, to: self, group: group, relativeTo: terminal, zone: zone) ?? false
+       }))
     private func releaseActivityFocus() { window.makeFirstResponder(activity) }
     private lazy var maximized: MaximizedTerminalView = {
         let header = themedHost(rootView: MaximizedTerminalHeader(state: workspace,
@@ -505,8 +510,8 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
         }
     }
 
-    /// Shows the terminal bar at once; hides it after a short grace period, so
-    /// the pointer can travel from a group name down onto the bar.
+    /// Shows the terminal bar at once; hides it after a brief pause. The group
+    /// tab's own hover grace already lets the pointer travel down onto the bar.
     private func revealTerminalBar(_ reveal: Bool) {
         terminalBarHide?.cancel()
         terminalBarHide = nil
@@ -538,7 +543,7 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
             self?.terminalBarHide = nil
         }
         terminalBarHide = hide
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: hide)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1, execute: hide)
     }
 
     func show() {
@@ -912,7 +917,9 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
         }
     }
 
-    func moveItems(_ payload: WorkspaceDragPayload, to destination: WorkspaceWindowController, group: Int, page: Int? = nil, relativeTo terminal: Int? = nil) -> Bool {
+    /// With a zone, the terminal lands on the `terminal` card as a drop there
+    /// would: swapping in, or splitting the card at that edge.
+    func moveItems(_ payload: WorkspaceDragPayload, to destination: WorkspaceWindowController, group: Int, page: Int? = nil, relativeTo terminal: Int? = nil, zone: ActivityDropZone? = nil) -> Bool {
         guard payload.sourceWindow == workspace.id, !payload.slots.isEmpty,
               Set(payload.slots).count == payload.slots.count,
               window.attachedSheet == nil, destination.window.attachedSheet == nil,
@@ -924,6 +931,7 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
         }
         if let terminal {
             guard !payload.isPage, payload.slots.count == 1, target.slots.contains(terminal) else { return false }
+            if let zone, !destination.workspace.activityBoards.accepts(onto: terminal, zone: zone) { return false }
         }
         let moved = payload.slots.compactMap { slot in sessions.first { $0.shortcutSlot == slot } }
         guard moved.count == payload.slots.count else { return false }
@@ -949,7 +957,11 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
         refresh()
 
         let received = destination.adopt(moved, server: terminalServer)
-        destination.workspace.activityBoards.receive(received.map(\.shortcutSlot), in: group, asPage: payload.isPage, on: page, relativeTo: terminal)
+        if let zone, let terminal, let slot = received.first?.shortcutSlot {
+            destination.workspace.activityBoards.drop(slot, onto: terminal, zone: zone)
+        } else {
+            destination.workspace.activityBoards.receive(received.map(\.shortcutSlot), in: group, asPage: payload.isPage, on: page, relativeTo: terminal)
+        }
         destination.workspace.activityTerminal = payload.isPage ? nil : received.first?.id
         destination.lastShell = received.first?.id
         destination.select(.activity)
@@ -971,8 +983,10 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
         let initialDirectory = directory ?? FileManager.default.homeDirectoryForCurrentUser.path
         let initialFrame: CGRect
         if workspace.selected == .activity, body.bounds.width > 0, body.bounds.height > 0 {
-            let layout = ActivityTileLayout(viewport: body.bounds.size, grid: workspace.activityBoards.current.visibleGrid)
-            initialFrame = CGRect(origin: .zero, size: layout.terminalSize)
+            // A new terminal fills the next free card on this page, or starts the next page.
+            let board = workspace.activityBoards.current
+            let layout = ActivityTileLayout(viewport: body.bounds.size, grid: board.visibleGrid)
+            initialFrame = CGRect(origin: .zero, size: layout.terminalSize(at: board.visibleSlots.count < board.visibleGrid.capacity ? board.visibleSlots.count : 0))
         } else {
             initialFrame = body.contentFrame(inset: WorkspaceContentView.terminalInset) ?? .zero
         }
@@ -1524,11 +1538,11 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
         return source.moveGroup(payload, to: destination)
     }
 
-    fileprivate func moveItems(_ payload: WorkspaceDragPayload, to destination: WorkspaceWindowController, group: Int, page: Int? = nil, relativeTo terminal: Int? = nil) -> Bool {
+    fileprivate func moveItems(_ payload: WorkspaceDragPayload, to destination: WorkspaceWindowController, group: Int, page: Int? = nil, relativeTo terminal: Int? = nil, zone: ActivityDropZone? = nil) -> Bool {
         guard let source = windows.first(where: { $0.isOpen && $0.workspaceID == payload.sourceWindow }) else { return false }
         updatingWindows = true
         defer { updatingWindows = false; saveWindows() }
-        return source.moveItems(payload, to: destination, group: group, page: page, relativeTo: terminal)
+        return source.moveItems(payload, to: destination, group: group, page: page, relativeTo: terminal, zone: zone)
     }
 
     fileprivate func workspaceDidClose(_ controller: WorkspaceWindowController) {
