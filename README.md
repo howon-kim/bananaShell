@@ -6,7 +6,7 @@
 
 <p align="center">
   A macOS terminal whose sessions survive quitting the app.<br>
-  Grouped grids, a drop-down notch terminal, and alerts when Claude Code finishes.
+  Split grids, a drop-down notch terminal, and alerts when your coding agent finishes.
 </p>
 
 <p align="center">
@@ -25,21 +25,23 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/screenshot.png" width="860" alt="bananaShell window with a grid of terminals">
+  <img src="docs/images/screenshot.png" width="860" alt="bananaShell window with three terminals: a coding agent beside a dev server and a git log">
 </p>
 
 ## Features
 
 - **Persistent sessions**: shells and running processes keep going after you quit, and reconnect with your layout on the next launch.
-- **Groups, pages and grids**: show 1 to 16 terminals per page and drag tabs, pages and groups between windows.
+- **Groups, pages and grids**: drop a terminal on another's edge to split it, drag the dividers to resize, and move tabs, pages and groups between windows.
 - **Notch terminal**: press <kbd>⌃</kbd><kbd>`</kbd> from any app to drop the current terminal down from the notch.
-- **Claude Code alerts**: get a notch card when a Claude response completes, with a preview of the reply.
+- **Agent alerts**: get a notch card when Claude Code, Codex or Grok finishes, with a preview of the reply.
+- **Usage at a glance**: see each terminal's CPU and memory, and the plan limits Claude, Cursor and Grok report.
 - **Automations**: record a terminal session once, then replay it on a schedule. It asks you when a prompt needs an answer.
-- **Prompt themes**: built-in Powerline designs, plus Oh My Posh and Starship themes.
+- **Themes and extensions**: browse prompts, color schemes and zsh plugins with previews, including Oh My Posh and Starship.
+- **Xcode Quick Build**: install the extension, then run `xb` to build and run your open Xcode projects from any folder.
 - **Keys**: generate SSH keys and store API keys in the macOS Keychain.
 
 <p align="center">
-  <img src="docs/images/notch.png" width="860" alt="Notch terminal dropped down from the MacBook notch">
+  <img src="docs/images/notch.png" width="640" alt="Notch terminal dropped down from the MacBook notch">
 </p>
 
 ## Install
