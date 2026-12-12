@@ -13,6 +13,37 @@ struct WorkspaceDragPayload: Equatable {
     let isPage: Bool
 }
 
+/// Where a tab dragged along its row would land, and how the others make room
+/// for it. Frames are the row's resting ones, left to right; widths may differ.
+enum TabRowReorder {
+    /// The new position once the dragged tab's leading edge passes the middle of a
+    /// neighbor. A small deadband around each middle keeps boundary hovers steady.
+    static func target(_ frames: [CGRect], origin: Int, current: Int, travel: CGFloat) -> Int {
+        guard frames.indices.contains(origin) else { return origin }
+        let left = frames[origin].minX + travel, right = frames[origin].maxX + travel
+        func slack(_ i: Int) -> CGFloat { min(8, frames[i].width * 0.06) }
+        let after = frames.indices.filter { $0 > origin && right >= frames[$0].midX + (current < $0 ? slack($0) : -slack($0)) }
+        if !after.isEmpty { return origin + after.count }
+        return origin - frames.indices.filter { $0 < origin && left <= frames[$0].midX + (current > $0 ? -slack($0) : slack($0)) }.count
+    }
+
+    /// How far each tab shifts while the dragged one would land at `target`.
+    static func offsets(_ frames: [CGRect], origin: Int, target: Int) -> [CGFloat] {
+        guard frames.count > 1, origin != target, frames.indices.contains(origin), frames.indices.contains(target) else {
+            return frames.map { _ in 0 }
+        }
+        let stride = frames[origin].width + frames[1].minX - frames[0].maxX
+        return frames.indices.map { i in
+            if i == origin {
+                return target > origin ? frames[target].maxX - frames[origin].maxX : frames[target].minX - frames[origin].minX
+            }
+            if i > origin && i <= target { return -stride }
+            if i < origin && i >= target { return stride }
+            return 0
+        }
+    }
+}
+
 /// A page's arrangement as a split tree, like tmux panes: each terminal is a
 /// leaf, and each split lays its children side by side or stacked, sized by
 /// weight. Terminals fill the leaves in depth-first order.

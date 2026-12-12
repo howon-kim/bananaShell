@@ -277,6 +277,25 @@ final class WorkspaceState: ObservableObject {
         groupTabUnhover = clear
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.groupTabHoverGrace, execute: clear)
     }
+    /// The width each group tab's controls take, kept while the pointer is in the
+    /// group row: a tab that gave it up would pull the next one from under the pointer.
+    @Published var heldGroupControls: [Int: CGFloat] = [:]
+    private var groupRowUnhover: DispatchWorkItem?
+
+    /// Lets the tabs shrink back once the pointer has left the whole row.
+    func groupRowHover(inside: Bool) {
+        groupRowUnhover?.cancel()
+        groupRowUnhover = nil
+        guard !inside else { return }
+        let clear = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.groupRowUnhover = nil
+            guard !self.heldGroupControls.isEmpty else { return }
+            withAnimation(.easeOut(duration: 0.12)) { self.heldGroupControls = [:] }
+        }
+        groupRowUnhover = clear
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.groupTabHoverGrace, execute: clear)
+    }
     @Published var draggingWorkspaceItem = false
     var displayedGrid: ActivityGrid? {
         switch selected {
@@ -377,6 +396,8 @@ private enum TabMotion {
     static var lift: Animation? { reduced ? nil : .easeOut(duration: 0.12) }
     static var hover: Animation? { reduced ? nil : .easeOut(duration: 0.14) }
     static var settle: Animation? { reduced ? nil : .spring(response: 0.28, dampingFraction: 0.90) }
+    /// Tabs making room for a dragged one, as in bananaCal's page editor.
+    static var reflow: Animation? { reduced ? nil : .spring(response: 0.28, dampingFraction: 0.84) }
     static var insertion: AnyTransition {
         reduced ? .opacity : .opacity.combined(with: .scale(scale: 0.97))
     }
@@ -634,7 +655,6 @@ struct FavoriteTabs: View {
     var focusTerminal: (Int) -> Void = { _ in }
     var createTerminal: () -> Void = {}
     private let badgeRadius = SurfaceRadius.tab
-    @Namespace private var insertionMotion
 
     private func tabBadge(_ icon: String, title: String?, selected: Bool) -> some View {
         HStack(spacing: 5) {
@@ -738,7 +758,6 @@ struct FavoriteTabs: View {
                     HStack(spacing: 4) {
                         ForEach(Array(state.activityBoards.boards.enumerated()), id: \.element.id) { index, board in
                             let selected = state.selected.showsTerminals && state.activityBoards.selected == board.id
-                            let droppingAfter = state.activityBoards.boards.firstIndex(where: { $0.id == drag.groupPayload?.sourceGroup }).map { $0 < index } ?? false
                             HStack(spacing: 0) {
                                 Text(verbatim: board.title).font(TabTypography.tabTitle(selected: selected)).lineLimit(1)
                                     .padding(.leading, 10).padding(.trailing, 4).frame(maxWidth: 200).frame(height: WorkspaceTabMetrics.height)
@@ -749,12 +768,6 @@ struct FavoriteTabs: View {
                                                          rename: { renaming = board }, detach: { detach(board.id, $0) },
                                                          payload: WorkspaceGroupDragPayload(sourceWindow: state.id, sourceGroup: board.id),
                                                          receiveGroup: receiveGroup,
-                                                         reorderGroup: { payload in
-                                                             guard payload.sourceWindow == state.id else { return false }
-                                                             return withAnimation(TabMotion.settle) {
-                                                                 state.activityBoards.reorderGroup(payload.sourceGroup, to: board.id)
-                                                             }
-                                                         },
                                                          dropTarget: .group(state.id, board.id), receive: { receiveDrop($0, board.id) })
                                             .accessibilityHidden(true)
                                     }
@@ -765,11 +778,20 @@ struct FavoriteTabs: View {
                                 if !board.isAllSingle && board.pageCount > 1 {
                                     pageNumbers(board, inSelectedGroup: selected).padding(.leading, 6)
                                 }
-                                // Inside the tab, left of its close button, while hovered.
-                                if selected && state.hoveredGroupTab == board.id {
+                                // Inside the tab, left of its close button, from when it is
+                                // hovered until the pointer leaves the row. A tab that is no
+                                // longer selected keeps just the space.
+                                if selected && (state.hoveredGroupTab == board.id || state.heldGroupControls[board.id] != nil) {
                                     GroupTerminalControls(state: state, focusTerminal: focusTerminal, create: createTerminal)
                                         .padding(.trailing, 2)
+                                        .background(GeometryReader { controls in
+                                            Color.clear
+                                                .onAppear { state.heldGroupControls[board.id] = controls.size.width }
+                                                .onChange(of: controls.size.width) { state.heldGroupControls[board.id] = $0 }
+                                        })
                                         .transition(.opacity)
+                                } else if let width = state.heldGroupControls[board.id] {
+                                    Color.clear.frame(width: width, height: 1).accessibilityHidden(true)
                                 }
                                 Button { closeBoard(board.id) } label: {
                                     TabActionIcon(glyph: 8)
@@ -785,11 +807,6 @@ struct FavoriteTabs: View {
                                 .allowsHitTesting(false))
                             .background(drag.target == .group(state.id, board.id) ? sessionAccent.opacity(0.14) : .clear,
                                         in: RoundedRectangle(cornerRadius: SurfaceRadius.tab))
-                            .overlay(alignment: droppingAfter ? .trailing : .leading) {
-                                if drag.groupReorderTarget == .group(state.id, board.id) {
-                                    TabInsertionMarker().matchedGeometryEffect(id: "group-insertion", in: insertionMotion)
-                                }
-                            }
                             .contextMenu {
                                 Button("Rename Group…") { renaming = board }
                                 Menu("Terminal Colors") {
@@ -806,14 +823,20 @@ struct FavoriteTabs: View {
                                 }
                                 Button("Move Group to New Window") { detach(board.id, NSEvent.mouseLocation) }
                                 Button("Close Group") { closeBoard(board.id) }
-                            }.transition(TabMotion.insertion).id(board.id)
+                            }
+                            .modifier(ReorderableTab(item: .group(state.id, board.id)) { source in
+                                guard case let .group(_, dragged) = source else { return false }
+                                return state.activityBoards.reorderGroup(dragged, to: board.id)
+                            })
+                            .transition(TabMotion.insertion).id(board.id)
                         }
                         Button { state.activityBoards.add(); showBoard(state.activityBoards.selected) } label: {
                             Image(systemName: "plus").frame(width: 26, height: WorkspaceTabMetrics.height)
                         }.buttonStyle(HoverButtonStyle(cornerRadius: SurfaceRadius.tab))
                          .help("New group tab").accessibilityLabel("New group tab")
                     }.animation(TabMotion.settle, value: state.activityBoards.boards.map(\.id))
-                }.onChange(of: state.activityBoards.selected) { proxy.scrollTo($0) }
+                }.onHover { state.groupRowHover(inside: $0) }
+                 .onChange(of: state.activityBoards.selected) { proxy.scrollTo($0) }
                  .background(drag.groupTarget == state.id ? sessionAccent.opacity(0.14) : .clear,
                              in: RoundedRectangle(cornerRadius: SurfaceRadius.tab))
                  .overlay(RoundedRectangle(cornerRadius: SurfaceRadius.tab).strokeBorder(
@@ -868,7 +891,6 @@ private struct GroupTabDragArea: NSViewRepresentable {
     let detach: (NSPoint) -> Void
     let payload: WorkspaceGroupDragPayload
     let receiveGroup: (WorkspaceGroupDragPayload) -> Bool
-    let reorderGroup: (WorkspaceGroupDragPayload) -> Bool
     let dropTarget: WorkspaceTabDrag.Target
     let receive: (WorkspaceDragPayload) -> Bool
 
@@ -908,15 +930,16 @@ private struct GroupTabDragArea: NSViewRepresentable {
                 preview = TabDragPreview(title: title, icon: "folder", count: terminalCount,
                                          source: self, grabPoint: window.convertPoint(toScreen: origin))
                 WorkspaceTabDrag.shared.groupPayload = payload
+                WorkspaceTabDrag.shared.grab(window.convertPoint(toScreen: origin))
             }
             let point = window.convertPoint(toScreen: event.locationInWindow)
             preview?.follow(point)
-            let reorder = WorkspaceTabDrag.shared.groupReorderDestination(at: point, payload: payload)?.dropTarget
+            WorkspaceTabDrag.shared.updateReorder(at: point)
             let destination = WorkspaceTabDrag.shared.groupDestination(at: point, payload: payload)
             let targetWindow: UUID?
             if case let .group(id, _) = destination?.dropTarget { targetWindow = id }
             else { targetWindow = nil }
-            WorkspaceTabDrag.shared.hover(group: targetWindow, reorder: reorder)
+            WorkspaceTabDrag.shared.hover(group: targetWindow)
         }
 
         override func mouseUp(with event: NSEvent) {
@@ -924,17 +947,18 @@ private struct GroupTabDragArea: NSViewRepresentable {
             let wasDragging = dragging
             let point = window.convertPoint(toScreen: event.locationInWindow)
             let payload = self.payload
-            let reorder = payload.flatMap { WorkspaceTabDrag.shared.groupReorderDestination(at: point, payload: $0) }
+            if wasDragging { WorkspaceTabDrag.shared.updateReorder(at: point) }
+            let reordering = WorkspaceTabDrag.shared.reorder != nil
             let destination = payload.flatMap { WorkspaceTabDrag.shared.groupDestination(at: point, payload: $0) }
             let frontWindow = WorkspaceTabDrag.shared.frontWindow(at: point)
-            let landing = reorder?.screenFrame
             let preview = self.preview
             self.preview = nil
+            let landing = cancelled ? nil : WorkspaceTabDrag.shared.commitReorder()
             clearPreview()
             guard !cancelled else { preview?.finish(accepted: false); return }
             if wasDragging {
                 let accepted: Bool
-                if let payload, let reorder { accepted = reorder.receiveGroupReorder?(payload) ?? false }
+                if reordering { accepted = landing != nil }
                 else if let payload, let destination { accepted = destination.receiveGroup?(payload) ?? false }
                 else if frontWindow == nil && !window.frame.insetBy(dx: -8, dy: -8).contains(point) {
                     detach?(point)
@@ -972,7 +996,6 @@ private struct GroupTabDragArea: NSViewRepresentable {
         view.detach = detach
         view.payload = payload
         view.receiveGroup = receiveGroup
-        view.receiveGroupReorder = reorderGroup
         view.dropTarget = dropTarget
         view.receive = receive
     }
@@ -985,11 +1008,24 @@ private final class WorkspaceTabDrag: ObservableObject {
     @Published var target: Target?
     @Published var groupPayload: WorkspaceGroupDragPayload?
     @Published var groupTarget: UUID?
-    @Published var groupReorderTarget: Target?
+    /// The drag along a row of tabs, while the pointer is over that row.
+    @Published private(set) var reorder: Reorder?
+    let tabs = NSHashTable<ReorderableTabArea.Area>.weakObjects()
+    /// Where in its tab the drag took hold, from the tab's left edge; nil when it
+    /// started elsewhere, such as on a terminal's card.
+    private var grabOffset: CGFloat?
+
+    struct Reorder: Equatable {
+        let source: Target
+        /// The tab whose place the dragged one takes; the source itself at first.
+        var target: Target
+        var position: Int
+        var offsets: [Target: CGFloat]
+    }
     /// Which part of a terminal card the pointer is over, while over one.
     @Published var cardEdge: CardEdge?
 
-    enum Target: Equatable {
+    enum Target: Hashable {
         case group(UUID, Int)
         case terminal(UUID, Int, Int)
         case page(UUID, Int, Int)
@@ -1004,8 +1040,8 @@ private final class WorkspaceTabDrag: ObservableObject {
             case let .terminal(window, _, slot):
                 return !payload.isPage && payload.slots.count == 1 &&
                     (payload.sourceWindow != window || payload.slots.first != slot)
-            case let .page(window, group, _):
-                return payload.isPage ? payload.sourceWindow == window && payload.sourceGroup == group : payload.slots.count == 1
+            case .page:
+                return !payload.isPage && payload.slots.count == 1
             case .list:
                 return !payload.isPage && payload.slots.count == 1
             case let .card(window, _, slot):
@@ -1030,14 +1066,74 @@ private final class WorkspaceTabDrag: ObservableObject {
         }
     }
 
-    func groupReorderDestination(at point: NSPoint, payload: WorkspaceGroupDragPayload) -> WorkspaceDragDestinationView? {
-        guard let frontWindow = frontWindow(at: point), frontWindow.attachedSheet == nil else { return nil }
-        return destinations.allObjects.first { view in
-            guard view.window === frontWindow, view.receiveGroupReorder != nil, !view.isHiddenOrHasHiddenAncestor,
-                  case let .group(windowID, group) = view.dropTarget,
-                  windowID == payload.sourceWindow, group != payload.sourceGroup else { return false }
-            let local = view.convert(frontWindow.convertPoint(fromScreen: point), from: nil)
-            return view.bounds.intersection(view.visibleRect).contains(local)
+    /// The dragged item's own tab.
+    private var sourceTab: ReorderableTabArea.Area? {
+        tabs.allObjects.first { tab in
+            guard let item = tab.item, tab.window != nil, !tab.isHiddenOrHasHiddenAncestor else { return false }
+            if let groupPayload { return item == .group(groupPayload.sourceWindow, groupPayload.sourceGroup) }
+            guard let payload, let slot = payload.slots.first else { return false }
+            return payload.isPage ? tab.pageSlots == payload.slots && tab.belongs(to: payload)
+                : item == .terminal(payload.sourceWindow, payload.sourceGroup, slot)
+        }
+    }
+
+    /// Call once the payload is set, with the point where the drag started.
+    func grab(_ point: NSPoint) {
+        grabOffset = nil
+        guard let tab = sourceTab, let frame = tab.screenFrame, frame.contains(point) else { return }
+        grabOffset = point.x - frame.minX
+    }
+
+    /// Follows the pointer along the dragged tab's own row: the others make room
+    /// where it would land. Off the row they return to their places.
+    func updateReorder(at point: NSPoint) {
+        let next = reorder(at: point)
+        guard next != reorder else { return }
+        withAnimation(TabMotion.reflow) { reorder = next }
+    }
+
+    private func reorder(at point: NSPoint) -> Reorder? {
+        guard let tab = sourceTab, let source = tab.item, let window = tab.window, window.attachedSheet == nil,
+              frontWindow(at: point) === window else { return nil }
+        let row = tabs.allObjects.compactMap { other -> (item: Target, frame: CGRect)? in
+            guard other.window === window, let item = other.item, other.sharesRow(with: tab),
+                  let frame = other.screenFrame else { return nil }
+            return (item, frame)
+        }.sorted { $0.frame.minX < $1.frame.minX }
+        guard let origin = row.firstIndex(where: { $0.item == source }) else { return nil }
+        let frames = row.map(\.frame), frame = frames[origin]
+        let extent = frames.dropFirst().reduce(frames[0]) { $0.union($1) }
+        guard point.y >= extent.minY - 6, point.y <= extent.maxY + 6 else { return nil }
+        // Past either end the tab stays at that end, unless something else there
+        // takes the drop, such as another page's tabs.
+        let visible = tab.enclosingScrollView.map { window.convertToScreen($0.convert($0.bounds, to: nil)) } ?? extent
+        guard visible.minX <= point.x, point.x <= visible.maxX else { return nil }
+        if let payload, !payload.isPage, point.x < extent.minX || point.x > extent.maxX {
+            guard let list = destination(at: point, payload: payload)?.dropTarget,
+                  case let .list(listWindow, group, page) = list,
+                  listWindow == payload.sourceWindow, group == payload.sourceGroup,
+                  tab.page == nil || tab.page == page else { return nil }
+        }
+        let travel = point.x - (grabOffset ?? frame.width / 2) - frame.minX
+        let position = TabRowReorder.target(frames, origin: origin, current: reorder?.position ?? origin, travel: travel)
+        let offsets = TabRowReorder.offsets(frames, origin: origin, target: position)
+        return Reorder(source: source, target: row[position].item, position: position,
+                       offsets: Dictionary(zip(row.map(\.item), offsets), uniquingKeysWith: { first, _ in first }))
+    }
+
+    /// Puts the dragged tab in the place it is showing, and returns where that is
+    /// on screen; nil when its place did not change.
+    func commitReorder() -> NSRect? {
+        guard let reorder, reorder.target != reorder.source, let tab = sourceTab, let frame = tab.screenFrame,
+              let commit = tabs.allObjects.first(where: { $0.item == reorder.target && $0.window === tab.window })?.commit else { return nil }
+        // Every tab already shows at its new place, so the order changes without motion.
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        return withTransaction(transaction) {
+            end(animated: false)
+            guard commit(reorder.source) else { return nil }
+            return NSRect(x: frame.minX + (reorder.offsets[reorder.source] ?? 0), y: frame.minY,
+                          width: min(frame.width, BrowserTabMetrics.width), height: frame.height)
         }
     }
 
@@ -1058,15 +1154,85 @@ private final class WorkspaceTabDrag: ObservableObject {
         withAnimation(TabMotion.hover) { target = next; cardEdge = edge }
     }
 
-    func hover(group window: UUID?, reorder: Target?) {
-        guard groupTarget != window || groupReorderTarget != reorder else { return }
-        withAnimation(TabMotion.hover) { groupTarget = window; groupReorderTarget = reorder }
+    func hover(group window: UUID?) {
+        guard groupTarget != window else { return }
+        withAnimation(TabMotion.hover) { groupTarget = window }
     }
 
-    func end() {
-        withAnimation(TabMotion.lift) {
-            target = nil; payload = nil; groupPayload = nil; groupTarget = nil; groupReorderTarget = nil; cardEdge = nil
+    func end(animated: Bool = true) {
+        grabOffset = nil
+        // Already ended by a reorder, which must not animate.
+        guard payload != nil || groupPayload != nil || target != nil || groupTarget != nil || reorder != nil else { return }
+        func clear() {
+            target = nil; payload = nil; groupPayload = nil; groupTarget = nil; reorder = nil; cardEdge = nil
         }
+        if animated { withAnimation(reorder == nil ? TabMotion.lift : TabMotion.reflow, clear) } else { clear() }
+    }
+}
+
+/// Marks a tab's resting place in its row, which stays put while the tab itself shifts.
+private struct ReorderableTabArea: NSViewRepresentable {
+    let item: WorkspaceTabDrag.Target
+    var page: Int?
+    var pageSlots: [Int] = []
+    let commit: (WorkspaceTabDrag.Target) -> Bool
+
+    final class Area: NSView {
+        var item: WorkspaceTabDrag.Target?
+        /// The page a terminal's tab is on; tabs reorder within it. Nil when the
+        /// row is one list across pages.
+        var page: Int?
+        var pageSlots: [Int] = []
+        var commit: ((WorkspaceTabDrag.Target) -> Bool)?
+        var screenFrame: NSRect? { window?.convertToScreen(convert(bounds, to: nil)) }
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            WorkspaceTabDrag.shared.tabs.add(self)
+        }
+
+        func belongs(to payload: WorkspaceDragPayload) -> Bool {
+            guard case let .page(window, group, _) = item else { return false }
+            return window == payload.sourceWindow && group == payload.sourceGroup
+        }
+
+        func sharesRow(with other: Area) -> Bool {
+            switch (item, other.item) {
+            case let (.group(a, _), .group(b, _)): return a == b
+            case let (.page(a, group, _), .page(b, otherGroup, _)): return a == b && group == otherGroup
+            case let (.terminal(a, group, _), .terminal(b, otherGroup, _)): return a == b && group == otherGroup && page == other.page
+            default: return false
+            }
+        }
+    }
+
+    func makeNSView(context: Context) -> Area { Area() }
+    func updateNSView(_ view: Area, context: Context) {
+        view.item = item
+        view.page = page
+        view.pageSlots = pageSlots
+        view.commit = commit
+    }
+}
+
+/// A tab that can be dragged along its row. While one is, the others slide aside
+/// and its own outline moves to the place where it would land.
+private struct ReorderableTab: ViewModifier {
+    @ObservedObject private var drag = WorkspaceTabDrag.shared
+    let item: WorkspaceTabDrag.Target
+    var page: Int?
+    var pageSlots: [Int] = []
+    var zIndex: Double = 0
+    /// Moves the given tab to this one's place.
+    let commit: (WorkspaceTabDrag.Target) -> Bool
+
+    func body(content: Content) -> some View {
+        content
+            .offset(x: drag.reorder?.offsets[item] ?? 0)
+            .background(ReorderableTabArea(item: item, page: page, pageSlots: pageSlots, commit: commit))
+            // The others pass over the outline.
+            .zIndex(drag.reorder?.source == item ? -1 : zIndex)
     }
 }
 
@@ -1082,7 +1248,6 @@ private class WorkspaceDragDestinationView: NSView {
     var dropTarget: WorkspaceTabDrag.Target?
     var receive: ((WorkspaceDragPayload) -> Bool)?
     var receiveGroup: ((WorkspaceGroupDragPayload) -> Bool)?
-    var receiveGroupReorder: ((WorkspaceGroupDragPayload) -> Bool)?
     var screenFrame: NSRect? { window?.convertToScreen(convert(bounds, to: nil)) }
 
     override func viewDidMoveToWindow() {
@@ -1129,9 +1294,12 @@ private struct WorkspaceItemDragArea: NSViewRepresentable {
                                          count: payload.slots.count, source: self,
                                          grabPoint: window.convertPoint(toScreen: origin))
                 WorkspaceTabDrag.shared.payload = payload
+                WorkspaceTabDrag.shared.grab(window.convertPoint(toScreen: origin))
             }
             let point = window.convertPoint(toScreen: event.locationInWindow)
             preview?.follow(point)
+            WorkspaceTabDrag.shared.updateReorder(at: point)
+            guard WorkspaceTabDrag.shared.reorder == nil else { WorkspaceTabDrag.shared.hover(nil); return }
             let target = WorkspaceTabDrag.shared.destination(at: point, payload: payload)
             WorkspaceTabDrag.shared.hover(target?.dropTarget, edge: (target as? CardDropArea.HitArea)?.edge(at: point))
         }
@@ -1140,18 +1308,22 @@ private struct WorkspaceItemDragArea: NSViewRepresentable {
             let wasDragging = dragging
             let point = window.convertPoint(toScreen: event.locationInWindow)
             let payload = self.payload
+            if wasDragging { WorkspaceTabDrag.shared.updateReorder(at: point) }
+            let reordering = WorkspaceTabDrag.shared.reorder != nil
             let destination = payload.flatMap {
                 WorkspaceTabDrag.shared.destination(at: point, payload: $0)
             }
             let landing: NSRect?
-            if case .list = destination?.dropTarget { landing = nil }
+            if reordering { landing = WorkspaceTabDrag.shared.commitReorder() }
+            else if case .list = destination?.dropTarget { landing = nil }
             else { landing = destination?.screenFrame }
             let preview = self.preview
             self.preview = nil
             clear()
             if wasDragging {
                 let accepted: Bool
-                if let payload, let destination { accepted = destination.receive?(payload) ?? false }
+                if reordering { accepted = landing != nil }
+                else if let payload, let destination { accepted = destination.receive?(payload) ?? false }
                 else if let payload, let open = WorkspaceItemDetach.open,
                         WorkspaceTabDrag.shared.frontWindow(at: point) == nil,
                         !window.frame.insetBy(dx: -8, dy: -8).contains(point) {
@@ -1431,7 +1603,27 @@ private struct TerminalTabStrip: View {
 
     private enum TabFocus: Hashable { case title(Anchor), close(Anchor) }
     @FocusState private var focus: TabFocus?
-    @State private var hoveredPageGroup: Anchor?
+    /// Pages opened by the pointer. They stay open until it leaves the row: one that
+    /// closed behind it would pull the next page from under the pointer.
+    @State private var openedPages: Set<Anchor> = []
+    @State private var rowUnhover: DispatchWorkItem?
+
+    private func rowHover(inside: Bool) {
+        rowUnhover?.cancel()
+        rowUnhover = nil
+        if inside {
+            // The current page stays open too when another one is picked.
+            let board = state.activityBoards.current
+            openedPages.insert(.page(group: board.id, slot: board.visibleSlots.first ?? -1))
+            return
+        }
+        let close = DispatchWorkItem {
+            rowUnhover = nil
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.10)) { openedPages = [] }
+        }
+        rowUnhover = close
+        DispatchQueue.main.asyncAfter(deadline: .now() + WorkspaceState.groupTabHoverGrace, execute: close)
+    }
     @State private var hovered: Anchor?
 
     private func revealsClose(_ item: Anchor) -> Bool {
@@ -1479,17 +1671,6 @@ private struct TerminalTabStrip: View {
         return board.paginatedSlots.firstIndex { $0.elementsEqual(payload.slots) }
     }
 
-    private func receive(_ payload: WorkspaceDragPayload, on page: Int, board: ActivityBoard) -> Bool {
-        if payload.isPage {
-            guard payload.sourceWindow == state.id, payload.sourceGroup == board.id,
-                  let source = board.paginatedSlots.firstIndex(where: { $0.elementsEqual(payload.slots) }) else { return false }
-            return withAnimation(TabMotion.settle) {
-                state.activityBoards.reorderPage(in: board.id, from: source, to: page)
-            }
-        }
-        return receivePage(payload, board.id, page)
-    }
-
     private func receiveInList(_ payload: WorkspaceDragPayload) -> Bool {
         let board = state.activityBoards.current
         if payload.sourceWindow == state.id, payload.sourceGroup == board.id,
@@ -1523,7 +1704,7 @@ private struct TerminalTabStrip: View {
             .overlay {
                 WorkspaceItemDragArea(title: "Page \(page + 1)", payload: WorkspaceDragPayload(
                     sourceWindow: state.id, sourceGroup: board.id, slots: pageSlots, isPage: true),
-                    dropTarget: .page(state.id, board.id, page), receive: { receive($0, on: page, board: board) }) {
+                    dropTarget: .page(state.id, board.id, page), receive: { receivePage($0, board.id, page) }) {
                     if state.navigate(.page, to: .index(page)) { select(.activity) }
                 }.accessibilityHidden(true)
             }
@@ -1629,28 +1810,30 @@ private struct TerminalTabStrip: View {
                 .padding(.trailing, 7)
         }.frame(width: BrowserTabMetrics.width, height: BrowserTabMetrics.height)
          .browserTabFace(selected: selected, surface: Color(nsColor: selectedTabFill(on: state.tabColor)), accent: accent)
-         .zIndex(selected ? 1 : 0)
          .background { IslandButtonHoverTracker { track(item, inside: $0) } }
          .modifier(TabDragSource(lifted: draggedSlots.contains(tab.shortcutSlot)))
          .overlay(RoundedRectangle(cornerRadius: SurfaceRadius.tab).strokeBorder(
             drag.target == .terminal(state.id, board.id, tab.shortcutSlot) ? sessionAccent : .clear, lineWidth: 1.5)
             .padding(.vertical, 3)
             .allowsHitTesting(false))
-         .overlay(alignment: insertsAfter(tab.shortcutSlot, in: board) ? .trailing : .leading) {
+         .overlay(alignment: .leading) {
              if drag.target == .terminal(state.id, board.id, tab.shortcutSlot) {
                  TabInsertionMarker().matchedGeometryEffect(id: "item-insertion", in: insertionMotion)
              }
          }
+         .modifier(ReorderableTab(item: .terminal(state.id, board.id, tab.shortcutSlot),
+                                  page: board.isAllSingle ? nil : board.page(containing: tab.shortcutSlot),
+                                  zIndex: selected ? 1 : 0) { source in
+             guard case let .terminal(_, _, slot) = source else { return false }
+             // One terminal to a page: the order of the tabs is the order of the pages.
+             if board.isAllSingle, let from = board.page(containing: slot), let to = board.page(containing: tab.shortcutSlot) {
+                 return state.activityBoards.reorderPage(in: board.id, from: from, to: to)
+             }
+             return receiveTerminal(WorkspaceDragPayload(sourceWindow: state.id, sourceGroup: board.id, slots: [slot], isPage: false),
+                                    board.id, tab.shortcutSlot)
+         })
          .transition(TabMotion.insertion)
          .id(Anchor.terminal(tab.id))
-    }
-
-    private func insertsAfter(_ slot: Int, in board: ActivityBoard) -> Bool {
-        guard drag.target == .terminal(state.id, board.id, slot), let payload = drag.payload, !payload.isPage, payload.sourceWindow == state.id,
-              payload.sourceGroup == board.id, let source = payload.slots.first,
-              board.page(containing: source) == board.page(containing: slot),
-              let from = board.slots.firstIndex(of: source), let to = board.slots.firstIndex(of: slot) else { return false }
-        return from < to
     }
 
     var body: some View {
@@ -1665,8 +1848,9 @@ private struct TerminalTabStrip: View {
                         let page = item.index
                         let group = Anchor.page(group: board.id, slot: item.id)
                         let slots = item.slots
-                        let draggingFromPage = draggedSlots.contains(where: slots.contains)
-                        let expanded = !grouped || page == board.page || hoveredPageGroup == group || draggingFromPage
+                        // A page moves as it is, open or closed; only a terminal keeps its page open.
+                        let draggingFromPage = drag.payload?.isPage == false && draggedSlots.contains(where: slots.contains)
+                        let expanded = !grouped || page == board.page || openedPages.contains(group) || draggingFromPage
                         HStack(spacing: 0) {
                             if grouped {
                                 pageTab(page, board: board, pageSlots: slots, totalPages: pageItems.count,
@@ -1693,20 +1877,21 @@ private struct TerminalTabStrip: View {
                             }
                         }
                         .overlay(RoundedRectangle(cornerRadius: SurfaceRadius.tab).strokeBorder(
-                            drag.target == .page(state.id, board.id, page) && drag.payload?.isPage != true ? sessionAccent : .clear, lineWidth: 2)
+                            drag.target == .page(state.id, board.id, page) ? sessionAccent : .clear, lineWidth: 2)
                             .allowsHitTesting(false))
-                        .overlay(alignment: (sourcePage.map { $0 < page } ?? false) ? .trailing : .leading) {
-                            if drag.payload?.isPage == true && drag.target == .page(state.id, board.id, page) && sourcePage != page {
-                                TabInsertionMarker().matchedGeometryEffect(id: "item-insertion", in: insertionMotion)
-                            }
-                        }
                         .contentShape(Rectangle())
                         .onHover { inside in
-                            guard grouped, inside ? hoveredPageGroup != group : hoveredPageGroup == group else { return }
-                            withAnimation(reduceMotion || drag.payload != nil ? nil : .easeOut(duration: inside ? 0.14 : 0.10)) {
-                                hoveredPageGroup = inside ? group : nil
+                            // Pages keep their widths while one is dragged past them.
+                            guard inside, grouped, drag.payload?.isPage != true, !openedPages.contains(group) else { return }
+                            withAnimation(reduceMotion || drag.payload != nil ? nil : .easeOut(duration: 0.14)) {
+                                _ = openedPages.insert(group)
                             }
-                        }.transition(TabMotion.insertion)
+                        }
+                        .modifier(ReorderableTab(item: .page(state.id, board.id, page), pageSlots: slots) { source in
+                            guard case let .page(_, _, from) = source else { return false }
+                            return state.activityBoards.reorderPage(in: board.id, from: from, to: page)
+                        })
+                        .transition(TabMotion.insertion)
                     }
                 }.padding(.horizontal, BrowserTabMetrics.flare + 2)
                  .frame(maxHeight: .infinity, alignment: .bottom)
@@ -1720,6 +1905,7 @@ private struct TerminalTabStrip: View {
              .overlay(RoundedRectangle(cornerRadius: SurfaceRadius.tab).strokeBorder(
                 drag.target == .list(state.id, state.activityBoards.current.id, state.activityBoards.current.page) ? sessionAccent : .clear,
                 lineWidth: 1.5).allowsHitTesting(false))
+             .onHover { rowHover(inside: $0) }
              .onAppear { if let anchor = scrollAnchor { proxy.scrollTo(anchor) } }
              .onChange(of: scrollAnchor) { if let anchor = $0 { proxy.scrollTo(anchor) } }
         }

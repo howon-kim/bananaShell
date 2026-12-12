@@ -288,6 +288,28 @@ struct ActivityGridChecks {
         let pinned = ActivityTileLayout(viewport: viewport, grid: quadLayout.resized(columnLine, by: 5000))
         precondition(abs(pinned.frames[1].width - 120) < 0.01 && abs(pinned.frames[3].width - 120) < 0.01)
         precondition(shifted.evened(shifted.dividerLines.first { $0.direction == .horizontal }!) == .quad)
+        // A tab dragged along its row: the others make room where it would land.
+        let tabs = [(0, 100), (104, 60), (168, 200)].map { CGRect(x: CGFloat($0.0), y: 0, width: CGFloat($0.1), height: 30) }
+        func landing(_ origin: Int, _ travel: CGFloat, current: Int? = nil) -> Int {
+            TabRowReorder.target(tabs, origin: origin, current: current ?? origin, travel: travel)
+        }
+        precondition(landing(0, 0) == 0 && landing(0, 30) == 0 && landing(0, 40) == 1 && landing(0, 5000) == 2)
+        precondition(landing(2, -20) == 2 && landing(2, -40) == 1 && landing(2, -5000) == 0 && landing(1, -5000) == 0)
+        // Around a neighbor's middle the current place holds.
+        precondition(landing(0, 34, current: 0) == 0 && landing(0, 34, current: 1) == 1)
+        for origin in tabs.indices {
+            for target in tabs.indices {
+                // Shifted, the tabs stand exactly where the new order puts them.
+                let offsets = TabRowReorder.offsets(tabs, origin: origin, target: target)
+                var order = Array(tabs.indices)
+                order.insert(order.remove(at: origin), at: target)
+                var x: CGFloat = 0
+                for i in order {
+                    precondition(abs(tabs[i].minX + offsets[i] - x) < 0.001)
+                    x += tabs[i].width + 4
+                }
+            }
+        }
         // Rows whose columns don't line up keep separate gaps.
         let uneven = ActivityTileLayout(viewport: viewport, grid: ActivityGrid(.rows, [2, 3]))
         precondition(uneven.dividerLines.count == uneven.dividers.count)
