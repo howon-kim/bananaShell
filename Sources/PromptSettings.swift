@@ -181,6 +181,9 @@ struct PromptSettings: View {
     let engineTools: PromptEngineTools
     @AppStorage("restoreLastWindow") private var restoreLastWindow = true
     @AppStorage(AlertDestination.storageKey) private var alertDestination = AlertDestination.notch
+    @AppStorage(GazeFocus.enabledKey) private var gazeFocusEnabled = false
+    @AppStorage(GazeFocus.markerKey) private var gazeShowMarker = false
+    @ObservedObject private var gaze = GazeFocus.shared
     @State private var query = ""
     @State private var selection = Section.general
     @State private var showingDetail = false
@@ -191,13 +194,14 @@ struct PromptSettings: View {
     }
 
     private enum Section: String, CaseIterable, Identifiable {
-        case general = "General", alerts = "Alerts", shortcuts = "Keyboard shortcuts"
+        case general = "General", alerts = "Alerts", shortcuts = "Keyboard shortcuts", experimental = "Experimental"
         var id: Self { self }
         var icon: String {
             switch self {
             case .general: return "macwindow"
             case .alerts: return "bell.badge"
             case .shortcuts: return "keyboard"
+            case .experimental: return "eye"
             }
         }
         var subtitle: String {
@@ -205,6 +209,7 @@ struct PromptSettings: View {
             case .general: return "Windows · Startup"
             case .alerts: return "Notch · Banners"
             case .shortcuts: return "Groups · Pages · Terminals"
+            case .experimental: return "Look to focus · Camera"
             }
         }
         /// Words that find the section in search.
@@ -213,6 +218,7 @@ struct PromptSettings: View {
             case .general: return "window restore size position startup launch"
             case .alerts: return "notification notch claude completion automation question banner"
             case .shortcuts: return "keyboard shortcut key create select group page terminal notch"
+            case .experimental: return "beta eye gaze look focus camera terminal calibration"
             }
         }
     }
@@ -231,7 +237,7 @@ struct PromptSettings: View {
         GeometryReader { geo in
             let narrow = geo.size.width < 690
             VStack(alignment: .leading, spacing: 14) {
-                PageTitle(title: "Settings", subtitle: "Preferences · Alerts · Shortcuts")
+                PageTitle(title: "Settings", subtitle: "Preferences · Alerts · Shortcuts · Experimental")
                 HStack(alignment: .top, spacing: 16) {
                     if !narrow || !showingDetail {
                         VStack(alignment: .leading, spacing: 14) {
@@ -264,6 +270,8 @@ struct PromptSettings: View {
         .onChange(of: restoreLastWindow) { enabled in
             if !enabled { UserDefaults.standard.removeObject(forKey: "lastWindowSnapshot") }
         }
+        .onChange(of: gazeFocusEnabled) { GazeFocus.shared.setEnabled($0) }
+        .onChange(of: gazeShowMarker) { if !$0 { GazeFocus.shared.dismissMarkerPreview() } }
     }
 
     private func mark(_ section: Section, size: CGFloat) -> some View {
@@ -314,7 +322,36 @@ struct PromptSettings: View {
                 .font(.caption).foregroundStyle(.secondary)
         case .shortcuts:
             ShortcutSettings()
+        case .experimental:
+            experimentalSettings
         }
+    }
+
+    @ViewBuilder private var experimentalSettings: some View {
+        SettingsLabel("Look to focus")
+        SettingsBox {
+            SettingsRow(title: "Focus the terminal you look at",
+                        detail: "The camera estimates where you are looking, on pages with up to 5 terminals. It runs only while bananaShell is in front, and no picture is saved.") {
+                Toggle("Look to focus", isOn: $gazeFocusEnabled)
+                    .labelsHidden().toggleStyle(.switch).controlSize(.small)
+            }
+            if gazeFocusEnabled {
+                SettingsRow(title: "Calibration", detail: gaze.detail) {
+                    if gaze.phase == .denied {
+                        Button("Open Camera Settings") { gaze.openCameraSettings() }
+                    } else {
+                        Button("Calibrate") { gaze.beginCalibration() }
+                            .disabled(!gaze.canCalibrate)
+                    }
+                }
+                SettingsRow(title: "Show gaze marker", detail: "A dot follows the estimate, so you can see where it lands.") {
+                    Toggle("Show gaze marker", isOn: $gazeShowMarker)
+                        .labelsHidden().toggleStyle(.switch).controlSize(.small)
+                }
+            }
+        }
+        Text("This feature is still being tested and can pick the wrong terminal, most often the one above or below. Calibrating again usually helps, especially after you change how you sit or move to another display.")
+            .font(.caption).foregroundStyle(.secondary)
     }
 
     private var alertChoices: some View {

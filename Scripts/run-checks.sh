@@ -24,6 +24,7 @@ checks=(
   "PromptEngineChecks|Sources/PromptEngine.swift|"
   "TerminalSlotChecks|Sources/TerminalSlots.swift|"
   "ForegroundProgramChecks|Sources/ForegroundProgram.swift|"
+  "GazeMathChecks|Sources/GazeMath.swift|"
   "ProcessResourcesChecks|Sources/ProcessResources.swift|"
   "ExtensionCatalogChecks|Sources/ExtensionCatalog.swift|zstd"
 )

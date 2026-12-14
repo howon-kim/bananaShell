@@ -5,6 +5,11 @@ import Foundation
 struct ActivityGridChecks {
     static func main() throws {
         precondition(ActivityGrid.presets.map(\.capacity) == [1, 2, 4, 6, 16])
+        // Look to focus counts the terminals shown, so a layout with empty places still follows the look.
+        for (grid, count, follows) in [(ActivityGrid.single, 1, true), (.dual, 2, true), (.quad, 3, true), (.six, 4, true),
+                                       (ActivityGrid(.columns, [2, 2, 1]), 4, true), (.six, 6, false), (.sixteen, 16, false), (.quad, 0, false)] {
+            precondition(ActivityBoard(id: 1, grid: grid, slots: Array(0..<count)).followsGaze == follows, "\(grid.title) with \(count)")
+        }
         for (saved, expected) in [(1, ActivityGrid.single), (2, .quad), (4, .sixteen)] {
             let grid = try JSONDecoder().decode(ActivityGrid.self, from: Data(String(saved).utf8))
             precondition(grid == expected)

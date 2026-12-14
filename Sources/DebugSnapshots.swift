@@ -56,7 +56,7 @@ enum DebugSnapshots {
             }
             exit(0)
         }
-        let modes = ["--render-marketplace", "--render-tabbar", "--render-settings", "--render-prompt-options", "--render-automations", "--render-extensions", "--render-terminal", "--render-terminalbar", "--render-maximized", "--render-layout"]
+        let modes = ["--render-marketplace", "--render-tabbar", "--render-settings", "--render-prompt-options", "--render-automations", "--render-extensions", "--render-terminal", "--render-terminalbar", "--render-maximized", "--render-layout", "--render-calibration"]
         guard let flag = args.firstIndex(where: modes.contains), args.indices.contains(flag + 1) else { return }
         let mode = args[flag]
         let tabBar = mode == "--render-tabbar"
@@ -140,6 +140,13 @@ enum DebugSnapshots {
                     Color.clear.onAppear { DebugCardDrag.hover(window: state.id, group: 1, from: 5, over: 0, edge: .right) }
                 }
             }.frame(maxWidth: .infinity, maxHeight: .infinity).background(Color(nsColor: shellSurface))))
+        } else if mode == "--render-calibration" {
+            // The last argument picks the circle (0 to 4), "hint" or "done".
+            let circle = selection.flatMap { Int($0) } ?? (selection == "hint" ? 1 : 0)
+            host = NSHostingView(rootView: GazeCalibrationScreen(
+                index: circle, progress: selection == "hint" ? 0 : 0.6,
+                hint: selection == "hint" ? "Look farther, out to this circle, and hold still." : nil,
+                finished: selection == "done", cancel: {}))
         } else if mode == "--render-settings" {
             host = NSHostingView(rootView: ThemedRoot(content: PromptSettings(initialSection: selection, didChange: {})
                 .background(Color(nsColor: shellSurface))))

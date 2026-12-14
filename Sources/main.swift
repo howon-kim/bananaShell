@@ -299,7 +299,13 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
            guard let self else { return false }
            return self.owner?.moveItems(payload, to: self, group: group, relativeTo: terminal, zone: zone) ?? false
        }))
-    private func releaseActivityFocus() { window.makeFirstResponder(activity) }
+    private func releaseActivityFocus() {
+        if let responder = window.firstResponder as? NSView,
+           let session = sessions.first(where: { responder === $0.view || responder.isDescendant(of: $0.view) }) {
+            GazeFocus.shared.yield(window: workspace.id, session: session.id)
+        }
+        window.makeFirstResponder(activity)
+    }
     private lazy var maximized: MaximizedTerminalView = {
         let header = themedHost(rootView: MaximizedTerminalHeader(state: workspace,
             restore: { [weak self] in self?.restoreToGrid($0) }, close: { [weak self] in self?.removeShell($0) }))
@@ -1051,6 +1057,29 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
                                   environment: Terminal.getEnvironmentVariables(), currentDirectory: FileManager.default.homeDirectoryForCurrentUser.path)
     }
 
+    func focusFromGaze(_ id: Int) {
+        guard let session = sessions.first(where: { $0.id == id }) else { return }
+        if window.isMiniaturized { window.deminiaturize(nil) }
+        if !window.isKeyWindow { window.makeKeyAndOrderFront(nil) }
+        // A maximized terminal stays maximized. Looking at it only makes sure it has the keyboard.
+        if case .shell(let current) = workspace.selected, current == id {
+            window.makeFirstResponder(session.view)
+            return
+        }
+        if workspace.selected == .activity, workspace.activityTerminal == id, window.firstResponder === session.view { return }
+        focusTerminalInGrid(id)
+    }
+
+    func gazeTerminals() -> [GazeTerminal] {
+        guard openedWorkspace, window.isVisible, !window.isMiniaturized, window.attachedSheet == nil,
+              workspace.selected == .activity,
+              workspace.activityBoards.current.followsGaze else { return [] }
+        return sessions.compactMap { session in
+            guard let rect = GazeViews.visibleScreenRect(of: session.view) else { return nil }
+            return GazeTerminal(window: workspace.id, session: session.id, rect: rect)
+        }
+    }
+
     private func focusTerminalInGrid(_ id: Int) {
         guard let session = sessions.first(where: { $0.id == id }) else { return }
         workspace.activityBoards.reveal(session.shortcutSlot)
@@ -1326,7 +1355,15 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
         unseenCompletions = unseen
     }
 
-    func applicationDidBecomeActive(_ notification: Notification) { clearSeenCompletions() }
+    func applicationDidBecomeActive(_ notification: Notification) {
+        clearSeenCompletions()
+        wireGaze()
+        GazeFocus.shared.appBecameActive()
+    }
+
+    func applicationDidResignActive(_ notification: Notification) {
+        GazeFocus.shared.appResignedActive()
+    }
 
     private var activeWindow: WorkspaceWindowController? {
         windows.first { $0.isOpen && $0.nsWindow === NSApp.keyWindow } ??
@@ -1334,6 +1371,7 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        wireGaze()
         ThemeStore.shared.changed = { [weak self] in self?.applyTheme() }
         WorkspaceItemDetach.open = { [weak self] payload, point in
             self?.windows.first { $0.isOpen && $0.workspaceID == payload.sourceWindow }?.detachItems(payload, at: point)
@@ -1502,6 +1540,25 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
         terminalPoller?.request()
     }
 
+    private func wireGaze() {
+        GazeFocus.shared.terminals = { [weak self] point in self?.gazeTerminals(at: point) ?? [] }
+        GazeFocus.shared.focus = { [weak self] target in
+            self?.windows.first { $0.isOpen && $0.workspaceID == target.window }?.focusFromGaze(target.session)
+        }
+    }
+
+    /// Terminals in the frontmost bananaShell window under the estimated look.
+    /// A window behind another one is not a target, and neither is the notch.
+    private func gazeTerminals(at point: CGPoint) -> [GazeTerminal] {
+        var number = NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: 0)
+        let marker = GazeFocus.shared.markerWindowNumber
+        if number != 0, number == marker {
+            number = NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: marker)
+        }
+        guard number != 0, let controller = windows.first(where: { $0.isOpen && $0.nsWindow.windowNumber == number }) else { return [] }
+        return controller.gazeTerminals()
+    }
+
     private func ensureWorkspace() -> WorkspaceWindowController {
         if !restored { restoreWindows() }
         if let activeWindow { return activeWindow }
@@ -1612,6 +1669,7 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
 
     func applicationWillTerminate(_ notification: Notification) {
         isTerminating = true
+        GazeFocus.shared.stop()
         terminalPoller?.invalidate()
         completions.stop()
         for controller in windows {

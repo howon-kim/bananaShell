@@ -539,6 +539,9 @@ struct ActivityBoard: Codable, Identifiable, Equatable {
         return all.indices.contains(page) ? all[page].grid : grid
     }
     var visibleGrid: ActivityGrid { grid(on: page) }
+    /// Look to focus chooses among up to five terminals; more are too fine to tell apart. This counts
+    /// the terminals on the page, not the layout's places: empty places close up and leave the rest larger.
+    var followsGaze: Bool { (1...5).contains(visibleSlots.count) }
     /// Every page shows one terminal, so the group reads as a list of terminals.
     var isAllSingle: Bool {
         let all = layoutPages

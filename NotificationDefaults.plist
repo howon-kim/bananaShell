@@ -10,6 +10,8 @@
     <string>bananaShell</string>
     <key>NSAppleEventsUsageDescription</key>
     <string>bananaShell allows commands you run in its terminals to control other apps.</string>
+    <key>NSCameraUsageDescription</key>
+    <string>bananaShell uses the camera to estimate where you are looking so it can focus that terminal. The image stays on this Mac and is not saved.</string>
     <key>SUFeedURL</key>
     <string>https://github.com/howon-kim/bananaShell/releases/latest/download/appcast.xml</string>
     <key>SUPublicEDKey</key>
