@@ -60,6 +60,15 @@ struct ThemeMarketplaceChecks {
         // Catalog
         check(store.catalog.count > 250, "bundled catalog loads (\(store.catalog.count) entries)")
         check(Set(store.catalog.map(\.id)).count == store.catalog.count, "catalog IDs are unique")
+        let gray = Array(repeating: "#808080", count: 16)
+        let tokyo = ThemeScheme(name: "Tokyo", background: "#1A1B26", foreground: "#C0CAF5", cursor: "#C0CAF5", selection: nil, ansi: gray)
+        let gruvbox = ThemeScheme(name: "Gruv", background: "#282828", foreground: "#EBDBB2", cursor: "#EBDBB2", selection: nil, ansi: gray)
+        let ayu = ThemeScheme(name: "Ayu", background: "#1F2430", foreground: "#CCCAC2", cursor: "#FFCC66", selection: nil, ansi: gray)
+        let rose = ThemeScheme(name: "Rose", background: "#191724", foreground: "#E0DEF4", cursor: "#E0DEF4", selection: nil, ansi: gray)
+        check(tokyo.paletteHues() == [.blue], "Tokyo Night's background matches blue")
+        check(gruvbox.paletteHues() == [.black], "a gray background matches black")
+        check(ayu.paletteHues() == [.blue], "the cursor color does not change the background match")
+        check(rose.paletteHues() == [.purple], "Rosé Pine's background matches purple")
         let schemeEntry = store.catalog.first { !$0.isBundle }!
         let bundleEntry = store.catalog.first { $0.id == "catppuccin-mocha-posh" }!
         let builtinEntry = store.catalog.first { $0.id == "rose-pine-ribbon" }!

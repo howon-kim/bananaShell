@@ -243,9 +243,26 @@ enum GazeMathChecks {
         let tiles = [left, right]
         precondition(GazePicker.choose(CGPoint(x: 100, y: 100), among: tiles, staying: nil)?.session == 1)
         precondition(GazePicker.choose(CGPoint(x: 320, y: 100), among: tiles, staying: nil)?.session == 2)
-        // The outer edge of a tile does not take focus, but it keeps the tile that already has it.
-        precondition(GazePicker.choose(CGPoint(x: 8, y: 100), among: tiles, staying: nil) == nil)
-        precondition(GazePicker.choose(CGPoint(x: 8, y: 100), among: tiles, staying: left)?.session == 1)
+        // Near the border between two tiles neither takes focus, but the tile that has it keeps it.
+        precondition(GazePicker.choose(CGPoint(x: 192, y: 100), among: tiles, staying: nil) == nil)
+        precondition(GazePicker.choose(CGPoint(x: 192, y: 100), among: tiles, staying: left)?.session == 1)
+        precondition(GazePicker.choose(CGPoint(x: 218, y: 100), among: tiles, staying: nil) == nil)
+        // No other tile is past an outer edge, so a look at it, or a little beyond, takes focus.
+        for (point, session) in [(CGPoint(x: 3, y: 100), 1), (CGPoint(x: -40, y: 100), 1), (CGPoint(x: 100, y: -40), 1),
+                                 (CGPoint(x: 320, y: 2), 2), (CGPoint(x: 320, y: 240), 2), (CGPoint(x: 450, y: -40), 2)] {
+            precondition(GazePicker.choose(point, among: tiles, staying: nil)?.session == session, "\(point)")
+            precondition(GazePicker.choose(point, among: tiles, staying: session == 1 ? right : left)?.session == session, "\(point)")
+        }
+        precondition(GazePicker.choose(CGPoint(x: 100, y: -120), among: tiles, staying: nil) == nil)
+        let screen = CGRect(x: 0, y: 0, width: 1500, height: 900)
+        precondition(GazePicker.nearScreen(CGPoint(x: 900, y: -100), screen) && GazePicker.nearScreen(CGPoint(x: 1600, y: 400), screen))
+        precondition(!GazePicker.nearScreen(CGPoint(x: 900, y: -300), screen) && !GazePicker.nearScreen(CGPoint(x: 2200, y: 400), screen))
+        // The bottom edge of the lower right tile in a 2 by 2 page; the border above it still does not count.
+        let quad = [(0, 210), (210, 210), (0, 0), (210, 0)].enumerated().map { index, origin in
+            GazeTerminal(window: window, session: index, rect: CGRect(x: origin.0, y: origin.1, width: 200, height: 200))
+        }
+        precondition(GazePicker.choose(CGPoint(x: 320, y: -6), among: quad, staying: quad[0])?.session == 3)
+        precondition(GazePicker.choose(CGPoint(x: 320, y: 190), among: quad, staying: nil) == nil)
         let back = GazeTerminal(window: UUID(), session: 9, rect: CGRect(x: 0, y: 0, width: 400, height: 400))
         let front = GazeTerminal(window: UUID(), session: 3, rect: CGRect(x: 40, y: 40, width: 120, height: 120))
         let stacked = [front, back]

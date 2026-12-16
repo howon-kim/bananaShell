@@ -24,12 +24,16 @@ HEX = re.compile(r"^#[0-9A-Fa-f]{6}$")
 LIBRARIES = {"oh-my-posh": "Oh My Posh", "starship": "Starship"}
 DESIGNS = {"Classic", "Minimal", "Stacked", "Ribbon"}
 
-# Curated themes: (id, name, summary, scheme, prompt, accent)
+# Curated themes: (id, name, summary, scheme, prompt, accent).
+# The scheme name has to match a redistributable iTerm2-Color-Schemes entry.
+# Dracula, Ayu, and Everforest Dark Med are recorded there with an unknown licence.
 BUNDLES = [
-    ("dracula-posh", "Dracula", "Dracula colors with the Dracula Oh My Posh prompt.", "Dracula",
-     {"engine": "oh-my-posh", "file": "dracula.omp.json"}, "#BD93F9"),
     ("catppuccin-mocha-posh", "Catppuccin Mocha", "Soothing pastel dark theme with a matching prompt.", "Catppuccin Mocha",
      {"engine": "oh-my-posh", "file": "catppuccin_mocha.omp.json"}, "#CBA6F7"),
+    ("catppuccin-macchiato-posh", "Catppuccin Macchiato", "Catppuccin Macchiato colors with a matching prompt.", "Catppuccin Macchiato",
+     {"engine": "oh-my-posh", "file": "catppuccin_macchiato.omp.json"}, "#C6A0F6"),
+    ("catppuccin-frappe-posh", "Catppuccin Frappe", "Softer Catppuccin dark flavor with a matching prompt.", "Catppuccin Frappe",
+     {"engine": "oh-my-posh", "file": "catppuccin_frappe.omp.json"}, "#CA9EE6"),
     ("catppuccin-latte-posh", "Catppuccin Latte", "Light Catppuccin flavor with a matching prompt.", "Catppuccin Latte",
      {"engine": "oh-my-posh", "file": "catppuccin_latte.omp.json"}, "#8839EF"),
     ("catppuccin-powerline", "Catppuccin Powerline", "Catppuccin Mocha with the Starship powerline preset.", "Catppuccin Mocha",
@@ -38,18 +42,38 @@ BUNDLES = [
      {"engine": "oh-my-posh", "file": "tokyonight_storm.omp.json"}, "#7AA2F7"),
     ("tokyo-night-starship", "Tokyo Night", "Tokyo Night colors with the Starship preset.", "TokyoNight Night",
      {"engine": "starship", "file": "tokyo-night.toml"}, "#7AA2F7"),
+    ("tokyonight-moon-ribbon", "Tokyo Night Moon", "Tokyo Night Moon colors with the built-in Ribbon prompt.", "TokyoNight Moon",
+     {"engine": "builtin", "design": "Ribbon", "accent": "#82AAFF", "identity": True}, "#82AAFF"),
+    ("tokyonight-day-minimal", "Tokyo Night Day", "Tokyo Night Day colors with the built-in Minimal prompt.", "TokyoNight Day",
+     {"engine": "builtin", "design": "Minimal", "accent": "#2E7DE9", "identity": False}, "#2E7DE9"),
     ("gruvbox-rainbow", "Gruvbox Rainbow", "Retro Gruvbox colors with the rainbow Starship preset.", "Gruvbox Dark",
      {"engine": "starship", "file": "gruvbox-rainbow.toml"}, "#FE8019"),
+    ("gruvbox-posh", "Gruvbox", "Retro Gruvbox colors with the Gruvbox prompt.", "Gruvbox Dark",
+     {"engine": "oh-my-posh", "file": "gruvbox.omp.json"}, "#FE8019"),
+    ("gruvbox-light-classic", "Gruvbox Light", "Gruvbox Light colors with the built-in Classic prompt.", "Gruvbox Light",
+     {"engine": "builtin", "design": "Classic", "accent": "#D79921", "identity": True}, "#D79921"),
     ("nord-nordtron", "Nord", "Arctic Nord colors with the Nordtron prompt.", "Nord",
      {"engine": "oh-my-posh", "file": "nordtron.omp.json"}, "#88C0D0"),
     ("rose-pine-ribbon", "Rosé Pine Ribbon", "Rosé Pine colors with the built-in Ribbon prompt.", "Rose Pine",
      {"engine": "builtin", "design": "Ribbon", "accent": "#EBBCBA", "identity": True}, "#EBBCBA"),
+    ("rose-pine-moon-ribbon", "Rosé Pine Moon", "Rosé Pine Moon colors with the built-in Ribbon prompt.", "Rose Pine Moon",
+     {"engine": "builtin", "design": "Ribbon", "accent": "#EA9A97", "identity": True}, "#EA9A97"),
+    ("rose-pine-dawn-ribbon", "Rosé Pine Dawn", "Rosé Pine Dawn colors with the built-in Ribbon prompt.", "Rose Pine Dawn",
+     {"engine": "builtin", "design": "Ribbon", "accent": "#D7827E", "identity": True}, "#D7827E"),
     ("kanagawa-minimal", "Kanagawa Minimal", "Kanagawa Wave colors with the built-in Minimal prompt.", "Kanagawa Wave",
      {"engine": "builtin", "design": "Minimal", "accent": "#7E9CD8", "identity": False}, "#7E9CD8"),
-    ("everforest-stacked", "Everforest Stacked", "Everforest colors with the built-in Stacked prompt.", "Everforest Dark Med",
+    ("kanagawa-dragon-classic", "Kanagawa Dragon", "Kanagawa Dragon colors with the built-in Classic prompt.", "Kanagawa Dragon",
+     {"engine": "builtin", "design": "Classic", "accent": "#C4B28A", "identity": True}, "#C4B28A"),
+    ("one-half-dark-posh", "One Half Dark", "One Half Dark colors with the One Half prompt.", "One Half Dark",
+     {"engine": "oh-my-posh", "file": "onehalf.minimal.omp.json"}, "#61AFEF"),
+    ("one-half-light-minimal", "One Half Light", "One Half Light colors with the built-in Minimal prompt.", "One Half Light",
+     {"engine": "builtin", "design": "Minimal", "accent": "#0184BC", "identity": False}, "#0184BC"),
+    ("everforest-stacked", "Everforest", "Everforest Dark Hard colors with the built-in Stacked prompt.", "Everforest Dark Hard",
      {"engine": "builtin", "design": "Stacked", "accent": "#A7C080", "identity": True}, "#A7C080"),
-    ("ayu-classic", "Ayu Classic", "Ayu colors with the built-in Classic prompt.", "Ayu",
-     {"engine": "builtin", "design": "Classic", "accent": "#E6B450", "identity": True}, "#E6B450"),
+    ("everforest-light-stacked", "Everforest Light", "Everforest Light colors with the built-in Stacked prompt.", "Everforest Light Med",
+     {"engine": "builtin", "design": "Stacked", "accent": "#8DA101", "identity": True}, "#8DA101"),
+    ("ayu-mirage-classic", "Ayu Mirage", "Ayu Mirage colors with the built-in Classic prompt.", "Ayu Mirage",
+     {"engine": "builtin", "design": "Classic", "accent": "#FFCC66", "identity": True}, "#FFCC66"),
 ]
 
 

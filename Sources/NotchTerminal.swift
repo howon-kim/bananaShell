@@ -15,6 +15,7 @@ struct NotchTerminalTarget: Equatable, Identifiable {
 struct NotchTerminalGroup: Equatable, Identifiable {
     let id: Int
     let title: String
+    let icon: String?
     let terminals: [NotchTerminalTarget]
 }
 
@@ -347,12 +348,13 @@ private struct NotchTerminalHeader: View {
                         // Group tabs; the selected group expands into its terminals.
                         ForEach(Array(model.groups.enumerated()), id: \.element.id) { index, group in
                             let selected = group.id == current?.id
-                            chip(group.title, shortcut: index < 10 ? keys.modifier(.group).symbol + String((index + 1) % 10) : nil,
+                            chip(group.title, icon: group.icon, shortcut: index < 10 ? keys.modifier(.group).symbol + String((index + 1) % 10) : nil,
                                  selected: selected, bold: true, dimmed: group.terminals.isEmpty) { selectGroup(group.id) }
                                 .help(group.terminals.isEmpty ? "This group has no terminals" : "Show " + group.title)
                             if selected, let current { terminals(current); divider }
                         }
                     } else if let current {
+                        if let icon = current.icon { ProgramLogo(name: icon, size: 13).foregroundStyle(.white.opacity(0.55)) }
                         Text(verbatim: current.title).font(TabTypography.tabTitleSelected).foregroundStyle(.white.opacity(0.55))
                             .lineLimit(1).fixedSize().padding(.trailing, 2)
                         terminals(current)
@@ -387,11 +389,12 @@ private struct NotchTerminalHeader: View {
         }
     }
 
-    private func chip(_ title: String, shortcut: String?, selected: Bool, bold: Bool, dimmed: Bool,
+    private func chip(_ title: String, icon: String? = nil, shortcut: String?, selected: Bool, bold: Bool, dimmed: Bool,
                       action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 5) {
-                if bold { Image(systemName: "folder").font(.system(size: 10)) }
+                if let icon, ProgramLogos.image(named: icon) != nil { ProgramLogo(name: icon, size: 12) }
+                else if bold { Image(systemName: "folder").font(.system(size: 10)) }
                 Text(verbatim: title).font(TabTypography.tabTitle(selected: selected || bold)).lineLimit(1)
                 if let shortcut {
                     Text(verbatim: shortcut).font(TabTypography.tabShortcut).foregroundStyle(.white.opacity(0.45))

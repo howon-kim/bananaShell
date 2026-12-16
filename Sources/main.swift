@@ -613,7 +613,7 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
     /// Groups and their terminals in shortcut order, for the notch terminal.
     var notchGroups: [NotchTerminalGroup] {
         workspace.activityBoards.boards.map { board in
-            NotchTerminalGroup(id: board.id, title: board.title, terminals: board.slots.compactMap { slot in
+            NotchTerminalGroup(id: board.id, title: board.title, icon: board.icon, terminals: board.slots.compactMap { slot in
                 sessions.first { $0.shortcutSlot == slot }.map { session in
                     let name = URL(fileURLWithPath: session.directory).lastPathComponent
                     return NotchTerminalTarget(id: session.persistentID, title: name.isEmpty ? session.title : name,
@@ -995,8 +995,9 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
         if workspace.selected == .activity, body.bounds.width > 0, body.bounds.height > 0 {
             // A new terminal fills the next free card on this page, or starts the next page.
             let board = workspace.activityBoards.current
-            let layout = ActivityTileLayout(viewport: body.bounds.size, grid: board.visibleGrid)
-            initialFrame = CGRect(origin: .zero, size: layout.terminalSize(at: board.visibleSlots.count < board.visibleGrid.capacity ? board.visibleSlots.count : 0))
+            let index = !startingPage && board.visibleSlots.count < board.visibleGrid.capacity ? board.visibleSlots.count : 0
+            let layout = ActivityTileLayout(viewport: body.bounds.size, grid: board.visibleGrid, count: index + 1)
+            initialFrame = CGRect(origin: .zero, size: layout.terminalSize(at: index))
         } else {
             initialFrame = body.contentFrame(inset: WorkspaceContentView.terminalInset) ?? .zero
         }
@@ -1563,7 +1564,12 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
         if number != 0, number == marker {
             number = NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: marker)
         }
-        guard number != 0, let controller = windows.first(where: { $0.isOpen && $0.nsWindow.windowNumber == number }) else { return [] }
+        if number != 0, let controller = windows.first(where: { $0.isOpen && $0.nsWindow.windowNumber == number }) {
+            return controller.gazeTerminals()
+        }
+        // Just outside the key window, such as over the Dock beside it, the look still means that window.
+        guard let controller = windows.first(where: { $0.isOpen && $0.nsWindow.isKeyWindow }),
+              controller.nsWindow.frame.insetBy(dx: -GazePicker.reach, dy: -GazePicker.reach).contains(point) else { return [] }
         return controller.gazeTerminals()
     }
 

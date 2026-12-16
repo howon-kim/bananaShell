@@ -32,6 +32,38 @@ enum ProgramLogos {
         cache.setObject(CachedImage(image), forKey: key)
         return image
     }
+
+    /// Every bundled logo: AI tools first, then the rest by title.
+    static let all: [String] = {
+        let names = Set((bundle.urls(forResourcesWithExtension: "svg", subdirectory: "ProgramLogos") ?? [])
+            .map { $0.deletingPathExtension().lastPathComponent })
+        let first = ["claude", "openai", "grok", "gemini", "cursor", "githubcopilot", "opencode", "amp", "cline", "goose",
+                     "kimi", "kiro", "mistral", "ollama", "openclaw", "openhands", "qwen", "codebuddy"].filter(names.contains)
+        return first + names.subtracting(first).sorted { title($0).localizedCaseInsensitiveCompare(title($1)) == .orderedAscending }
+    }()
+
+    private static let titles = [
+        "openai": "OpenAI Codex", "githubcopilot": "GitHub Copilot", "opencode": "OpenCode", "openclaw": "OpenClaw",
+        "openhands": "OpenHands", "codebuddy": "CodeBuddy", "angularjs": "Angular", "argocd": "Argo CD", "aws": "AWS",
+        "cmake": "CMake", "digitalocean": "DigitalOcean", "dotnet": ".NET", "eslint": "ESLint", "fastapi": "FastAPI",
+        "gcc": "GCC", "github": "GitHub", "gitlab": "GitLab", "googlecloud": "Google Cloud", "influxdb": "InfluxDB",
+        "mariadb": "MariaDB", "mongodb": "MongoDB", "mysql": "MySQL", "nextjs": "Next.js", "nixos": "NixOS",
+        "node": "Node.js", "npm": "npm", "nuxtjs": "Nuxt", "php": "PHP", "pnpm": "pnpm", "postgresql": "PostgreSQL",
+        "powershell": "PowerShell", "ruby_on_rails": "Ruby on Rails", "sqlite": "SQLite", "ssh": "SSH", "typescript": "TypeScript"
+    ]
+    static func title(_ name: String) -> String { titles[name] ?? name.capitalized }
+}
+
+/// A program's logo in the current foreground color; nothing when it is not bundled.
+struct ProgramLogo: View {
+    let name: String
+    let size: CGFloat
+    var body: some View {
+        if let image = ProgramLogos.image(named: name) {
+            Image(nsImage: image).renderingMode(.template).resizable().scaledToFit()
+                .frame(width: size, height: size).accessibilityHidden(true)
+        }
+    }
 }
 
 enum ClaudeLimits {
@@ -281,9 +313,10 @@ final class WorkspaceState: ObservableObject {
         groupTabUnhover = clear
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.groupTabHoverGrace, execute: clear)
     }
-    /// The width each group tab's controls take, kept while the pointer is in the
-    /// group row: a tab that gave it up would pull the next one from under the pointer.
-    @Published var heldGroupControls: [Int: CGFloat] = [:]
+    /// Selected group tabs that have shown their controls during this hover of the
+    /// row. The selected one keeps them until the pointer leaves the row. Other
+    /// tabs do not keep the space.
+    @Published var heldGroupControls: Set<Int> = []
     private var groupRowUnhover: DispatchWorkItem?
 
     /// Lets the tabs shrink back once the pointer has left the whole row.
@@ -295,7 +328,7 @@ final class WorkspaceState: ObservableObject {
             guard let self else { return }
             self.groupRowUnhover = nil
             guard !self.heldGroupControls.isEmpty else { return }
-            withAnimation(.easeOut(duration: 0.12)) { self.heldGroupControls = [:] }
+            withAnimation(.easeOut(duration: 0.12)) { self.heldGroupControls = [] }
         }
         groupRowUnhover = clear
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.groupTabHoverGrace, execute: clear)
@@ -715,7 +748,11 @@ struct FavoriteTabs: View {
         }
         .buttonStyle(HoverButtonStyle())
         .sheet(item: $renaming) { board in
-            RenameBoardSheet(board: board) { name in state.activityBoards.rename(board.id, to: name) }
+            EditBoardSheet(board: board) { name, icon in
+                // An untouched default name stays automatic.
+                if name != board.title { state.activityBoards.rename(board.id, to: name) }
+                state.activityBoards.setIcon(board.id, to: icon)
+            }
         }
         .alert("Close \(pendingClosure?.title ?? "Group")?",
                isPresented: Binding(get: { pendingClosure != nil }, set: { if !$0 { pendingClosure = nil } }),
@@ -763,7 +800,10 @@ struct FavoriteTabs: View {
                         ForEach(Array(state.activityBoards.boards.enumerated()), id: \.element.id) { index, board in
                             let selected = state.selected.showsTerminals && state.activityBoards.selected == board.id
                             HStack(spacing: 0) {
-                                Text(verbatim: board.title).font(TabTypography.tabTitle(selected: selected)).lineLimit(1)
+                                HStack(spacing: 6) {
+                                    if let icon = board.icon { ProgramLogo(name: icon, size: 14) }
+                                    Text(verbatim: board.title).font(TabTypography.tabTitle(selected: selected)).lineLimit(1)
+                                }
                                     .padding(.leading, 10).padding(.trailing, 4).frame(maxWidth: 200).frame(height: WorkspaceTabMetrics.height)
                                     .fixedSize(horizontal: true, vertical: false)
                                     .contentShape(Rectangle())
@@ -782,20 +822,13 @@ struct FavoriteTabs: View {
                                 if !board.isAllSingle && board.pageCount > 1 {
                                     pageNumbers(board, inSelectedGroup: selected).padding(.leading, 6)
                                 }
-                                // Inside the tab, left of its close button, from when it is
-                                // hovered until the pointer leaves the row. A tab that is no
-                                // longer selected keeps just the space.
-                                if selected && (state.hoveredGroupTab == board.id || state.heldGroupControls[board.id] != nil) {
+                                // Inside the selected tab, left of its close button, while the
+                                // pointer is on it or still somewhere in the row.
+                                if selected && (state.hoveredGroupTab == board.id || state.heldGroupControls.contains(board.id)) {
                                     GroupTerminalControls(state: state, focusTerminal: focusTerminal, create: createTerminal)
                                         .padding(.trailing, 2)
-                                        .background(GeometryReader { controls in
-                                            Color.clear
-                                                .onAppear { state.heldGroupControls[board.id] = controls.size.width }
-                                                .onChange(of: controls.size.width) { state.heldGroupControls[board.id] = $0 }
-                                        })
+                                        .onAppear { state.heldGroupControls.insert(board.id) }
                                         .transition(.opacity)
-                                } else if let width = state.heldGroupControls[board.id] {
-                                    Color.clear.frame(width: width, height: 1).accessibilityHidden(true)
                                 }
                                 Button { closeBoard(board.id) } label: {
                                     TabActionIcon(glyph: 8)
@@ -812,7 +845,7 @@ struct FavoriteTabs: View {
                             .background(drag.target == .group(state.id, board.id) ? sessionAccent.opacity(0.14) : .clear,
                                         in: RoundedRectangle(cornerRadius: SurfaceRadius.tab))
                             .contextMenu {
-                                Button("Rename Group…") { renaming = board }
+                                Button("Edit Name and Icon…") { renaming = board }
                                 Menu("Terminal Colors") {
                                     let choices: [(String?, String)] = [(nil, "Same as Theme"), (TerminalTheme.defaultScheme, "bananaShell Default")]
                                         + themes.installed.filter { $0.scheme != nil }.map { ($0.id, $0.name) }
@@ -1559,31 +1592,71 @@ struct GroupTerminalControls: View {
     }
 }
 
-private struct RenameBoardSheet: View {
+/// A group's name and the program logo shown beside it.
+struct EditBoardSheet: View {
     let board: ActivityBoard
-    let save: (String) -> Void
+    let save: (String, String?) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var name: String
+    @State private var icon: String?
+    @State private var search = ""
     @FocusState private var focused: Bool
 
-    init(board: ActivityBoard, save: @escaping (String) -> Void) {
+    init(board: ActivityBoard, save: @escaping (String, String?) -> Void) {
         self.board = board
         self.save = save
         _name = State(initialValue: board.title)
+        _icon = State(initialValue: board.icon)
+    }
+
+    private var matches: [String] {
+        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        return query.isEmpty ? ProgramLogos.all
+            : ProgramLogos.all.filter { $0.localizedCaseInsensitiveContains(query) || ProgramLogos.title($0).localizedCaseInsensitiveContains(query) }
+    }
+
+    private func choice<Content: View>(_ value: String?, title: String, @ViewBuilder content: () -> Content) -> some View {
+        let selected = icon == value
+        return Button { icon = value } label: {
+            content().frame(width: 34, height: 34)
+                .background(selected ? sessionAccent.opacity(0.22) : Color.primary.opacity(0.05),
+                            in: RoundedRectangle(cornerRadius: SurfaceRadius.tab))
+                .overlay(RoundedRectangle(cornerRadius: SurfaceRadius.tab).strokeBorder(selected ? sessionAccent : .clear, lineWidth: 1.5))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).help(title).accessibilityLabel(title)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Rename Group").font(.headline)
+            Text("Edit Group").font(.headline)
             TextField("Group name", text: $name).focused($focused)
+            HStack(spacing: 6) {
+                Text("Icon")
+                Text(verbatim: icon.map(ProgramLogos.title) ?? "None").foregroundStyle(.secondary)
+                Spacer()
+                TextField("Search icons", text: $search).frame(width: 140)
+            }
+            ScrollView {
+                LazyVGrid(columns: Array(repeating: GridItem(.fixed(34), spacing: 6), count: 8), spacing: 6) {
+                    if search.isEmpty {
+                        choice(nil, title: "No icon") { Image(systemName: "nosign").foregroundStyle(.secondary) }
+                    }
+                    ForEach(matches, id: \.self) { logo in
+                        choice(logo, title: ProgramLogos.title(logo)) { ProgramLogo(name: logo, size: 18) }
+                    }
+                }
+                if matches.isEmpty { Text("No matching icons").foregroundStyle(.secondary).padding(.top, 20) }
+            }.frame(height: 194)
             HStack {
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Rename") { save(name); dismiss() }
+                Button("Save") { save(name, icon); dismiss() }
                     .keyboardShortcut(.defaultAction)
                     .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
-        }.padding(20).frame(width: 300).onAppear { focused = true }
+        }.padding(20).frame(width: 370).onAppear { focused = true }
     }
 }
 
@@ -1960,7 +2033,7 @@ struct ActivityPanel: View {
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 GeometryReader { geometry in
-                    let layout = ActivityTileLayout(viewport: geometry.size, grid: board.visibleGrid)
+                    let layout = ActivityTileLayout(viewport: geometry.size, grid: board.visibleGrid, count: board.visibleSlots.count)
                     ScrollView(.vertical) {
                         ZStack(alignment: .topLeading) {
                             ForEach(Array(board.visibleSlots.enumerated()), id: \.element) { index, slot in

@@ -99,13 +99,15 @@ struct KeyDetailHeader: View {
 struct KeyValueCard<Actions: View>: View {
     let value: String
     var secret = false
+    /// How much of a secret shows; nil shows all of it.
+    var lines: Int? = 3
     @ViewBuilder let actions: () -> Actions
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
             Group {
-                if secret {
-                    Text(verbatim: value).lineLimit(3, reservesSpace: true).truncationMode(.middle)
+                if secret, let lines {
+                    Text(verbatim: value).lineLimit(lines, reservesSpace: true).truncationMode(.middle)
                 } else {
                     Text(verbatim: value)
                 }
@@ -501,7 +503,8 @@ struct PublicKeyPanel: View {
     private var apiMatches: [APIKeyRecord] {
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
         return term.isEmpty ? apiKeys : apiKeys.filter { key in
-            [key.name, key.service, key.link?.absoluteString ?? "", "API key"].contains { $0.localizedCaseInsensitiveContains(term) }
+            [key.name, key.service, key.link?.absoluteString ?? "", key.kind, "API key",
+             key.privateKey?.keyID ?? "", key.privateKey?.issuerID ?? ""].contains { $0.localizedCaseInsensitiveContains(term) }
         }
     }
     private var currentSelection: Selection? {
@@ -535,7 +538,7 @@ struct PublicKeyPanel: View {
                         Button("Generate SSH Key…") { editor = .ssh }
                         Button("Import SSH Public Key…") { importKey() }
                         Divider()
-                        Button("Add API Key…") { editor = .api(nil) }
+                        Button("Add API Key or .p8 File…") { editor = .api(nil) }
                     } label: { Label("Add Key", systemImage: "plus") }
                         .fixedSize()
                 }
@@ -618,7 +621,7 @@ struct PublicKeyPanel: View {
                 KeyMark(recordID: key.id).frame(width: 34, height: 34)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(verbatim: key.name).lineLimit(1)
-                    Text(key.service.isEmpty ? "API key" : key.service).font(.caption2.monospaced()).foregroundStyle(.secondary).lineLimit(1)
+                    Text(key.service.isEmpty ? key.kind : key.service).font(.caption2.monospaced()).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer(minLength: 0)
             }

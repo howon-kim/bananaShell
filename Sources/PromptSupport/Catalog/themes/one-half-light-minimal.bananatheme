@@ -1,0 +1,46 @@
+{
+  "format": 1,
+  "id": "one-half-light-minimal",
+  "name": "One Half Light",
+  "author": "bananaShell",
+  "summary": "One Half Light colors with the built-in Minimal prompt.",
+  "license": "MIT",
+  "source": "https://github.com/sonph/onehalf",
+  "tags": [
+    "light",
+    "built-in"
+  ],
+  "appearance": "light",
+  "scheme": {
+    "name": "One Half Light",
+    "background": "#FAFAFA",
+    "foreground": "#383A42",
+    "cursor": "#A5B4E5",
+    "selection": "#BFCEFF",
+    "ansi": [
+      "#383A42",
+      "#E45649",
+      "#50A14F",
+      "#C18401",
+      "#0184BC",
+      "#A626A4",
+      "#0997B3",
+      "#BABABA",
+      "#4F525E",
+      "#E06C75",
+      "#98C379",
+      "#D8B36E",
+      "#61AFEF",
+      "#C678DD",
+      "#56B6C2",
+      "#FFFFFF"
+    ]
+  },
+  "prompt": {
+    "engine": "builtin",
+    "design": "Minimal",
+    "accent": "#0184BC",
+    "identity": false
+  },
+  "accent": "#0184BC"
+}

@@ -33,6 +33,12 @@ struct ThemeScheme: Codable, Hashable {
     var foregroundColor: NSColor { HexColor(foreground)?.nsColor ?? .white }
     var isLight: Bool { (HexColor(background)?.luminance ?? 0) > 0.5 }
     func ansiColor(_ index: Int) -> SwiftUI.Color { HexColor(ansi[index])?.color ?? .primary }
+
+    /// The background's swatch. Neutral backgrounds are black or white; a tint maps to its hue.
+    func paletteHues() -> [PaletteHue] {
+        guard let hue = PaletteHue.matchBackground(background) else { return [] }
+        return [hue]
+    }
 }
 
 struct ThemePrompt: Codable, Hashable {
@@ -137,6 +143,85 @@ struct HexColor {
     var color: SwiftUI.Color { SwiftUI.Color(nsColor) }
     var terminalColor: SwiftTerm.Color { SwiftTerm.Color(red8: UInt16(red), green8: UInt16(green), blue8: UInt16(blue)) }
     var luminance: Double { (0.2126 * Double(red) + 0.7152 * Double(green) + 0.0722 * Double(blue)) / 255 }
+
+    /// Hue in degrees, HSL saturation, HSL lightness, and chroma (max − min), each except hue in 0...1.
+    var components: (hue: Double, saturation: Double, lightness: Double, chroma: Double) {
+        let r = Double(red) / 255, g = Double(green) / 255, b = Double(blue) / 255
+        let maxChannel = max(r, g, b), minChannel = min(r, g, b)
+        let lightness = (maxChannel + minChannel) / 2
+        let chroma = maxChannel - minChannel
+        guard chroma > 0.0001 else { return (0, 0, lightness, 0) }
+        let saturation = chroma / (1 - abs(2 * lightness - 1))
+        let sector: Double
+        if maxChannel == r { sector = (g - b) / chroma }
+        else if maxChannel == g { sector = (b - r) / chroma + 2 }
+        else { sector = (r - g) / chroma + 4 }
+        var hue = sector * 60
+        hue.formTruncatingRemainder(dividingBy: 360)
+        if hue < 0 { hue += 360 }
+        return (hue, saturation, lightness, chroma)
+    }
+}
+
+/// A swatch in the Colors filter. Chromatic ranges cover the hue circle without overlap.
+enum PaletteHue: String, CaseIterable, Identifiable {
+    case black, red, orange, amber, yellow, lime, green, teal, cyan, azure, blue, indigo, purple, pink, white
+
+    var id: String { rawValue }
+    var title: String { rawValue.prefix(1).uppercased() + rawValue.dropFirst() }
+    var color: SwiftUI.Color { HexColor(swatch)!.color }
+    private var swatch: String {
+        switch self {
+        case .black: return "#3A3A3A"
+        case .red: return "#E15A5A"
+        case .orange: return "#F08A3A"
+        case .amber: return "#E8B03A"
+        case .yellow: return "#E6D04A"
+        case .lime: return "#A8D04A"
+        case .green: return "#4EBE62"
+        case .teal: return "#2EBE98"
+        case .cyan: return "#3AC4D4"
+        case .azure: return "#3AA0E0"
+        case .blue: return "#4C78F0"
+        case .indigo: return "#6A64E8"
+        case .purple: return "#9A62E0"
+        case .pink: return "#F05A8C"
+        case .white: return "#F4F4F2"
+        }
+    }
+    /// Start is included and end is excluded. Red wraps past 360. Neutrals have no hue range.
+    private var range: (Double, Double)? {
+        switch self {
+        case .black, .white: return nil
+        case .red: return (350, 10)
+        case .orange: return (10, 32)
+        case .amber: return (32, 52)
+        case .yellow: return (52, 78)
+        case .lime: return (78, 115)
+        case .green: return (115, 155)
+        case .teal: return (155, 178)
+        case .cyan: return (178, 198)
+        case .azure: return (198, 214)
+        case .blue: return (214, 236)
+        case .indigo: return (236, 247)
+        case .purple: return (247, 300)
+        case .pink: return (300, 350)
+        }
+    }
+
+    func contains(_ hue: Double) -> Bool {
+        guard let range else { return false }
+        let hue = hue < 0 ? hue + 360 : hue.truncatingRemainder(dividingBy: 360)
+        let (start, end) = range
+        return start <= end ? hue >= start && hue < end : hue >= start || hue < end
+    }
+
+    /// The swatch for a scheme background. Near-gray backgrounds are black or white.
+    static func matchBackground(_ hex: String) -> PaletteHue? {
+        guard let sample = HexColor(hex)?.components else { return nil }
+        if sample.chroma < 0.04 { return sample.lightness < 0.55 ? .black : .white }
+        return allCases.first { $0.contains(sample.hue) }
+    }
 }
 
 // MARK: - Applying colors to terminals

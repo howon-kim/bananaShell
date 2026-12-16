@@ -1,5 +1,10 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
+
+extension APIKeyRecord {
+    var kind: String { privateKey == nil ? "API key" : ".p8 private key" }
+}
 
 struct APIKeyMark: View {
     var size: CGFloat = 34
@@ -13,7 +18,7 @@ struct APIKeyMark: View {
 }
 
 struct APIKeyEditor: View {
-    private enum Field: Hashable { case name, service, link, secret }
+    private enum Field: Hashable { case name, service, link, secret, keyID, issuerID }
     @Environment(\.dismiss) private var dismiss
     let record: APIKeyRecord?
     let store: APIKeyStore
@@ -22,6 +27,10 @@ struct APIKeyEditor: View {
     @State private var service: String
     @State private var link: String
     @State private var secret = ""
+    @State private var filename: String?
+    @State private var keyID: String
+    @State private var issuerID: String
+    @State private var dropping = false
     @State private var saving = false
     @State private var failure: String?
     @FocusState private var focus: Field?
@@ -31,6 +40,12 @@ struct APIKeyEditor: View {
         _name = State(initialValue: record?.name ?? "")
         _service = State(initialValue: record?.service ?? "")
         _link = State(initialValue: record?.link?.absoluteString ?? "")
+        _keyID = State(initialValue: record?.privateKey?.keyID ?? "")
+        _issuerID = State(initialValue: record?.privateKey?.issuerID ?? "")
+    }
+
+    private var isPrivateKey: Bool {
+        secret.isEmpty ? record?.privateKey != nil : PrivateKeyFile.looksLikePEM(secret)
     }
 
     var body: some View {
@@ -65,12 +80,41 @@ struct APIKeyEditor: View {
                 VStack(alignment: .leading, spacing: 10) {
                     Text("API key").settingsSectionTitle()
                     VStack(alignment: .leading, spacing: 8) {
-                        SecureField(record == nil ? "Paste the API key" : "New key · leave empty to keep current", text: $secret)
-                            .textFieldStyle(.roundedBorder).controlSize(.large).focused($focus, equals: .secret)
-                            .accessibilityLabel("API key value").privacySensitive()
-                        Text(record == nil ? "Use the full key without spaces or line breaks." : "Leave empty to keep the saved key. Enter a new value to replace it.")
+                        HStack(spacing: 8) {
+                            if let filename {
+                                Image(systemName: "doc.text").foregroundStyle(Color.accentColor).accessibilityHidden(true)
+                                Text(verbatim: filename).lineLimit(1).truncationMode(.middle)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                PanelActionButton(symbol: "xmark", title: "Remove " + filename) { self.filename = nil; secret = "" }
+                            } else {
+                                SecureField(record == nil ? "Paste the API key" : "New key · leave empty to keep current", text: $secret)
+                                    .textFieldStyle(.roundedBorder).controlSize(.large).focused($focus, equals: .secret)
+                                    .accessibilityLabel("API key value").privacySensitive()
+                                    .onChange(of: secret) { value in
+                                        // A file dropped on the field itself arrives as its path.
+                                        if value.hasPrefix("/"), value.hasSuffix(".p8") { secret = ""; load(URL(fileURLWithPath: value)) }
+                                    }
+                            }
+                            Button("Choose File…", action: chooseFile).controlSize(.large)
+                                .help("Choose a .p8 private key")
+                        }
+                        Text(record == nil ? "Paste a key, or choose or drop a .p8 file." : "Leave empty to keep the saved key. Enter a new value or choose a .p8 file to replace it.")
                             .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        if isPrivateKey {
+                            HStack(alignment: .top, spacing: 14) {
+                                field("Key ID · Optional") {
+                                    TextField("e.g. ABC123DEFG", text: $keyID).focused($focus, equals: .keyID)
+                                        .accessibilityLabel("Key ID")
+                                }.frame(width: 160)
+                                field("Issuer ID · Optional") {
+                                    TextField("App Store Connect issuer, or team ID", text: $issuerID).focused($focus, equals: .issuerID)
+                                        .accessibilityLabel("Issuer ID")
+                                }
+                            }.padding(.top, 8)
+                        }
                     }.padding(16).settingsSurface()
+                        .overlay(RoundedRectangle(cornerRadius: SurfaceRadius.tile)
+                            .strokeBorder(Color.accentColor, lineWidth: 2).opacity(dropping ? 1 : 0))
                 }
                 if let failure { Text(failure).font(.callout).foregroundStyle(.red).textSelection(.enabled) }
             }.padding(24).disabled(saving)
@@ -87,6 +131,11 @@ struct APIKeyEditor: View {
          .interactiveDismissDisabled(saving)
          .onAppear { focus = .name }
          .onDisappear { secret = "" }
+         .dropDestination(for: URL.self) { urls, _ in
+             guard !saving, let url = urls.first, url.isFileURL else { return false }
+             load(url)
+             return true
+         } isTargeted: { dropping = $0 }
     }
 
     private func field<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
@@ -96,18 +145,41 @@ struct APIKeyEditor: View {
         }
     }
 
+    private func chooseFile() {
+        let picker = NSOpenPanel()
+        picker.allowedContentTypes = ["p8", "pem", "key"].compactMap { UTType(filenameExtension: $0) }
+        picker.canChooseDirectories = false
+        picker.message = "Choose a .p8 private key."
+        guard picker.runModal() == .OK, let url = picker.url else { return }
+        load(url)
+    }
+
+    private func load(_ url: URL) {
+        do {
+            let file = try FileHandle(forReadingFrom: url)
+            defer { try? file.close() }
+            let data = try file.read(upToCount: 16 * 1024 + 1) ?? Data()
+            guard data.count <= 16 * 1024, let text = String(data: data, encoding: .utf8),
+                  let pem = PrivateKeyFile.normalized(text) else { throw APIKeyStore.Failure.invalidPrivateKey }
+            secret = pem; filename = url.lastPathComponent; failure = nil
+            if let id = PrivateKeyFile.keyID(inFilename: url.lastPathComponent) { keyID = id }
+            if name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { name = url.deletingPathExtension().lastPathComponent }
+        } catch { failure = error.localizedDescription }
+    }
+
     private func save() {
         guard !saving else { return }
+        let privateKey = isPrivateKey ? PrivateKeyDetails(keyID: keyID, issuerID: issuerID) : nil
         let name = name, service = service, link = link, secret = secret, id = record?.id, store = store
         saving = true; failure = nil
         Task {
             do {
                 let savedID = try await Task.detached(priority: .userInitiated) {
                     if let id {
-                        try store.update(id: id, name: name, service: service, link: link, secret: secret.isEmpty ? nil : secret)
+                        try store.update(id: id, name: name, service: service, link: link, secret: secret.isEmpty ? nil : secret, privateKey: privateKey)
                         return id
                     }
-                    return try store.add(name: name, service: service, link: link, secret: secret)
+                    return try store.add(name: name, service: service, link: link, secret: secret, privateKey: privateKey)
                 }.value
                 self.secret = ""
                 saved(savedID)
@@ -138,16 +210,21 @@ struct APIKeyDetail: View {
     @State private var revealed: String?
     @State private var busy = false
     @State private var copied = false
+    @State private var copiedDetail: String?
     @State private var failure: String?
     @State private var visible = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             KeyDetailHeader(mark: KeyMark(recordID: record.id), title: record.name,
-                            subtitle: record.service.isEmpty ? "API key" : "API key · " + record.service,
+                            subtitle: record.kind + (record.service.isEmpty ? "" : " · " + record.service),
                             added: record.createdAt, historyID: record.id.uuidString)
                 .overlay(alignment: .topTrailing) {
                     Menu {
+                        if record.privateKey != nil {
+                            Button("Export .p8…", action: export)
+                            Divider()
+                        }
                         Button("Delete API Key…", role: .destructive, action: delete)
                     } label: { Image(systemName: "ellipsis").frame(width: 20, height: 24) }
                         .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
@@ -156,11 +233,12 @@ struct APIKeyDetail: View {
             Divider()
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
-                    Text("API key").settingsSectionTitle()
+                    Text(record.kind).settingsSectionTitle()
                     ProgressView().controlSize(.small).frame(width: 16, height: 16)
                         .opacity(busy ? 1 : 0).accessibilityHidden(!busy)
                 }
-                KeyValueCard(value: revealed ?? "••••••••••••••••", secret: true) {
+                KeyValueCard(value: revealed ?? "••••••••••••••••", secret: true,
+                             lines: record.privateKey != nil && revealed != nil ? nil : 3) {
                     HStack(spacing: 4) {
                         PanelActionButton(symbol: revealed == nil ? "eye" : "eye.slash",
                                           title: revealed == nil ? "Show API key" : "Hide API key",
@@ -169,9 +247,16 @@ struct APIKeyDetail: View {
                         }
                         PanelActionButton(symbol: copied ? "checkmark" : "doc.on.doc",
                                           title: "Copy API key", highlighted: copied) { readSecret(copy: true) }
+                        if record.privateKey != nil {
+                            PanelActionButton(symbol: "square.and.arrow.down", title: "Export .p8 file", action: export)
+                        }
                     }
                 }.disabled(busy)
                 if copied { Text("Copied. Clipboard clears in 60 seconds while the app is open.").font(.caption).foregroundStyle(.secondary) }
+            }
+            if let details = record.privateKey {
+                if !details.keyID.isEmpty { detail("Key ID", details.keyID) }
+                if !details.issuerID.isEmpty { detail("Issuer ID", details.issuerID) }
             }
             if let link = record.link {
                 VStack(alignment: .leading, spacing: 10) {
@@ -193,9 +278,46 @@ struct APIKeyDetail: View {
             guard revealed != nil else { return }
             do { try await Task.sleep(nanoseconds: 30_000_000_000); revealed = nil } catch {}
         }
+        .task(id: copiedDetail) {
+            guard copiedDetail != nil else { return }
+            do { try await Task.sleep(nanoseconds: 1_500_000_000); copiedDetail = nil } catch {}
+        }
         .task(id: copied) {
             guard copied else { return }
             do { try await Task.sleep(nanoseconds: 3_000_000_000); copied = false } catch {}
+        }
+    }
+
+    private func detail(_ title: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(title).settingsSectionTitle()
+            KeyValueCard(value: value) {
+                PanelActionButton(symbol: copiedDetail == title ? "checkmark" : "doc.on.doc",
+                                  title: "Copy " + title, highlighted: copiedDetail == title) {
+                    NSPasteboard.general.clearContents(); NSPasteboard.general.setString(value, forType: .string)
+                    copiedDetail = title
+                }
+            }
+        }
+    }
+
+    private func export() {
+        guard !busy else { return }
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = PrivateKeyFile.filename(for: record)
+        panel.allowedContentTypes = [UTType(filenameExtension: "p8") ?? .data]
+        panel.message = "Anyone with this file can use the key. Keep it somewhere private."
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        busy = true; failure = nil
+        let id = record.id, store = store
+        Task {
+            defer { busy = false }
+            do {
+                try await Task.detached(priority: .userInitiated) {
+                    try PrivateKeyFile.write(store.secret(for: id), to: url)
+                }.value
+                KeyDates.accessed(id.uuidString)
+            } catch { if visible { failure = error.localizedDescription } }
         }
     }
 

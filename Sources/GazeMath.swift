@@ -149,17 +149,27 @@ struct GazeTerminal: Equatable {
 }
 
 enum GazePicker {
-    /// How far inside a terminal the look must be before it can take focus.
+    /// How far past a border with another terminal the look must be before it can take focus.
     /// The terminal already chosen keeps the look until it leaves the tile.
-    static var enterFraction: CGFloat = 0.12
+    static let enterFraction: CGFloat = 0.12
+    /// How far outside the terminals a look still counts, where no other terminal is on that side.
+    /// The estimate often lands a little past the edge, and there is nothing else it could mean.
+    static let reach: CGFloat = 80
+
+    /// False when the look is well off the display, such as at the keyboard or another display.
+    static func nearScreen(_ point: CGPoint, _ screen: CGRect) -> Bool {
+        screen.insetBy(dx: -screen.width * 0.12, dy: -screen.height * 0.2).contains(point)
+    }
 
     static func choose(_ point: CGPoint, among terminals: [GazeTerminal], staying: GazeTerminal?) -> GazeTerminal? {
-        let entered = terminals.first { enteredRect($0.rect).contains(point) }
-        if let staying, let live = terminals.first(where: { $0.same(as: staying) }), live.rect.contains(point) {
+        let candidates = terminals.filter { area($0, among: terminals, inset: enterFraction).contains(point) }
+        let entered = candidates.first { $0.rect.contains(point) } ?? candidates.first
+        if let staying, let live = terminals.first(where: { $0.same(as: staying) }),
+           area(live, among: terminals, inset: 0).contains(point) {
             if let entered, !entered.same(as: live),
                let enteredIndex = terminals.firstIndex(where: { $0.same(as: entered) }),
                let liveIndex = terminals.firstIndex(where: { $0.same(as: staying) }),
-               enteredIndex < liveIndex {
+               enteredIndex < liveIndex || !live.rect.contains(point) && entered.rect.contains(point) {
                 return entered
             }
             return live
@@ -167,9 +177,22 @@ enum GazePicker {
         return entered
     }
 
-    static func enteredRect(_ rect: CGRect) -> CGRect {
-        let next = rect.insetBy(dx: rect.width * enterFraction, dy: rect.height * enterFraction)
-        return next.width >= 24 && next.height >= 24 ? next : rect
+    /// The tile, pulled in by `inset` on sides that face another terminal and let out by `reach` on the others.
+    static func area(_ terminal: GazeTerminal, among terminals: [GazeTerminal], inset: CGFloat) -> CGRect {
+        let rect = terminal.rect
+        let others = terminals.filter { !$0.same(as: terminal) }.map(\.rect)
+        let beside = others.filter { $0.minY < rect.maxY && $0.maxY > rect.minY }
+        let stacked = others.filter { $0.minX < rect.maxX && $0.maxX > rect.minX }
+        func edge(_ shared: Bool, _ length: CGFloat) -> CGFloat {
+            guard shared else { return -reach }
+            return length * (1 - 2 * inset) >= 24 ? length * inset : 0
+        }
+        let left = edge(beside.contains { $0.maxX <= rect.minX + 1 }, rect.width)
+        let right = edge(beside.contains { $0.minX >= rect.maxX - 1 }, rect.width)
+        let bottom = edge(stacked.contains { $0.maxY <= rect.minY + 1 }, rect.height)
+        let top = edge(stacked.contains { $0.minY >= rect.maxY - 1 }, rect.height)
+        return CGRect(x: rect.minX + left, y: rect.minY + bottom,
+                      width: rect.width - left - right, height: rect.height - bottom - top)
     }
 }
 

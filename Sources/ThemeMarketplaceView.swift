@@ -178,6 +178,7 @@ struct ThemeMarketplaceView: View {
     @State private var search = ""
     @State private var engineFilter = Engine.any
     @State private var tone = Tone.any
+    @State private var paletteHue: PaletteHue?
     @State private var order = Order.featured
     @State private var detail: ThemeCard?
     @State private var busy: String?
@@ -188,7 +189,6 @@ struct ThemeMarketplaceView: View {
     @State private var prompts: [PromptItem] = []
     @State private var bundlePrompts: [String: PromptItem] = [:]
     @State private var installedEngines: Set<PromptEngine> = []
-    @State private var showingPromptOptions = false
 
     private struct EngineRequest: Identifiable {
         let id = UUID()
@@ -257,7 +257,10 @@ struct ThemeMarketplaceView: View {
         case .featured: return filtered(allCards)
         case .themes: return filtered(allCards.filter { $0.kind == .bundle })
         case .prompts: return filtered(allCards.filter { $0.kind == .prompt })
-        case .colors: return filtered(allCards.filter { $0.kind == .scheme })
+        case .colors:
+            let colors = filtered(allCards.filter { $0.kind == .scheme })
+            guard let paletteHue else { return colors }
+            return colors.filter { $0.scheme?.paletteHues().contains(paletteHue) == true }
         case .installed: return filtered(installedCards)
         }
     }
@@ -297,12 +300,17 @@ struct ThemeMarketplaceView: View {
                         }
                         if section == .installed { appearancePanel }
                         if section == .featured && search.isEmpty { shelves(prompt: prompt) } else { grid(prompt: prompt) }
-                    }.padding(.bottom, store.trying == nil ? MarketplaceMetrics.bottomPadding : 76)
+                    }.padding(.bottom, scrollBottomPadding)
                 }
             }
             .padding(.horizontal, MarketplaceMetrics.horizontalPadding).padding(.top, MarketplaceMetrics.topPadding)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .overlay(alignment: .bottom) { if let trying = store.trying { trialBar(trying) } }
+            .overlay(alignment: .bottom) {
+                VStack(spacing: 10) {
+                    if section == .colors { colorPalette }
+                    if let trying = store.trying { trialBar(trying) }
+                }
+            }
             if let card = detail {
                 Divider()
                 ThemeInspector(card: card, active: isActive(card, prompt: prompt), installed: store.isInstalled(card.id),
@@ -330,7 +338,10 @@ struct ThemeMarketplaceView: View {
             loadPrompts()
             refreshEngines()
             takePending()
-            if let id = initialSelection { detail = allCards.first { $0.id == id } }
+            if let id = initialSelection {
+                if let match = Section.allCases.first(where: { $0.rawValue == id }) { section = match }
+                else { detail = allCards.first { $0.id == id } }
+            }
         }
         .onChange(of: store.catalog) { _ in loadPrompts() }
         .onDisappear { visible = false }
@@ -372,15 +383,6 @@ struct ThemeMarketplaceView: View {
                 layerRow(icon: "paintbrush", title: "Colors", value: scheme?.name ?? "bananaShell default") { section = .colors }
                 layerRow(icon: "chevron.right.square", title: "Prompt",
                          value: item.map { "\($0.name) · \($0.library.rawValue)" } ?? "Off") { section = .prompts }
-                Spacer(minLength: 0)
-                HStack(spacing: 8) {
-                    Button { showingPromptOptions = true } label: { Label("Prompt Options", systemImage: "slider.horizontal.3") }
-                        .popover(isPresented: $showingPromptOptions, arrowEdge: .bottom) {
-                            PromptOptionsView(changed: { store.changed() }, turnOn: turnPromptOn)
-                        }
-                    if scheme != nil { Button("Default Colors") { store.resetToDefault() } }
-                    Button("Save as Theme…") { exportCurrent() }
-                }.controlSize(.small)
             }
             .padding(18)
             .frame(width: 300, alignment: .leading)
@@ -439,15 +441,15 @@ struct ThemeMarketplaceView: View {
         return VStack(alignment: .leading, spacing: MarketplaceMetrics.shelfSpacing) {
             shelf("Complete themes", subtitle: "Colors, prompt and accent that belong together.", cards: themes, prompt: prompt, wide: true) { section = .themes }
             if let currentScheme, !matches.isEmpty {
-                shelf("Prompts for \(currentScheme.name)", subtitle: "Made for the colors you use.", cards: matches, prompt: prompt) { section = .prompts }
+                shelf("Prompts for \(currentScheme.name)", subtitle: "Made for the colors you use.", cards: matches, prompt: prompt, strip: true) { section = .prompts }
             }
-            shelf("Prompts", subtitle: "Built-in layouts and Oh My Posh and Starship themes.", cards: promptPicks, prompt: prompt) { section = .prompts }
+            shelf("Prompts", subtitle: "Built-in layouts and Oh My Posh and Starship themes.", cards: promptPicks, prompt: prompt, strip: true) { section = .prompts }
             shelf("Dark colors", subtitle: nil, cards: picks(light: false), prompt: prompt) { tone = .dark; section = .colors }
             shelf("Light colors", subtitle: nil, cards: picks(light: true), prompt: prompt) { tone = .light; section = .colors }
         }
     }
 
-    private func shelf(_ title: String, subtitle: String?, cards: [ThemeCard], prompt: String?, wide: Bool = false,
+    private func shelf(_ title: String, subtitle: String?, cards: [ThemeCard], prompt: String?, wide: Bool = false, strip: Bool = false,
                        seeAll: @escaping () -> Void) -> some View {
         VStack(alignment: .leading, spacing: MarketplaceMetrics.shelfHeaderSpacing) {
             MarketplaceShelfHeader(title: title, subtitle: subtitle) {
@@ -455,7 +457,7 @@ struct ThemeMarketplaceView: View {
             }
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(spacing: MarketplaceMetrics.gridColumnSpacing) {
-                    ForEach(cards) { card in tile(card, prompt: prompt).frame(width: wide ? 290 : 230) }
+                    ForEach(cards) { card in tile(card, prompt: prompt).frame(width: strip ? 520 : wide ? 290 : 230) }
                 }.padding(.vertical, 2)
             }
         }
@@ -466,12 +468,13 @@ struct ThemeMarketplaceView: View {
         return Group {
             if list.isEmpty {
                 MarketplaceEmptyState(symbol: section == .installed ? "tray" : "magnifyingglass",
-                                      message: section == .installed ? "Themes and color schemes you get appear here." : "No matches.")
+                                      message: section == .installed ? "Themes and color schemes you get appear here."
+                                          : paletteHue != nil && section == .colors ? "No schemes match this color." : "No matches.")
             } else {
                 VStack(alignment: .leading, spacing: MarketplaceMetrics.shelfHeaderSpacing) {
                     Text("\(list.count) \(list.count == 1 ? "item" : "items")").font(.caption).foregroundStyle(.secondary)
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 220), spacing: MarketplaceMetrics.gridColumnSpacing)],
-                              spacing: MarketplaceMetrics.gridRowSpacing) {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: section == .prompts ? 520 : 220), spacing: MarketplaceMetrics.gridColumnSpacing)],
+                              spacing: section == .prompts ? 12 : MarketplaceMetrics.gridRowSpacing) {
                         ForEach(list) { card in tile(card, prompt: prompt) }
                     }
                 }
@@ -509,6 +512,45 @@ struct ThemeMarketplaceView: View {
         .background(Color.white.opacity(0.035), in: RoundedRectangle(cornerRadius: 10))
     }
 
+    private var scrollBottomPadding: CGFloat {
+        var padding = MarketplaceMetrics.bottomPadding
+        if section == .colors { padding += 70 }
+        if store.trying != nil { padding += 64 }
+        return padding
+    }
+
+    private var colorPalette: some View {
+        HStack(spacing: 2) {
+            ForEach(PaletteHue.allCases) { hue in
+                let selected = paletteHue == hue
+                Button {
+                    paletteHue = selected ? nil : hue
+                } label: {
+                    Circle().fill(hue.color).frame(width: 22, height: 22)
+                        .overlay(Circle().strokeBorder(Color.primary.opacity(0.28), lineWidth: 1))
+                        .padding(4)
+                        .overlay(Circle().strokeBorder(selected ? Color.white.opacity(0.92) : Color.clear, lineWidth: 2))
+                }
+                .buttonStyle(.plain)
+                .help(selected ? "Show every color scheme" : "Show schemes with a " + hue.title.lowercased() + " background")
+                .accessibilityLabel(hue.title + " background")
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }
+        .padding(.horizontal, 10).padding(.vertical, 6)
+        .background { paletteGlass }
+        .padding(.bottom, store.trying == nil ? 18 : 0)
+    }
+
+    /// Clear Liquid Glass on macOS 26, and a thin material before that.
+    @ViewBuilder private var paletteGlass: some View {
+        if #available(macOS 26.0, *) {
+            Color.clear.glassEffect(.clear, in: Capsule())
+        } else {
+            Capsule().fill(.ultraThinMaterial)
+        }
+    }
+
     private func trialBar(_ name: String) -> some View {
         HStack(spacing: 12) {
             Image(systemName: "eye.fill").foregroundStyle(Color.accentColor)
@@ -544,23 +586,6 @@ struct ThemeMarketplaceView: View {
         installedEngines = Set([PromptEngine.posh, .starship].filter {
             PromptEngineTools().executable($0.rawValue, preferred: prefs.string(forKey: "enginePath." + $0.title)) != nil
         })
-    }
-
-    /// Turns the custom prompt back on with the last chosen prompt.
-    private func turnPromptOn() {
-        let prefs = UserDefaults.standard
-        let library = ThemeLibrary(rawValue: prefs.string(forKey: "themeLibrary") ?? "") ?? .builtin
-        let prompt: ThemePrompt
-        if library == .builtin {
-            prompt = ThemePrompt(engine: "builtin", design: prefs.string(forKey: "promptDesign") ?? PromptDesign.classic.rawValue)
-        } else {
-            let file = prefs.string(forKey: "themeFile." + library.rawValue) ?? library.files.first?.lastPathComponent
-            prompt = ThemePrompt(engine: library.engine, file: file)
-        }
-        if case .needsEngine(let engine) = store.applyPrompt(prompt) {
-            showingPromptOptions = false
-            engineRequest = EngineRequest(engine: engine, name: library.rawValue) { store.applyPrompt(prompt) }
-        }
     }
 
     private func takePending() {
@@ -652,23 +677,31 @@ struct ThemeMarketplaceView: View {
 // MARK: - Previews
 
 /// A small terminal session in a scheme's colors, with a prompt drawn on top when there is one.
+/// Prompt cards instead show the prompt large on a neutral background, so its layout reads before the colors.
 private struct LookPreview: View {
     let scheme: ThemeScheme
     var prompt: PromptItem?
     var accent: String?
     var large = false
-    /// Prompt items keep the background their theme was designed on.
+    /// Prompt items show the prompt design, not a colored terminal session.
     var promptBackground = false
 
     var body: some View {
+        if promptBackground, let prompt, !prompt.sample.isEmpty {
+            PromptShapePreview(sample: prompt.sample)
+        } else {
+            schemePreview
+        }
+    }
+
+    private var schemePreview: some View {
         let s = scheme
         let fg = HexColor(s.foreground)?.color ?? .white
         let accentColor = accent.flatMap(HexColor.init)?.color ?? s.ansiColor(4)
-        let background = promptBackground ? (prompt?.background ?? s.backgroundColor) : s.backgroundColor
         let size: CGFloat = large ? 12.5 : 10.5
-        VStack(alignment: .leading, spacing: large ? 5 : 3) {
+        return VStack(alignment: .leading, spacing: large ? 5 : 3) {
             if let prompt, !prompt.sample.isEmpty {
-                ThemeSampleView(sample: prompt.sample, background: background, fontSize: size)
+                ThemeSampleView(sample: prompt.sample, background: s.backgroundColor, fontSize: size)
                     .frame(height: large ? 40 : 30, alignment: .topLeading)
                     .allowsHitTesting(false).accessibilityHidden(true)
             } else {
@@ -676,39 +709,72 @@ private struct LookPreview: View {
                  + Text("git status").foregroundColor(fg))
                     .font(.system(size: size, design: .monospaced))
             }
-            if promptBackground, let prompt, !prompt.sample.isEmpty {
-                // A prompt on its own: a command's output between two prompts.
-                Text("Sources/  build.sh  notes.md").font(.system(size: size, design: .monospaced))
-                    .foregroundColor(.white.opacity(0.62))
-                ThemeSampleView(sample: prompt.sample, background: background, fontSize: size)
-                    .frame(height: large ? 40 : 30, alignment: .topLeading)
-                    .allowsHitTesting(false).accessibilityHidden(true)
-            } else {
-                Group {
-                    (Text("On branch ").foregroundColor(fg) + Text("main").foregroundColor(s.ansiColor(2)))
-                    (Text("  modified: ").foregroundColor(s.ansiColor(1)) + Text("README.md").foregroundColor(s.ansiColor(1)))
-                    if large {
-                        (Text("  new file: ").foregroundColor(s.ansiColor(2)) + Text("theme.json").foregroundColor(s.ansiColor(2)))
-                        (Text("Sources/  ").foregroundColor(s.ansiColor(12)) + Text("build.sh  ").foregroundColor(s.ansiColor(10))
-                         + Text("warn.log").foregroundColor(s.ansiColor(3)))
-                    }
+            Group {
+                (Text("On branch ").foregroundColor(fg) + Text("main").foregroundColor(s.ansiColor(2)))
+                (Text("  modified: ").foregroundColor(s.ansiColor(1)) + Text("README.md").foregroundColor(s.ansiColor(1)))
+                if large {
+                    (Text("  new file: ").foregroundColor(s.ansiColor(2)) + Text("theme.json").foregroundColor(s.ansiColor(2)))
+                    (Text("Sources/  ").foregroundColor(s.ansiColor(12)) + Text("build.sh  ").foregroundColor(s.ansiColor(10))
+                     + Text("warn.log").foregroundColor(s.ansiColor(3)))
                 }
-                .font(.system(size: size, design: .monospaced))
             }
+            .font(.system(size: size, design: .monospaced))
             Spacer(minLength: 0)
-            if !promptBackground {
-                HStack(spacing: 2) {
-                    ForEach(0..<16, id: \.self) { index in
-                        RoundedRectangle(cornerRadius: 1.5).fill(s.ansiColor(index)).frame(height: large ? 8 : 5)
-                    }
+            HStack(spacing: 2) {
+                ForEach(0..<16, id: \.self) { index in
+                    RoundedRectangle(cornerRadius: 1.5).fill(s.ansiColor(index)).frame(height: large ? 8 : 5)
                 }
             }
         }
         .lineLimit(1)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .padding(large ? 16 : 11)
-        .background(Color(nsColor: background))
+        .background(Color(nsColor: s.backgroundColor))
     }
+}
+
+/// A wide, short prompt strip. Every prompt uses the same 13pt size.
+private struct PromptShapePreview: View {
+    let sample: String
+    static let font: CGFloat = 13
+
+    private var lineCount: Int {
+        max(sample.replacingOccurrences(of: "\r\n", with: "\n").split(separator: "\n", omittingEmptySubsequences: false).count, 1)
+    }
+
+    var body: some View {
+        let font = Self.font
+        let block = promptLineBox(font) * CGFloat(lineCount)
+        let inset: CGFloat = 14
+        GeometryReader { geo in
+            let available = max(geo.size.width - inset * 2, 1)
+            let fades = ThemeSampleView(sample: sample, background: shellSurface, fontSize: font).fittingWidth > available + 2
+            let textHeight = min(block, max(geo.size.height - 8, 1))
+            ThemeSampleView(sample: sample, background: shellSurface, fontSize: font)
+                .frame(width: available, height: textHeight, alignment: .topLeading)
+                .mask {
+                    if fades {
+                        HStack(spacing: 0) {
+                            Color.black
+                            LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
+                                .frame(width: 28)
+                        }
+                    } else {
+                        Color.black
+                    }
+                }
+                .frame(width: geo.size.width, height: geo.size.height, alignment: block <= geo.size.height - 8 ? .leading : .topLeading)
+                .offset(x: inset)
+                .allowsHitTesting(false).accessibilityHidden(true)
+        }
+        .background(Color(nsColor: shellSurface))
+    }
+}
+
+/// One line of the prompt font, including the preview's line spacing.
+private func promptLineBox(_ size: CGFloat) -> CGFloat {
+    let font = terminalFont(size: size)
+    return ceil(font.ascender - font.descender + font.leading + 2)
 }
 
 private struct CardPreview: View {
@@ -727,12 +793,15 @@ private struct MiniPreview: View {
 
     var body: some View {
         let scheme = card.scheme ?? .standard
-        let background = card.kind == .prompt ? (card.promptItem?.background ?? scheme.backgroundColor) : scheme.backgroundColor
+        let background = card.kind == .prompt ? shellSurface : scheme.backgroundColor
         ZStack(alignment: .leading) {
             Color(nsColor: background)
             if card.kind == .prompt, let item = card.promptItem {
-                ThemeSampleView(sample: item.sample, background: background, fontSize: 7.5)
-                    .frame(height: 12).padding(.leading, 5).allowsHitTesting(false)
+                ThemeSampleView(sample: item.sample, background: shellSurface, fontSize: PromptShapePreview.font)
+                    .padding(.horizontal, 4)
+                    .padding(.top, 3)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .allowsHitTesting(false)
             } else {
                 HStack(spacing: 3) {
                     ForEach([1, 2, 3, 4, 5, 6], id: \.self) { index in
@@ -758,10 +827,12 @@ private struct ThemeTile: View {
     let tryOn: () -> Void
     @State private var hovering = false
 
+    private var previewHeight: CGFloat { card.kind == .prompt ? 76 : 112 }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: card.kind == .prompt ? 6 : 8) {
             ZStack(alignment: .topTrailing) {
-                Button(action: open) { CardPreview(card: card).frame(height: 112) }
+                Button(action: open) { CardPreview(card: card).frame(height: previewHeight) }
                     .buttonStyle(.plain).accessibilityLabel("Details for " + card.name)
                 if active {
                     Label("In use", systemImage: "checkmark").font(.system(size: 10.5, weight: .semibold))
@@ -782,20 +853,30 @@ private struct ThemeTile: View {
             .clipShape(RoundedRectangle(cornerRadius: 10))
             .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(
                 active || selected ? Color.accentColor.opacity(selected ? 1 : 0.7) : .white.opacity(0.08), lineWidth: active || selected ? 2 : 1))
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(card.name).font(.system(size: 12.5, weight: .semibold)).lineLimit(1)
-                Spacer(minLength: 4)
-                if card.likes > 0 { Text("♥ \(card.likes)").font(.caption2).foregroundStyle(.secondary) }
-            }
-            HStack(spacing: 5) {
-                badge(card.kindTitle)
-                if let engine = card.promptTitle, card.kind != .scheme { badge(engine) }
-                if engineMissing { badge("Needs install", warning: true) }
+            if card.kind == .prompt {
+                HStack(spacing: 6) {
+                    Text(card.name).font(.system(size: 12.5, weight: .semibold)).lineLimit(1)
+                    Spacer(minLength: 8)
+                    if card.likes > 0 { Text("♥ \(card.likes)").font(.caption2).foregroundStyle(.secondary) }
+                }
+            } else {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(card.name).font(.system(size: 12.5, weight: .semibold)).lineLimit(1)
+                    Spacer(minLength: 4)
+                    if card.likes > 0 { Text("♥ \(card.likes)").font(.caption2).foregroundStyle(.secondary) }
+                }
+                HStack(spacing: 5) { promptBadges }
             }
         }
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .animation(.easeOut(duration: 0.12), value: hovering)
+    }
+
+    @ViewBuilder private var promptBadges: some View {
+        badge(card.kindTitle)
+        if let engine = card.promptTitle, card.kind != .scheme { badge(engine) }
+        if engineMissing { badge("Needs install", warning: true) }
     }
 
     private func badge(_ text: String, warning: Bool = false) -> some View {
@@ -827,7 +908,7 @@ private struct ThemeInspector: View {
                     Button(action: close) { Image(systemName: "xmark") }.buttonStyle(.borderless).keyboardShortcut(.cancelAction)
                         .help("Close")
                 }
-                CardPreview(card: card, large: true).frame(height: 170).clipShape(RoundedRectangle(cornerRadius: 10))
+                CardPreview(card: card, large: true).frame(height: card.kind == .prompt ? 76 : 170).clipShape(RoundedRectangle(cornerRadius: 10))
                 VStack(alignment: .leading, spacing: 4) {
                     Text(card.name).font(.system(size: 20, weight: .bold))
                     if let summary = card.summary { Text(summary).font(.callout).foregroundStyle(.secondary) }

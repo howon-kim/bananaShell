@@ -1,0 +1,46 @@
+{
+  "format": 1,
+  "id": "everforest-stacked",
+  "name": "Everforest",
+  "author": "bananaShell",
+  "summary": "Everforest Dark Hard colors with the built-in Stacked prompt.",
+  "license": "MIT",
+  "source": "https://github.com/icewind/everforest.iterm2",
+  "tags": [
+    "dark",
+    "built-in"
+  ],
+  "appearance": "dark",
+  "scheme": {
+    "name": "Everforest Dark Hard",
+    "background": "#1E2326",
+    "foreground": "#D3C6AA",
+    "cursor": "#E69875",
+    "selection": "#4C3743",
+    "ansi": [
+      "#7A8478",
+      "#E67E80",
+      "#A7C080",
+      "#DBBC7F",
+      "#7FBBB3",
+      "#D699B6",
+      "#83C092",
+      "#F2EFDF",
+      "#A6B0A0",
+      "#F85552",
+      "#8DA101",
+      "#DFA000",
+      "#3A94C5",
+      "#DF69BA",
+      "#35A77C",
+      "#FFFBEF"
+    ]
+  },
+  "prompt": {
+    "engine": "builtin",
+    "design": "Stacked",
+    "accent": "#A7C080",
+    "identity": true
+  },
+  "accent": "#A7C080"
+}

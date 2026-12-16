@@ -1,0 +1,46 @@
+{
+  "format": 1,
+  "id": "rose-pine-moon-ribbon",
+  "name": "Rosé Pine Moon",
+  "author": "bananaShell",
+  "summary": "Rosé Pine Moon colors with the built-in Ribbon prompt.",
+  "license": "MIT",
+  "source": "https://github.com/rose-pine/build",
+  "tags": [
+    "dark",
+    "built-in"
+  ],
+  "appearance": "dark",
+  "scheme": {
+    "name": "Rose Pine Moon",
+    "background": "#232136",
+    "foreground": "#E0DEF4",
+    "cursor": "#E0DEF4",
+    "selection": "#44415A",
+    "ansi": [
+      "#393552",
+      "#EB6F92",
+      "#3E8FB0",
+      "#F6C177",
+      "#9CCFD8",
+      "#C4A7E7",
+      "#EA9A97",
+      "#E0DEF4",
+      "#6E6A86",
+      "#EB6F92",
+      "#3E8FB0",
+      "#F6C177",
+      "#9CCFD8",
+      "#C4A7E7",
+      "#EA9A97",
+      "#E0DEF4"
+    ]
+  },
+  "prompt": {
+    "engine": "builtin",
+    "design": "Ribbon",
+    "accent": "#EA9A97",
+    "identity": true
+  },
+  "accent": "#EA9A97"
+}

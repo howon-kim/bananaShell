@@ -1,0 +1,46 @@
+{
+  "format": 1,
+  "id": "tokyonight-day-minimal",
+  "name": "Tokyo Night Day",
+  "author": "bananaShell",
+  "summary": "Tokyo Night Day colors with the built-in Minimal prompt.",
+  "license": "Apache-2.0",
+  "source": "https://github.com/folke/tokyonight.nvim",
+  "tags": [
+    "light",
+    "built-in"
+  ],
+  "appearance": "light",
+  "scheme": {
+    "name": "TokyoNight Day",
+    "background": "#E1E2E7",
+    "foreground": "#3760BF",
+    "cursor": "#3760BF",
+    "selection": "#99A7DF",
+    "ansi": [
+      "#E9E9ED",
+      "#F52A65",
+      "#587539",
+      "#8C6C3E",
+      "#2E7DE9",
+      "#9854F1",
+      "#007197",
+      "#6172B0",
+      "#A1A6C5",
+      "#F52A65",
+      "#587539",
+      "#8C6C3E",
+      "#2E7DE9",
+      "#9854F1",
+      "#007197",
+      "#3760BF"
+    ]
+  },
+  "prompt": {
+    "engine": "builtin",
+    "design": "Minimal",
+    "accent": "#2E7DE9",
+    "identity": false
+  },
+  "accent": "#2E7DE9"
+}

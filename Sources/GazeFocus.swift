@@ -458,10 +458,12 @@ private let gazeLog = Logger(subsystem: "local.bananaShell", category: "gaze")
         if phase != .running { setPhase(.running) }
         let raw = calibration.point(features, on: screen.frame, screenMM: GazeGeometry.millimeters(of: calibration.displayID))
         guard raw.x.isFinite, raw.y.isFinite else { return }
-        let point = smoother.add(raw, jumpLimit: max(screen.frame.width, screen.frame.height) * 0.4)
-        if showsMarker(at: now) { marker.show(at: clamped(point, to: screen.frame)) } else { marker.hide() }
+        // A look at the edge often lands past it. Choose with the same on-screen point the marker shows.
+        let estimate = smoother.add(raw, jumpLimit: max(screen.frame.width, screen.frame.height) * 0.4)
+        let point = clamped(estimate, to: screen.frame)
+        if showsMarker(at: now) { marker.show(at: point) } else { marker.hide() }
         if NSEvent.pressedMouseButtons != 0 { suppressUntil = now.addingTimeInterval(0.6) }
-        let tiles = terminals(point)
+        let tiles = GazePicker.nearScreen(estimate, screen.frame) ? terminals(point) : []
         let shown = Set(tiles.map(\.session))
         // Another page or group takes the keyboard away from the old terminal. Forget that it was
         // already focused, so the look can focus again, even after a quick trip back to the same page.

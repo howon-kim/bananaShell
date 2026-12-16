@@ -56,7 +56,7 @@ enum DebugSnapshots {
             }
             exit(0)
         }
-        let modes = ["--render-marketplace", "--render-tabbar", "--render-settings", "--render-prompt-options", "--render-automations", "--render-extensions", "--render-terminal", "--render-terminalbar", "--render-maximized", "--render-layout", "--render-calibration"]
+        let modes = ["--render-marketplace", "--render-tabbar", "--render-settings", "--render-prompt-options", "--render-automations", "--render-extensions", "--render-terminal", "--render-terminalbar", "--render-maximized", "--render-layout", "--render-group-editor", "--render-calibration", "--render-api-key"]
         guard let flag = args.firstIndex(where: modes.contains), args.indices.contains(flag + 1) else { return }
         let mode = args[flag]
         let tabBar = mode == "--render-tabbar"
@@ -73,7 +73,9 @@ enum DebugSnapshots {
         if tabBar {
             // A window's group bar with three groups; the last argument picks the selected tab.
             let state = WorkspaceState()
+            state.activityBoards.setIcon(1, to: "claude")
             state.activityBoards.add()
+            state.activityBoards.setIcon(2, to: "grok")
             state.activityBoards.add()
             state.selected = ["keys": .keys, "automations": .automations, "themes": .themes, "settings": .settings][selection ?? ""] ?? .activity
             host = NSHostingView(rootView: ThemedRoot(content: FavoriteTabs(state: state, select: { _ in })
@@ -122,6 +124,11 @@ enum DebugSnapshots {
                                                          status: "", directory: "~/Github/bananaShell", busy: false, limits: []) }
             let grid = ActivityGrid(.columns, [1, 5], weights: [0.62, 0.38])
             state.activityBoards = ActivityBoards(board: ActivityBoard(id: 1, grid: grid, slots: Array(names.indices)))
+            if selection == "closed" {
+                // Three columns after the last one's terminal was closed.
+                state.activityBoards = ActivityBoards(board: ActivityBoard(id: 1, grid: ActivityGrid(.columns, [2, 2, 1]), slots: [0, 1, 2, 3, 4]))
+                state.activityBoards.remove(4)
+            }
             if selection == "split" {
                 // A 2×2 grid after dropping the fourth terminal on the first one's bottom edge.
                 state.activityBoards = ActivityBoards(board: ActivityBoard(id: 1, grid: .quad, slots: [0, 1, 2, 3]))
@@ -140,6 +147,9 @@ enum DebugSnapshots {
                     Color.clear.onAppear { DebugCardDrag.hover(window: state.id, group: 1, from: 5, over: 0, edge: .right) }
                 }
             }.frame(maxWidth: .infinity, maxHeight: .infinity).background(Color(nsColor: shellSurface))))
+        } else if mode == "--render-group-editor" {
+            host = NSHostingView(rootView: ThemedRoot(content: EditBoardSheet(board: ActivityBoard(id: 1, icon: "claude")) { _, _ in }
+                .background(Color(nsColor: shellSurface))))
         } else if mode == "--render-calibration" {
             // The last argument picks the circle (0 to 4), "hint" or "done".
             let circle = selection.flatMap { Int($0) } ?? (selection == "hint" ? 1 : 0)
@@ -147,6 +157,15 @@ enum DebugSnapshots {
                 index: circle, progress: selection == "hint" ? 0 : 0.6,
                 hint: selection == "hint" ? "Look farther, out to this circle, and hold still." : nil,
                 finished: selection == "done", cancel: {}))
+        } else if mode == "--render-api-key" {
+            // The last argument picks "new", "edit" (a .p8 key) or "detail" (a .p8 key).
+            let record = APIKeyRecord(id: UUID(), name: "App Store Connect", service: "Apple", link: nil,
+                                      privateKey: .init(keyID: "ABC123DEFG", issuerID: "00000000-0000-0000-0000-000000000000"),
+                                      createdAt: Date(), modifiedAt: nil)
+            let view = selection == "detail"
+                ? AnyView(APIKeyDetail(record: record, store: .init(), delete: {}).padding(24).frame(maxHeight: .infinity, alignment: .top))
+                : AnyView(APIKeyEditor(record: selection == "edit" ? record : nil, store: .init(), saved: { _ in }))
+            host = NSHostingView(rootView: ThemedRoot(content: view.background(Color(nsColor: shellSurface))))
         } else if mode == "--render-settings" {
             host = NSHostingView(rootView: ThemedRoot(content: PromptSettings(initialSection: selection, didChange: {})
                 .background(Color(nsColor: shellSurface))))

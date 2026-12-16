@@ -1,0 +1,46 @@
+{
+  "format": 1,
+  "id": "rose-pine-dawn-ribbon",
+  "name": "Rosé Pine Dawn",
+  "author": "bananaShell",
+  "summary": "Rosé Pine Dawn colors with the built-in Ribbon prompt.",
+  "license": "MIT",
+  "source": "https://github.com/rose-pine/build",
+  "tags": [
+    "light",
+    "built-in"
+  ],
+  "appearance": "light",
+  "scheme": {
+    "name": "Rose Pine Dawn",
+    "background": "#FAF4ED",
+    "foreground": "#575279",
+    "cursor": "#575279",
+    "selection": "#DFDAD9",
+    "ansi": [
+      "#F2E9E1",
+      "#B4637A",
+      "#286983",
+      "#EA9D34",
+      "#56949F",
+      "#907AA9",
+      "#D7827E",
+      "#575279",
+      "#9893A5",
+      "#B4637A",
+      "#286983",
+      "#EA9D34",
+      "#56949F",
+      "#907AA9",
+      "#D7827E",
+      "#575279"
+    ]
+  },
+  "prompt": {
+    "engine": "builtin",
+    "design": "Ribbon",
+    "accent": "#D7827E",
+    "identity": true
+  },
+  "accent": "#D7827E"
+}

@@ -1,5 +1,6 @@
 // swiftc -parse-as-library Sources/APIKeyStore.swift Tests/APIKeyStoreChecks.swift -o /tmp/banana-api-key-checks
 // Uses only disposable entries under fresh service namespaces; never reads user credentials.
+import CryptoKit
 import Foundation
 import Security
 
@@ -12,6 +13,55 @@ import Security
             try action()
             throw NSError(domain: "APIKeyStoreChecks", code: 2, userInfo: [NSLocalizedDescriptionKey: "Expected validation failure"])
         } catch let error as APIKeyStore.Failure { try check(error == failure, "Unexpected failure kind") }
+    }
+    static func privateKeys(_ store: APIKeyStore) throws {
+        let pem = P256.Signing.PrivateKey().pemRepresentation + "\n"
+        let id = UUID(), plain = UUID()
+        defer { try? store.delete(id: id); try? store.delete(id: plain) }
+        try check(PrivateKeyFile.normalized(pem) == pem, "A standard .p8 changed")
+        try check(PrivateKeyFile.normalized(pem.replacingOccurrences(of: "\n", with: "\r\n")) == pem, "CRLF was not normalized")
+        try check(PrivateKeyFile.normalized(pem.replacingOccurrences(of: "\n", with: " ")) == pem, "A one-line paste was not restored")
+        try check(P256.Signing.PrivateKey(pemRepresentation: PrivateKeyFile.normalized(pem)!).pemRepresentation + "\n" == pem, "The key is not usable")
+
+        try store.add(id: id, name: "Connect", service: "Apple", secret: pem, privateKey: .init(keyID: " ABC123DEFG ", issuerID: "issuer-1"))
+        var record = try store.list()[0]
+        try check(record.service == "Apple" && record.privateKey == .init(keyID: "ABC123DEFG", issuerID: "issuer-1"), "Private key details did not persist")
+        try check(store.secret(for: id) == pem, "Private key did not round-trip")
+        try store.update(id: id, name: "Renamed", service: "")
+        record = try store.list()[0]
+        try check(record.service == "" && record.privateKey?.keyID == "ABC123DEFG", "A rename dropped the private key details")
+        try check(store.secret(for: id) == pem, "A rename changed the private key")
+        try store.update(id: id, name: "Renamed", service: "", privateKey: .init())
+        try check(store.list()[0].privateKey == PrivateKeyDetails(), "Clearing the details changed the kind")
+        try expect(.invalidKeyDetails) { try store.update(id: id, name: "Renamed", service: "", privateKey: .init(keyID: "a\nb")) }
+        try store.update(id: id, name: "Renamed", service: "", secret: "bananaShell-disposable-plain")
+        try check(store.list()[0].privateKey == nil, "Replacing with a plain key kept the kind")
+        try store.add(id: plain, name: "Plain", service: "Apple", secret: "bananaShell-disposable-plain", privateKey: .init(keyID: "ignored"))
+        try check(store.list().allSatisfy { $0.privateKey == nil }, "A plain key was saved as a private key")
+
+        let lines = pem.split(separator: "\n")
+        for value in [String(pem.dropLast(30)), [lines[0], lines[1], lines.last!].joined(separator: "\n"),
+                      "-----BEGIN PRIVATE KEY-----\n-----END PRIVATE KEY-----",
+                      "-----BEGIN PRIVATE KEY-----\naGVsbG8gd29ybGQ=\n-----END PRIVATE KEY-----",
+                      pem.replacingOccurrences(of: "PRIVATE", with: "PUBLIC"),
+                      pem.replacingOccurrences(of: "PRIVATE", with: "ENCRYPTED PRIVATE"), pem + pem] {
+            try expect(.invalidPrivateKey) { try store.add(name: "Invalid", service: "", secret: value) }
+        }
+
+        try check(PrivateKeyFile.keyID(inFilename: "AuthKey_ABC123DEFG.p8") == "ABC123DEFG", "Key ID was not found")
+        try check(PrivateKeyFile.keyID(inFilename: "AuthKey_ABC123DEFG (1).p8") == "ABC123DEFG", "Key ID in a copy was not found")
+        try check(PrivateKeyFile.keyID(inFilename: "my_key.p8") == nil && PrivateKeyFile.keyID(inFilename: "AuthKey_ABC123DEFGH.p8") == nil, "Unexpected key ID")
+        func filename(_ name: String, _ keyID: String) -> String {
+            PrivateKeyFile.filename(for: APIKeyRecord(id: id, name: name, service: "", link: nil, privateKey: .init(keyID: keyID), createdAt: nil, modifiedAt: nil))
+        }
+        try check(filename("Work", "ABC123DEFG") == "AuthKey_ABC123DEFG.p8" && filename("../a/b.p8", "x/y") == "-a-b.p8", "Unexpected export name")
+
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("bananaShell-check-" + UUID().uuidString + ".p8")
+        defer { try? FileManager.default.removeItem(at: file) }
+        try Data("old".utf8).write(to: file)
+        try PrivateKeyFile.write(pem, to: file)
+        let mode = try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? Int
+        try check(String(contentsOf: file, encoding: .utf8) == pem && mode == 0o600, "Export failed or is readable by others")
     }
     static func main() throws {
         let namespace = "local.bananaShell.api-key-checks." + UUID().uuidString
@@ -97,6 +147,7 @@ import Security
             try expect(.invalidSecret) { try store.add(name: "Invalid", service: "Test", secret: value) }
         }
         try check(store.list().isEmpty, "Validation failure created an entry")
-        print("API key checks passed: Keychain CRUD, links, legacy records, persistence, metadata-only listing, preservation, isolation and validation.")
+        try privateKeys(store)
+        print("API key checks passed: Keychain CRUD, links, legacy records, persistence, metadata-only listing, preservation, isolation, validation and .p8 private keys.")
     }
 }

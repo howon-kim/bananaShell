@@ -96,6 +96,7 @@ struct ActivityGridChecks {
         source.reconcile(with: [0, 1, 2])
         source.add()
         source.rename(2, to: "Build")
+        source.setIcon(2, to: "claude")
         source.move(1, to: 2)
         source.insert(3, startingPage: true)
         source.setGrid(.dual, keeping: 3)
@@ -122,6 +123,7 @@ struct ActivityGridChecks {
         receiving.receiveGroup(detached, slots: [3, 4])
         precondition(Array(receiving.boards.dropLast()) == existing)
         precondition(receiving.current.id == 3 && receiving.current.title == "Build")
+        precondition(receiving.current.icon == "claude")
         precondition(receiving.current.slots == [3, 4])
         precondition(receiving.current.grid == detached.grid && receiving.current.page == detached.page)
         precondition(receiving.current.pageBreaks == detached.pageBreaks)
@@ -428,6 +430,37 @@ struct ActivityGridChecks {
         precondition(groups.drop(5, onto: 0, zone: .right))
         precondition(groups.current.id == 1 && groups.current.slots == [0, 5, 1] && groups.boards[1].slots.isEmpty)
         precondition(groups.current.visibleGrid.capacity == 3)
+        // Closing a terminal closes up its card: the rest fill the window, while the
+        // page keeps its layout, so the next terminal reopens the card.
+        func filled(_ boards: ActivityBoards) -> ActivityTileLayout {
+            ActivityTileLayout(viewport: viewport, grid: boards.current.visibleGrid, count: boards.current.visibleSlots.count)
+        }
+        let threeColumns = ActivityGrid(.columns, [2, 2, 1], weights: [0.4, 0.35, 0.25])
+        var closing = board(threeColumns, 5)
+        let full = filled(closing).frames
+        closing.remove(4)
+        var rest = filled(closing)
+        precondition(rest.frames.count == 4 && rest.frames.map(\.maxX).max()! == 990 && rest.frames.map(\.maxY).max()! == 690)
+        precondition(abs(rest.frames[0].width / rest.frames[2].width - 0.4 / 0.35) < 0.001)
+        // Dragging the remaining gap still follows the pointer and keeps the empty card's share.
+        let gapLine = rest.dividerLines.first { $0.direction == .horizontal }!
+        let dragged = rest.resized(gapLine, by: 50)
+        precondition(dragged.capacity == 5)
+        closing.setLayout(dragged, on: 0)
+        precondition(abs(filled(closing).frames[0].width - rest.frames[0].width - 50) < 0.01)
+        let limit = ActivityTileLayout(viewport: viewport, grid: rest.resized(gapLine, by: 5000), count: 4)
+        precondition(abs(limit.frames[2].width - 120) < 0.01)
+        closing.setLayout(threeColumns, on: 0)
+        closing.insert(9)
+        precondition(filled(closing).frames == full && closing.current.pageCount == 1)
+        // Down to one terminal, it takes the whole page; a short row fills its width.
+        closing = board(.quad, 4)
+        closing.remove(1)
+        rest = filled(closing)
+        precondition(rest.frames.count == 3 && rest.frames[2].width == 980)
+        closing.remove(0)
+        closing.remove(2)
+        precondition(filled(closing).frames == [CGRect(x: 10, y: 10, width: 980, height: 680)] && filled(closing).dividers.isEmpty)
         // Split layouts are not lines, save whole, and even out on request.
         dropping = board(.quad, 4)
         precondition(dropping.drop(3, onto: 0, zone: .bottom))

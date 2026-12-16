@@ -3,10 +3,9 @@ import SwiftUI
 
 // MARK: - Items
 
-/// One card in the marketplace: a zsh extension, a prompt engine or a built-in terminal feature.
+/// One card in the marketplace: a zsh extension or a built-in terminal feature.
 private enum ExtensionItem: Hashable, Identifiable {
     case plugin(ShellPlugin)
-    case engine(PromptEngine)
     case usage
     case resources
 
@@ -17,7 +16,7 @@ private enum ExtensionItem: Hashable, Identifiable {
         switch self {
         case .usage: return TerminalReadouts.usageKey
         case .resources: return TerminalReadouts.resourcesKey
-        case .plugin, .engine: return nil
+        case .plugin: return nil
         }
     }
 
@@ -26,7 +25,6 @@ private enum ExtensionItem: Hashable, Identifiable {
         case .usage: return "builtin-ai-usage"
         case .resources: return "builtin-resources"
         case .plugin(let plugin): return "plugin-" + plugin.id
-        case .engine(let engine): return "engine-" + engine.rawValue
         }
     }
 
@@ -35,7 +33,6 @@ private enum ExtensionItem: Hashable, Identifiable {
         switch self {
         case .usage: return "AI Usage"
         case .resources: return "CPU and Memory"
-        case .engine(let engine): return engine.title
         case .plugin(let plugin):
             if plugin == .xcodeBuild { return "Xcode Quick Build" }
             let base = plugin.id.hasPrefix("zsh-") ? String(plugin.id.dropFirst(4)) : plugin.id
@@ -48,14 +45,11 @@ private enum ExtensionItem: Hashable, Identifiable {
         case .usage: return "ai-usage"
         case .resources: return "resource-usage"
         case .plugin(let plugin): return plugin.id
-        case .engine(let engine): return engine.rawValue
         }
     }
 
     var symbol: String {
         switch self {
-        case .engine(.starship): return "sparkles"
-        case .engine(.posh): return "chevron.right.square"
         case .usage: return "gauge.with.dots.needle.33percent"
         case .resources: return "cpu"
         case .plugin(let plugin):
@@ -77,7 +71,6 @@ private enum ExtensionItem: Hashable, Identifiable {
     var kindTitle: String {
         switch self {
         case .plugin: return "Shell extension"
-        case .engine: return "Prompt engine"
         case .usage, .resources: return "Terminal readout"
         }
     }
@@ -103,33 +96,17 @@ struct ExtensionMarketplaceView: View {
     @State private var query = ""
     @State private var selection: ExtensionItem?
     @State private var removal: ShellPlugin?
-    @State private var installingEngine: EngineInstall?
-    @State private var installedEngines: Set<PromptEngine> = []
 
-    private struct EngineInstall: Identifiable {
-        let engine: PromptEngine
-        var id: String { engine.rawValue }
-    }
-
-    private static let engines: [PromptEngine] = [.starship, .posh]
     private let initialSelection: String?
 
-    /// `initialSelection` opens the inspector on an extension ID or a prompt engine's executable name.
+    /// `initialSelection` opens the inspector on an extension ID.
     init(initialSelection: String? = nil) { self.initialSelection = initialSelection }
-
-    private func refreshEngines() {
-        let prefs = UserDefaults.standard
-        installedEngines = Set(Self.engines.filter {
-            PromptEngineTools().executable($0.rawValue, preferred: prefs.string(forKey: "enginePath." + $0.title)) != nil
-        })
-    }
 
     // MARK: State
 
     private func isInstalled(_ item: ExtensionItem) -> Bool {
         switch item {
         case .plugin(let plugin): return catalog.installed.contains(plugin)
-        case .engine(let engine): return installedEngines.contains(engine)
         case .usage, .resources: return true
         }
     }
@@ -145,14 +122,6 @@ struct ExtensionMarketplaceView: View {
         let all = catalog.results(matching: query, installedOnly: section != .discover)
         let sorted = all.sorted { ExtensionItem.plugin($0).name.localizedStandardCompare(ExtensionItem.plugin($1).name) == .orderedAscending }
         return section == .updates ? sorted.filter(hasUpdate) : sorted
-    }
-
-    private func engines(for section: Section) -> [PromptEngine] {
-        guard section != .updates else { return [] }
-        return Self.engines.filter {
-            (section == .discover || installedEngines.contains($0))
-                && ExtensionIndex.matches(query, in: [$0.title, $0.rawValue, "Homebrew prompt engine"])
-        }
     }
 
     // MARK: Body
@@ -182,10 +151,8 @@ struct ExtensionMarketplaceView: View {
         }
         .animation(.easeOut(duration: 0.18), value: selection)
         .onAppear {
-            refreshEngines()
             if let id = initialSelection {
-                selection = ExtensionItem.builtIns.first { $0.identifier == id }
-                    ?? PromptEngine(rawValue: id).map(ExtensionItem.engine) ?? .plugin(ShellPlugin(id: id))
+                selection = ExtensionItem.builtIns.first { $0.identifier == id } ?? .plugin(ShellPlugin(id: id))
             }
         }
         .task { await catalog.refresh(ifOlderThan: 86_400) }
@@ -197,17 +164,10 @@ struct ExtensionMarketplaceView: View {
         } message: { _ in
             Text("This deletes the installed copy from bananaShell. The change takes effect in new zsh tabs.")
         }
-        .sheet(item: $installingEngine) { request in
-            PromptEngineInstallView(engine: request.engine, theme: nil, tools: PromptEngineTools()) { binary in
-                UserDefaults.standard.set(binary.path, forKey: "enginePath." + request.engine.title)
-                installingEngine = nil
-                refreshEngines()
-            }
-        }
     }
 
     private var header: some View {
-        MarketplaceHeader(title: "Extensions", subtitle: "Zsh add-ons and prompt engines. Changes apply to new zsh tabs.") {
+        MarketplaceHeader(title: "Extensions", subtitle: "Zsh add-ons. Changes apply to new zsh tabs.") {
             Button { Task { await catalog.refresh() } } label: {
                 if catalog.refreshing { ProgressView().controlSize(.small) } else { Image(systemName: "arrow.clockwise") }
             }
@@ -274,9 +234,8 @@ struct ExtensionMarketplaceView: View {
 
     @ViewBuilder private var content: some View {
         let plugins = plugins(for: section)
-        let engines = engines(for: section)
         let builtIns = builtIns
-        if plugins.isEmpty && engines.isEmpty && builtIns.isEmpty {
+        if plugins.isEmpty && builtIns.isEmpty {
             emptyState
         } else {
             VStack(alignment: .leading, spacing: MarketplaceMetrics.shelfSpacing) {
@@ -288,10 +247,6 @@ struct ExtensionMarketplaceView: View {
                       subtitle: section == .updates ? "Newer releases from Homebrew."
                         : "Installed into bananaShell only, never into your Homebrew prefix.",
                       count: plugins.count, items: plugins.map(ExtensionItem.plugin))
-            }
-            if !engines.isEmpty {
-                shelf("Prompt engines", subtitle: "Required by Starship and Oh My Posh themes.",
-                      count: engines.count, items: engines.map(ExtensionItem.engine))
             }
             }
         }
@@ -332,7 +287,6 @@ struct ExtensionMarketplaceView: View {
     private func summary(_ item: ExtensionItem) -> String {
         switch item {
         case .plugin(let plugin): return catalog.formulae[plugin]?.desc ?? plugin.detail
-        case .engine(let engine): return "Prompt engine for " + engine.title + " themes, installed with Homebrew."
         case .usage: return "Show the plan limits Claude, Cursor and Grok report on each terminal's card."
         case .resources: return "Show CPU and memory for each terminal's processes on its tab and card."
         }
@@ -340,7 +294,6 @@ struct ExtensionMarketplaceView: View {
 
     private func meta(_ item: ExtensionItem) -> [String] {
         switch item {
-        case .engine: return ["Homebrew"]
         case .usage, .resources: return ["Built-in"]
         case .plugin(let plugin):
             guard let formula = catalog.formulae[plugin] else {
@@ -355,14 +308,6 @@ struct ExtensionMarketplaceView: View {
         switch item {
         case .usage, .resources:
             ReadoutSwitch(item)
-        case .engine(let engine):
-            if installedEngines.contains(engine) {
-                statusLabel("Installed")
-            } else {
-                Button("Install") { installingEngine = EngineInstall(engine: engine) }
-                    .buttonStyle(.borderedProminent).controlSize(compact ? .small : .large)
-                    .accessibilityLabel("Install " + engine.title)
-            }
         case .plugin(let plugin):
             if catalog.installed.contains(plugin) {
                 HStack(spacing: 8) {
@@ -373,10 +318,6 @@ struct ExtensionMarketplaceView: View {
                 installButton(plugin, updating: false, compact: compact)
             }
         }
-    }
-
-    private func statusLabel(_ text: String) -> some View {
-        Label(text, systemImage: "checkmark.circle.fill").font(.caption.weight(.medium)).foregroundStyle(.secondary)
     }
 
     private func installButton(_ plugin: ShellPlugin, updating: Bool, compact: Bool) -> some View {
@@ -454,16 +395,6 @@ struct ExtensionMarketplaceView: View {
             }
         case .plugin(let plugin):
             installButton(plugin, updating: false, compact: false)
-        case .engine(let engine):
-            if installedEngines.contains(engine) {
-                Label("Installed", systemImage: "checkmark.circle.fill").foregroundStyle(Color.accentColor)
-                    .font(.callout.weight(.medium))
-            } else {
-                Button { installingEngine = EngineInstall(engine: engine) } label: {
-                    Text("Install").frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.borderedProminent).controlSize(.large)
-            }
         }
     }
 
@@ -475,13 +406,6 @@ struct ExtensionMarketplaceView: View {
         case .resources:
             info("Source", "bananaShell")
             info("Shows", "CPU and memory on cards; a CPU badge on busy tabs")
-        case .engine(let engine):
-            info("Source", "Homebrew")
-            info("Used by", engine.title + " themes")
-            if let path = PromptEngineTools().executable(engine.rawValue,
-                                                         preferred: UserDefaults.standard.string(forKey: "enginePath." + engine.title)) {
-                info("Location", path.path)
-            }
         case .plugin(let plugin):
             let formula = catalog.formulae[plugin]
             info("Source", formula == nil ? (ShellPlugin.localExtensions.contains(plugin) ? "bananaShell" : "Installed copy") : "Homebrew")

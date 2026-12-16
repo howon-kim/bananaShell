@@ -160,10 +160,24 @@ indirect enum LayoutNode: Hashable {
         return weights != nil || children.contains(where: \.hasCustomSizes)
     }
 
-    /// The smallest size that keeps every leaf at least `minimum`.
-    func minimumSize(_ minimum: CGSize, gap: CGFloat) -> CGSize {
-        guard case let .split(direction, children, _) = self else { return minimum }
-        let sizes = children.map { $0.minimumSize(minimum, gap: gap) }
+    /// The children holding the first `count` leaves, with how many each holds.
+    /// Leaves fill in order, so these are always the leading children.
+    private static func occupied(_ children: [LayoutNode], count: Int) -> [(child: LayoutNode, count: Int)] {
+        var left = count
+        var result: [(child: LayoutNode, count: Int)] = []
+        for child in children where left > 0 {
+            let held = min(left, child.leafCount)
+            result.append((child, held))
+            left -= held
+        }
+        return result
+    }
+
+    /// The smallest size that keeps each of the first `count` leaves (all by default) at least `minimum`.
+    func minimumSize(_ minimum: CGSize, gap: CGFloat, count: Int? = nil) -> CGSize {
+        guard case let .split(direction, all, _) = self else { return minimum }
+        let children = Self.occupied(all, count: max(1, count ?? leafCount))
+        let sizes = children.map { $0.child.minimumSize(minimum, gap: gap, count: $0.count) }
         let gaps = gap * CGFloat(children.count - 1)
         return direction == .horizontal
             ? CGSize(width: sizes.reduce(0) { $0 + $1.width } + gaps, height: sizes.map(\.height).max() ?? 0)
@@ -171,26 +185,30 @@ indirect enum LayoutNode: Hashable {
     }
 
     /// Lays the tree out in `rect`: leaves in fill order, and the gap between each pair of siblings.
-    func place(in rect: CGRect, gap: CGFloat, minimum: CGSize, path: [Int] = [],
+    /// Only the first `count` leaves (all by default) take space; the rest close up.
+    func place(in rect: CGRect, gap: CGFloat, minimum: CGSize, count: Int? = nil, path: [Int] = [],
                leaf: (CGRect) -> Void, divider: (ActivityTileLayout.Divider) -> Void) {
-        guard case let .split(direction, children, weights) = self else { leaf(rect); return }
+        guard case let .split(direction, all, weights) = self else { leaf(rect); return }
+        let children = Self.occupied(all, count: max(1, count ?? leafCount))
+        let shares = Array(Self.shares(weights, count: all.count).prefix(children.count))
+        let share = shares.reduce(0, +)
         let horizontal = direction == .horizontal
         let length = max(1, (horizontal ? rect.width : rect.height) - gap * CGFloat(children.count - 1))
         let minimums = children.map { child -> CGFloat in
-            let size = child.minimumSize(minimum, gap: gap)
+            let size = child.child.minimumSize(minimum, gap: gap, count: child.count)
             return horizontal ? size.width : size.height
         }
-        let sizes = Self.allocate(length, shares: Self.shares(weights, count: children.count), minimums: minimums)
+        let sizes = Self.allocate(length, shares: shares.map { $0 / share }, minimums: minimums)
         var position = horizontal ? rect.minX : rect.minY
         for (i, child) in children.enumerated() {
             let frame = horizontal
                 ? CGRect(x: position, y: rect.minY, width: sizes[i], height: rect.height)
                 : CGRect(x: rect.minX, y: position, width: rect.width, height: sizes[i])
-            child.place(in: frame, gap: gap, minimum: minimum, path: path + [i], leaf: leaf, divider: divider)
+            child.child.place(in: frame, gap: gap, minimum: minimum, count: child.count, path: path + [i], leaf: leaf, divider: divider)
             position += sizes[i]
             if i + 1 < children.count {
                 divider(ActivityTileLayout.Divider(
-                    path: path, index: i, direction: direction, length: length, minimums: (minimums[i], minimums[i + 1]),
+                    path: path, index: i, direction: direction, length: length, share: share, minimums: (minimums[i], minimums[i + 1]),
                     frame: horizontal ? CGRect(x: position, y: rect.minY, width: gap, height: rect.height)
                         : CGRect(x: rect.minX, y: position, width: rect.width, height: gap)))
                 position += gap
@@ -360,11 +378,13 @@ struct ActivityTileLayout {
         let direction: LayoutNode.Direction
         /// The split's space, without its gaps, and the two siblings' smallest sizes.
         let length: CGFloat
+        /// The part of the split's weights that fills `length`: 1 unless it has empty cards.
+        let share: Double
         let minimums: (CGFloat, CGFloat)
         let frame: CGRect
     }
 
-    /// Each card's frame, in fill order, inside the viewport's coordinates.
+    /// Each occupied card's frame, in fill order, inside the viewport's coordinates.
     let frames: [CGRect]
     /// The extent of the cards and the outer inset; taller than the viewport
     /// only when the cards would fall below their minimum height.
@@ -381,14 +401,17 @@ struct ActivityTileLayout {
         CGSize(width: max(1, card.width - 2 * inset), height: max(1, card.height - header - inset))
     }
 
-    init(viewport: CGSize, grid: ActivityGrid) {
+    /// Lays out the first `count` cards of `grid`, or all of them. Cards left empty,
+    /// such as by closing a terminal, close up so the others fill the viewport;
+    /// the grid itself keeps them for the next terminals.
+    init(viewport: CGSize, grid: ActivityGrid, count: Int? = nil) {
         self.grid = grid
         let inset = Self.outerInset
-        let needed = grid.root.minimumSize(Self.minimumCard, gap: Self.gap)
+        let needed = grid.root.minimumSize(Self.minimumCard, gap: Self.gap, count: count)
         let area = CGRect(x: inset, y: inset, width: max(1, viewport.width - 2 * inset),
                           height: max(1, viewport.height - 2 * inset, needed.height))
         var frames: [CGRect] = [], dividers: [Divider] = []
-        grid.root.place(in: area, gap: Self.gap, minimum: Self.minimumCard,
+        grid.root.place(in: area, gap: Self.gap, minimum: Self.minimumCard, count: count,
                         leaf: { frames.append($0) }, divider: { dividers.append($0) })
         self.frames = frames
         self.dividers = dividers
@@ -432,7 +455,8 @@ struct ActivityTileLayout {
         guard let node = grid.root.node(at: divider.path[...]),
               case let .split(_, children, weights) = node, children.indices.contains(divider.index + 1) else { return 0...0 }
         let shares = LayoutNode.shares(weights, count: children.count)
-        let length = Double(divider.length), i = divider.index
+        // Points per whole weight, so shares convert to and from distances.
+        let length = Double(divider.length) / divider.share, i = divider.index
         let low = Double(divider.minimums.0) / length, high = Double(divider.minimums.1) / length
         let pair = shares[i] + shares[i + 1]
         guard pair > low + high else { return 0...0 }
@@ -445,7 +469,7 @@ struct ActivityTileLayout {
               case let .split(_, children, weights) = node, children.indices.contains(divider.index + 1) else { return root }
         var shares = LayoutNode.shares(weights, count: children.count)
         let i = divider.index, pair = shares[i] + shares[i + 1]
-        shares[i] += Double(delta) / Double(divider.length)
+        shares[i] += Double(delta) / Double(divider.length) * divider.share
         shares[i + 1] = pair - shares[i]
         return root.reweighting(at: divider.path[...], to: shares)
     }
@@ -499,6 +523,8 @@ struct ActivityBoard: Codable, Identifiable, Equatable {
     /// The group's own terminal colors: an installed theme ID, `TerminalTheme.defaultScheme`,
     /// or nil to follow the current theme.
     var colorScheme: String?
+    /// The program logo (a ProgramLogos name) shown before the group's name, or nil for none.
+    var icon: String?
     /// The explicit sections in slot order, with their layouts. Empty sections
     /// and out-of-range breaks drop out.
     private var sections: [(range: Range<Int>, grid: ActivityGrid)] {
@@ -785,7 +811,8 @@ struct ActivityBoards: Codable, Equatable {
         let id = boards.contains(where: { $0.id == board.id }) ? (boards.map(\.id).max() ?? 0) + 1 : board.id
         let title = board.customTitle ?? (id == board.id ? nil : board.title)
         boards.append(ActivityBoard(id: id, grid: board.grid, slots: slots, page: board.page,
-                                    pageBreaks: board.pageBreaks, pageGrids: board.pageGrids, customTitle: title))
+                                    pageBreaks: board.pageBreaks, pageGrids: board.pageGrids, customTitle: title,
+                                    colorScheme: board.colorScheme, icon: board.icon))
         selected = id
     }
 
@@ -797,6 +824,11 @@ struct ActivityBoards: Codable, Equatable {
         let name = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, let i = boards.firstIndex(where: { $0.id == id }) else { return }
         boards[i].customTitle = name
+    }
+
+    mutating func setIcon(_ id: Int, to icon: String?) {
+        guard let i = boards.firstIndex(where: { $0.id == id }) else { return }
+        boards[i].icon = icon
     }
 
     mutating func setColorScheme(_ id: Int, to scheme: String?) {
