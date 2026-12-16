@@ -8,7 +8,7 @@ import tempfile
 support = Path(__file__).resolve().parents[1] / 'Sources/PromptSupport'
 with tempfile.TemporaryDirectory(prefix='banana completion ') as temp:
     root = Path(temp)
-    env = dict(os.environ, CLAUDE_CONFIG_DIR=str(root / 'config'),
+    env = dict({k: v for k, v in os.environ.items() if k not in ('CLAUDE_CODE_SESSION_KIND', 'CLAUDE_JOB_DIR')}, CLAUDE_CONFIG_DIR=str(root / 'config'),
                BANANA_LIMITS_BASE=str(root / 'limits-12345678-1234-1234-1234-123456789ABC'))
     fake = root / 'fake-claude'
     fake.write_text('#!/usr/bin/python3\nimport json,sys\nprint(json.dumps(sys.argv[1:]))\n')
@@ -47,7 +47,25 @@ with tempfile.TemporaryDirectory(prefix='banana completion ') as temp:
     next((root / 'completions').glob('*.json')).unlink()
     hook(json.dumps({'hook_event_name':'Stop'}))
     assert 'summary' not in json.loads(next((root / 'completions').glob('*.json')).read_text())
+    # A background session reports the terminal showing it, not the inherited one.
+    for file in (root / 'completions').glob('*.json'): file.unlink()
+    shown = '3b855340-0ee9-4643-a6cf-c507a5eefd44'
+    (root / 'config/sessions').mkdir()
+    def session(name, **fields): (root / 'config/sessions' / name).write_text(json.dumps(fields))
+    session('1.json', pid=os.getpid(), kind='bg', jobId='90a32f8a')
+    session('2.json', pid=99999999, parkedJobId='90a32f8a', tmux='banana-00000000-0000-0000-0000-000000000000:@1.%1')
+    session('3.json', pid=os.getpid(), parkedJobId='other', tmux='banana-11111111-1111-1111-1111-111111111111:@2.%2')
+    session('4.json', pid=os.getpid(), parkedJobId='90a32f8a', tmux='banana-' + shown + ':@15.%15')
+    env.update(CLAUDE_CODE_SESSION_KIND='bg', CLAUDE_JOB_DIR=str(root / 'config/jobs/90a32f8a'))
+    hook(json.dumps({'hook_event_name':'Stop'}))
+    files = list((root / 'completions').glob('*.json'))
+    assert len(files) == 1 and json.loads(files[0].read_text())['pane'] == shown
+    files[0].unlink()
+    env['CLAUDE_JOB_DIR'] = str(root / 'config/jobs/unseen')
+    hook(json.dumps({'hook_event_name':'Stop'}))
+    assert not list((root / 'completions').glob('*.json'))
+    del env['CLAUDE_CODE_SESSION_KIND'], env['CLAUDE_JOB_DIR']
     env['BANANA_COMPLETION_SOURCE'] = 'test'
     hook(json.dumps({'hook_event_name':'Stop'}))
     assert any(json.loads(f.read_text())['source'] == 'test' for f in (root / 'completions').glob('*.json'))
-print('Claude hook checks passed: existing status line, explicit settings, skipped modes, invalid events, background work, reply preview, simultaneous completions.')
+print('Claude hook checks passed: existing status line, explicit settings, skipped modes, invalid events, background work, background sessions, reply preview, simultaneous completions.')

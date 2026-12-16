@@ -576,8 +576,10 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
                                 notifications: AutomationNotifications) -> Bool {
         let id = event.pane
         guard let session = sessions.first(where: { $0.persistentID == id }) else { return false }
-        let name = URL(fileURLWithPath: session.directory).lastPathComponent
-        let title = name.isEmpty ? session.title : name
+        // The name on the terminal's tab, so the alert and the tab match.
+        let tab = workspace.tab(id: session.id)
+        let title = tab?.label ?? session.title
+        let folder = URL(fileURLWithPath: session.directory).lastPathComponent
         switch AlertDestination.current {
         case .notch:
             let boards = workspace.activityBoards.boards
@@ -585,12 +587,14 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
             let origin = CompletionOrigin(logo: event.sender.logo.flatMap(ProgramLogos.image(named:)),
                                           logoTint: event.sender == .claude ? CompletionOrigin.claudeTint
                                             : event.sender.logo == nil ? nil : .white,
+                                          project: folder == title ? nil : folder,
                                           group: group.map { boards[$0].title },
                                           branch: CompletionOrigin.branch(in: session.directory),
                                           accent: group.map { CompletionOrigin.groupAccents[$0 % CompletionOrigin.groupAccents.count] })
             notch.show(title: title, summary: event.summary, source: event.sender, terminal: event.pane, origin: origin,
-                       screen: window.screen) { [weak self] in
-                _ = self?.openTerminal(id)
+                       screen: window.screen) { [weak owner] in
+                // It may have moved to another window since.
+                owner?.openTerminal(id)
             }
         case .notificationCenter:
             notifications.postCompletion(title: title, summary: event.summary, source: event.sender, pane: id)
@@ -1370,6 +1374,13 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
         windows.first { $0.isOpen && $0.nsWindow === NSApp.mainWindow } ?? windows.last { $0.isOpen }
     }
 
+    /// Reveals a terminal in whichever window holds it now.
+    fileprivate func openTerminal(_ id: UUID) {
+        for controller in windows where controller.isOpen {
+            if controller.openTerminal(id) { break }
+        }
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         wireGaze()
         ThemeStore.shared.changed = { [weak self] in self?.applyTheme() }
@@ -1382,10 +1393,7 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
             self.ensureWorkspace().openAutomation(id)
         }
         confirmations.openTerminal = { [weak self] id in
-            guard let self else { return }
-            for controller in self.windows where controller.isOpen {
-                if controller.openTerminal(id) { break }
-            }
+            self?.openTerminal(id)
         }
         confirmations.presentQuestion = { [weak self] question in
             guard let self else { return }

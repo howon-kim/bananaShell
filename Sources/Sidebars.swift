@@ -135,10 +135,14 @@ struct TabActivity: Identifiable, Equatable {
         }
     }
 
+    /// The text the tab shows: its title, or the last folder of a title that is a path.
+    var label: String {
+        guard let path = titlePath else { return displayName }
+        return path.split(separator: "/").last.map(String.init) ?? "/"
+    }
+
     func titleLabel(selected: Bool) -> Text {
-        guard let path = titlePath else { return Text(verbatim: displayName).font(TabTypography.tabTitle(selected: selected)) }
-        let component = path.split(separator: "/").last.map(String.init) ?? "/"
-        return Text(verbatim: component).font(TabTypography.path(size: 12))
+        Text(verbatim: label).font(titlePath == nil ? TabTypography.tabTitle(selected: selected) : TabTypography.path(size: 12))
     }
     let busy: Bool
     let limits: [String]

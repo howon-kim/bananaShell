@@ -129,16 +129,18 @@ struct IslandHeader {
 }
 
 /// Where a completion came from, shown on its card: the program's logo, the
-/// terminal's group (also its accent color) and the git branch.
+/// terminal's project folder, group (also its accent color) and git branch.
 struct CompletionOrigin {
     /// A template image, drawn in `logoTint`.
     var logo: NSImage? = nil
     var logoTint: NSColor? = nil
+    /// The project folder, when the title does not already name it.
+    var project: String? = nil
     var group: String? = nil
     var branch: String? = nil
     var accent: NSColor? = nil
     var meta: String? {
-        let parts = [group, branch].compactMap { $0 }.filter { !$0.isEmpty }
+        let parts = [project, group, branch].compactMap { $0 }.filter { !$0.isEmpty }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
@@ -184,6 +186,9 @@ struct CompletionOrigin {
 // ObservableObject preserves macOS 13 support.
 @MainActor final class ClaudeCompletionNotch {
     private struct Alert {
+        /// Stays the same when a terminal's newer reply replaces its earlier one.
+        var key: UUID { terminal ?? token }
+        private let token = UUID()
         /// Set for alerts that can be withdrawn, such as automation questions.
         var id: String? = nil
         /// The terminal a completion belongs to; a newer one replaces it.
@@ -222,11 +227,16 @@ struct CompletionOrigin {
         // One entry per terminal: its latest reply replaces the earlier one.
         if let terminal { queue.removeAll { $0.terminal == terminal } }
         if let panel, let current, !current.persistent, current.screen == screen {
+            // Show the newest; dots and swipes reach the others. An open card
+            // keeps its page, so a click never lands on one that just arrived.
+            let reading = panel.presentation.isExpanded && shown.indices.contains(panel.presentation.selected)
+                ? shown[panel.presentation.selected].key : nil
             if let terminal { shown.removeAll { $0.terminal == terminal } }
             shown.append(alert)
-            if shown.count > CompletionIslandMetrics.pageLimit { shown.removeFirst() }
-            // Show the newest; dots and swipes reach the others.
-            panel.presentation.reset(count: shown.count, selected: shown.count - 1)
+            if shown.count > CompletionIslandMetrics.pageLimit,
+               let oldest = shown.firstIndex(where: { $0.key != reading }) { shown.remove(at: oldest) }
+            let selected = reading.flatMap { key in shown.firstIndex { $0.key == key } } ?? shown.count - 1
+            panel.presentation.reset(count: shown.count, selected: selected)
             layout(panel)
             restartCountdown()
             return
@@ -336,7 +346,8 @@ struct CompletionOrigin {
         let rootView = CompletionIslandView(entries: entries, geometry: geometry, presentation: panel.presentation,
             choices: alert.choices,
             activate: { [weak self, weak panel] in
-                guard let self else { return }
+                // The second click of a double-click would open the next terminal's card.
+                guard let self, NSApp.currentEvent.map({ $0.type != .leftMouseUp || $0.clickCount < 2 }) ?? true else { return }
                 if several, let panel { self.openListed(panel.presentation.selected) } else { self.dismiss(); alert.open() }
             },
             answer: { [weak self] index in self?.dismiss(); alert.answer(index) },
@@ -545,7 +556,9 @@ private enum CompletionIslandMetrics {
     static let dotLimit = 7
 
     /// The pill is as wide as the card, with a chin below the notch for the countdown.
-    static let pillChin: CGFloat = 6
+    static let pillChin: CGFloat = 8
+    /// The countdown line along the bottom of the pill.
+    static let countdownHeight: CGFloat = 4
     /// The card text's right edge; the ears' count and dots end there too.
     static let earTrailing: CGFloat = 18
     /// The card text's left edge, past the group's color strip when there is
@@ -676,8 +689,8 @@ private struct CompletionIslandView: View {
                     CompletionCountdownBar(presentation: presentation, color: accent)
                         .frame(width: g.hasNotch ? g.pill.width - 2 * M.earTrailing
                                                 : g.pill.width - 2 * max(14, M.pillRadius(height: g.pill.height)),
-                               height: 2)
-                        .offset(y: g.pill.height - 4)
+                               height: M.countdownHeight)
+                        .offset(y: g.pill.height - M.countdownHeight - 2)
                         .accessibilityHidden(true)
                 }
             }
