@@ -759,9 +759,6 @@ struct FavoriteTabs: View {
                             let showsPages = !board.isAllSingle && board.pageCount > 1
                             HStack(spacing: 0) {
                                 HStack(spacing: 6) {
-                                    if selected {
-                                        Circle().fill(sessionAccent).frame(width: 6, height: 6).accessibilityHidden(true)
-                                    }
                                     Text(verbatim: String(index + 1)).tabTypography(.position).monospacedDigit()
                                         .foregroundStyle(selected ? sessionAccent : Color.primary.opacity(0.42))
                                         .fixedSize()
