@@ -207,8 +207,10 @@ final class NavigationKeys: ObservableObject {
     private func save(_ next: [ShortcutScope: NavigationModifier]) {
         assignments = next
         storage.set(Dictionary(uniqueKeysWithValues: next.map { ($0.key.rawValue, $0.value.rawValue) }), forKey: "navigationModifiers")
-        for item in NSApp?.mainMenu?.item(withTitle: "Shell")?.submenu?.items ?? [] where item.action == NSSelectorFromString("selectTab:") {
-            item.keyEquivalentModifierMask = modifier(.terminal).flags
+        MainActor.assumeIsolated {
+            for item in MainMenu.items("selectTab:") {
+                item.keyEquivalentModifierMask = modifier(.terminal).flags
+            }
         }
     }
 }

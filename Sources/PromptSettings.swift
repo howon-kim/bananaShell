@@ -743,12 +743,13 @@ final class CreationKeys: ObservableObject {
     private func apply() {
         UserDefaults.standard.set(overrides, forKey: "creationCommandLetters")
         UserDefaults.standard.set(modifiers, forKey: "creationCommandModifiers")
-        let menu = NSApp.mainMenu?.item(withTitle: "Shell")?.submenu
-        menu?.item(withTitle: "New Window")?.keyEquivalent = windowKey
-        for action in Self.actions {
-            let item = menu?.item(withTitle: "New " + action)
-            item?.keyEquivalent = key(action)
-            item?.keyEquivalentModifierMask = modifier(action).flags
+        MainActor.assumeIsolated {
+            MainMenu.items("newWindow:").first?.keyEquivalent = windowKey
+            for action in Self.actions {
+                let item = MainMenu.creationItem(action)
+                item?.keyEquivalent = key(action)
+                item?.keyEquivalentModifierMask = modifier(action).flags
+            }
         }
     }
 }

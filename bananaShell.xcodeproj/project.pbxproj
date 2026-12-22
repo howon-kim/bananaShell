@@ -11,6 +11,7 @@
 		E6D0C58C1C1318792CBDCDA2 /* ClaudeLimits.swift in Sources */ = {isa = PBXBuildFile; fileRef = 220389154B05736101413CF5 /* ClaudeLimits.swift */; };
 		AB0911070000000000000007 /* NotchTerminal.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0911070000000000000008 /* NotchTerminal.swift */; };
 		AB0911070000000000000009 /* Updates.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB091107000000000000000A /* Updates.swift */; };
+		AB0911070000000000000017 /* MainMenu.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0911070000000000000018 /* MainMenu.swift */; };
 		AB091107000000000000000B /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = AB091107000000000000000C /* Sparkle */; };
 		DF0C60684E1746EA8B91A101 /* TerminalComposition.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF0C60684E1746EA8B91A102 /* TerminalComposition.swift */; };
 		DF0C60684E1746EA8B91A401 /* DebugSnapshots.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF0C60684E1746EA8B91A402 /* DebugSnapshots.swift */; };
@@ -72,6 +73,7 @@
 		220389154B05736101413CF5 /* ClaudeLimits.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClaudeLimits.swift; sourceTree = "<group>"; };
 		AB0911070000000000000008 /* NotchTerminal.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotchTerminal.swift; sourceTree = "<group>"; };
 		AB091107000000000000000A /* Updates.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Updates.swift; sourceTree = "<group>"; };
+		AB0911070000000000000018 /* MainMenu.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainMenu.swift; sourceTree = "<group>"; };
 		AB091107000000000000000E /* bananaShell.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = bananaShell.entitlements; sourceTree = "<group>"; };
 		DF0C60684E1746EA8B91A102 /* TerminalComposition.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalComposition.swift; sourceTree = "<group>"; };
 		DF0C60684E1746EA8B91A402 /* DebugSnapshots.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DebugSnapshots.swift; sourceTree = "<group>"; };
@@ -163,6 +165,7 @@
 				220389154B05736101413CF5 /* ClaudeLimits.swift */,
 				AB0911070000000000000008 /* NotchTerminal.swift */,
 				AB091107000000000000000A /* Updates.swift */,
+				AB0911070000000000000018 /* MainMenu.swift */,
 			);
 			path = Sources;
 			sourceTree = "<group>";
@@ -338,6 +341,7 @@
 				E6D0C58C1C1318792CBDCDA2 /* ClaudeLimits.swift in Sources */,
 				AB0911070000000000000007 /* NotchTerminal.swift in Sources */,
 				AB0911070000000000000009 /* Updates.swift in Sources */,
+				AB0911070000000000000017 /* MainMenu.swift in Sources */,
 				A9B2E723B4A6B29819DAD5D1 /* main.swift in Sources */,
 				2127A8BF4C3B6182BBF8C9C7 /* zstddeclib.c in Sources */,
 			);

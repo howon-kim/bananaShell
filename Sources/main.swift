@@ -81,8 +81,7 @@ private final class ShellWindow: NSWindow, TerminalSelectionWindow {
                let letter = event.characters(byApplyingModifiers: [])?.lowercased(),
                let action = CreationKeys.actions.first(where: {
                    CreationKeys.shared.modifier($0).flags == flags && CreationKeys.shared.key($0) == letter
-               }), let menu = NSApp.mainMenu?.item(withTitle: "Shell")?.submenu,
-               let item = menu.item(withTitle: "New " + action) {
+               }), let item = MainMenu.creationItem(action), let menu = item.menu {
                 if !event.isARepeat { menu.performActionForItem(at: menu.index(of: item)) }
                 return
             }
@@ -1757,39 +1756,6 @@ MainActor.assumeIsolated {
     let delegate = AppDelegate()
     app.delegate = delegate
     app.setActivationPolicy(.regular)
-    let menu = NSMenu()
-    for (name, items) in [
-        ("bananaShell", [("About bananaShell", "orderFrontStandardAboutPanel:", ""), ("Check for Updates…", "checkForUpdates:", ""), ("Prompt Settings…", "showPromptSettings:", ","), ("Theme Marketplace…", "showThemeMarketplace:", ""), ("Extension Marketplace…", "showExtensionMarketplace:", ""), ("Quit bananaShell", "terminate:", "q")]),
-        ("Shell", [("New Window", "newWindow:", CreationKeys.shared.windowKey), ("New Group", "newGroup:", CreationKeys.shared.key("Group")), ("New Page", "newPage:", CreationKeys.shared.key("Page")), ("New Terminal", "newTab:", CreationKeys.shared.key("Terminal")), ("Close Tab", "closeTab:", "w"), ("Notch Terminal", "toggleNotchTerminal:", "`"),
-                   ("Next Tab", "nextTab:", "}"), ("Previous Tab", "previousTab:", "{")]),
-        ("Edit", [("Copy", "copy:", "c"), ("Paste", "paste:", "v")])
-    ] {
-        let submenu = NSMenu(title: name)
-        menu.addItem(withTitle: name, action: nil, keyEquivalent: "").submenu = submenu
-        for (title, action, key) in items {
-            let item = submenu.addItem(withTitle: title, action: NSSelectorFromString(action), keyEquivalent: key)
-            if name == "Shell" || action == "showPromptSettings:" { item.target = delegate }
-            if action == "checkForUpdates:" { item.target = AppUpdates.shared }
-        }
-        if name == "Shell" {
-            submenu.addItem(.separator())
-            for (index, key) in ShellTabShortcuts.keys.enumerated() {
-                let item = submenu.addItem(withTitle: "Go to Terminal \(index + 1)",
-                                           action: #selector(AppDelegate.selectTab(_:)), keyEquivalent: key)
-                item.keyEquivalentModifierMask = NavigationKeys.shared.modifier(.terminal).flags
-                item.tag = index
-                item.target = delegate
-            }
-        }
-    }
-    if let item = menu.item(withTitle: "Shell")?.submenu?.item(withTitle: "Notch Terminal") {
-        let shortcut = NotchTerminalKey.shared.current
-        item.keyEquivalent = shortcut.menuKey
-        item.keyEquivalentModifierMask = shortcut.flags
-    }
-    for name in CreationKeys.actions {
-        menu.item(withTitle: "Shell")?.submenu?.item(withTitle: "New " + name)?.keyEquivalentModifierMask = CreationKeys.shared.modifier(name).flags
-    }
-    app.mainMenu = menu
+    MainMenu.install(in: app, target: delegate)
     app.run()
 }

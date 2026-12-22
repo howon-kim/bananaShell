@@ -495,7 +495,7 @@ private struct NotchHoverButton: View {
         }
         current = next
         UserDefaults.standard.set(["keyCode": Int(next.keyCode), "flags": next.flags.rawValue], forKey: Self.storageKey)
-        let item = NSApp?.mainMenu?.item(withTitle: "Shell")?.submenu?.item(withTitle: "Notch Terminal")
+        let item = MainMenu.items("toggleNotchTerminal:").first
         item?.keyEquivalent = next.menuKey
         item?.keyEquivalentModifierMask = next.flags
         return nil
