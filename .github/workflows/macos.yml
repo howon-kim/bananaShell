@@ -51,5 +51,10 @@ jobs:
             CODE_SIGNING_ALLOWED=NO build | tail -n 40
           test "${PIPESTATUS[0]}" -eq 0
 
+      - name: Install tmux
+        run: command -v tmux || brew install tmux
+
       - name: Run checks
+        env:
+          SWIFTTERM_PRODUCTS: build/DerivedData/Build/Products/Debug
         run: Scripts/run-checks.sh

@@ -1,4 +1,4 @@
-// Run with: swiftc -parse-as-library Sources/TabTypography.swift Sources/PublicKeyPanel.swift Tests/SSHKeyGenerationChecks.swift -o /tmp/bananaShell-key-checks && /tmp/bananaShell-key-checks
+// Run with Scripts/run-checks.sh SSHKeyGenerationChecks
 import Foundation
 
 @main
