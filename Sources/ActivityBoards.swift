@@ -293,6 +293,32 @@ struct ActivityGrid: Hashable, Codable {
     static let six = ActivityGrid(.rows, [3, 3])
     static let sixteen = ActivityGrid(.rows, [4, 4, 4, 4])
     static let presets: [ActivityGrid] = [.single, .dual, .quad, .six, .sixteen]
+
+    /// The even grid for `count` terminals: as square as it gets, wider before
+    /// taller, with any longer rows first (5 is a row of three above a row of two).
+    static func automatic(_ count: Int) -> ActivityGrid {
+        let count = min(max(1, count), maxTerminals)
+        var columns = 1
+        while columns * columns < count { columns += 1 }
+        let rows = min(maxLines, (count + columns - 1) / columns)
+        return ActivityGrid(.rows, (0..<rows).map { count / rows + ($0 < count % rows ? 1 : 0) })
+    }
+    /// An even grid that follows the number of terminals. Layouts made by
+    /// dragging terminals or dividers are not, and keep their arrangement.
+    var isAutomatic: Bool { self == Self.automatic(capacity) }
+
+    /// The layout with its largest card halved along its longer side, and the new
+    /// card's position in fill order. Every other card keeps its place and size.
+    func splittingLargest() -> (grid: ActivityGrid, index: Int) {
+        var tiles: [CGRect] = []
+        root.place(in: CGRect(x: 0, y: 0, width: 1600, height: 1000), gap: 0, minimum: .zero,
+                   leaf: { tiles.append($0) }, divider: { _ in })
+        var largest = 0
+        for i in tiles.indices where tiles[i].width * tiles[i].height > tiles[largest].width * tiles[largest].height + 1 { largest = i }
+        let direction: LayoutNode.Direction = tiles[largest].width > tiles[largest].height ? .horizontal : .vertical
+        return (ActivityGrid(root.replacingLeaf(largest, with: .split(direction, [.terminal, .terminal], nil))), largest + 1)
+    }
+
     // The values saved before layouts became flexible.
     private static let legacy: [Int: ActivityGrid] = [1: .single, 5: .dual, 2: .quad, 6: .six, 4: .sixteen]
 
@@ -592,29 +618,53 @@ struct ActivityBoard: Codable, Identifiable, Equatable {
         if let index = slots.firstIndex(of: slot), let target = pages.firstIndex(where: { $0.contains(index) }) { page = target }
     }
 
+    /// Adds a terminal to the current page, whose layout makes room for it, or to a new page.
     mutating func insert(_ slot: Int, startingPage: Bool) {
-        var breaks = pageBreaks ?? []
-        let index: Int
-        if startingPage {
-            index = slots.count
-            if index > 0 {
-                breaks.append(index)
-                padGrids(to: breaks.count)
+        var sections = pageSections
+        if !startingPage, sections.indices.contains(page), sections[page].slots.count < ActivityGrid.maxTerminals {
+            Self.add(slot, to: &sections[page])
+            setSections(sections)
+        } else {
+            if !slots.isEmpty {
+                pageBreaks = (pageBreaks ?? []) + [slots.count]
+                padGrids(to: pageBreaks?.count ?? 0)
             }
-        } else if !visibleSlots.isEmpty && visibleSlots.count < visibleGrid.capacity {
-            index = visibleSlots.endIndex
-            breaks = breaks.map { $0 >= index ? $0 + 1 : $0 }
-        } else { index = slots.count }
-        pageBreaks = breaks
-        slots.insert(slot, at: index)
+            slots.append(slot)
+        }
         reveal(slot)
+    }
+
+    /// Puts `slot` on a page, at `index` or the next free card. An even grid becomes
+    /// the one for the new count; any other layout splits a card once it is full.
+    /// A page that can hold no more keeps its layout, so its last terminal moves on.
+    private static func add(_ slot: Int, to page: inout (slots: [Int], grid: ActivityGrid), at index: Int? = nil) {
+        guard page.slots.count < ActivityGrid.maxTerminals else {
+            page.slots.insert(slot, at: index ?? 0)
+            return
+        }
+        var free = page.slots.count
+        if page.grid.isAutomatic {
+            page.grid = .automatic(page.slots.count + 1)
+        } else if page.slots.count >= page.grid.capacity {
+            (page.grid, free) = page.grid.splittingLargest()
+        }
+        page.slots.insert(slot, at: index ?? free)
+    }
+
+    /// Takes `slot` off a page. An even grid follows the new count, but never down to
+    /// the one-terminal layout, which lists terminals instead of pages.
+    private static func take(_ slot: Int, from page: inout (slots: [Int], grid: ActivityGrid)) {
+        guard let index = page.slots.firstIndex(of: slot) else { return }
+        let fits = page.slots.count <= page.grid.capacity
+        page.slots.remove(at: index)
+        if fits, page.grid.isAutomatic, page.grid != .single { page.grid = .automatic(max(2, page.slots.count)) }
     }
 
     mutating func remove(_ slot: Int) {
         guard slots.contains(slot) else { return }
         let anchor = visibleSlots.first { $0 != slot }
         var remaining = sections.map { (slots: Array(slots[$0.range]), grid: $0.grid) }
-        for i in remaining.indices { remaining[i].slots.removeAll { $0 == slot } }
+        for i in remaining.indices { Self.take(slot, from: &remaining[i]) }
         setSections(remaining)
         page = min(page, pageCount - 1)
         if let anchor { reveal(anchor) }
@@ -626,17 +676,21 @@ struct ActivityBoard: Codable, Identifiable, Equatable {
     mutating func place(_ slot: Int, on targetPage: Int, relativeTo target: Int? = nil) -> Bool {
         var sections = pageSections
         guard sections.indices.contains(targetPage) else { return false }
-        var after = false
         if let target {
-            guard target != slot, let targetIndex = sections[targetPage].slots.firstIndex(of: target) else { return false }
-            after = sections[targetPage].slots.firstIndex(of: slot).map { $0 < targetIndex } ?? false
-        } else if sections[targetPage].slots.contains(slot) { return false }
-        for i in sections.indices { sections[i].slots.removeAll { $0 == slot } }
-        if let target, let index = sections[targetPage].slots.firstIndex(of: target) {
-            sections[targetPage].slots.insert(slot, at: index + (after ? 1 : 0))
-        } else if sections[targetPage].slots.count >= sections[targetPage].grid.capacity {
-            sections[targetPage].slots.insert(slot, at: 0)
-        } else { sections[targetPage].slots.append(slot) }
+            guard target != slot, let index = sections[targetPage].slots.firstIndex(of: target) else { return false }
+            if let from = sections[targetPage].slots.firstIndex(of: slot) {
+                // Within the page the terminals only change places.
+                sections[targetPage].slots.remove(at: from)
+                sections[targetPage].slots.insert(slot, at: index)
+            } else {
+                for i in sections.indices { Self.take(slot, from: &sections[i]) }
+                Self.add(slot, to: &sections[targetPage], at: index)
+            }
+        } else {
+            guard !sections[targetPage].slots.contains(slot) else { return false }
+            for i in sections.indices { Self.take(slot, from: &sections[i]) }
+            Self.add(slot, to: &sections[targetPage])
+        }
         setSections(sections)
         reveal(slot)
         return true
@@ -722,7 +776,7 @@ struct ActivityBoard: Codable, Identifiable, Equatable {
                 sections[home].slots[a] = target
                 sections[page].slots[b] = slot
             } else {
-                sections[page].slots.insert(slot, at: b)
+                Self.add(slot, to: &sections[page], at: b)
             }
             setSections(sections)
             reveal(slot)
@@ -738,7 +792,7 @@ struct ActivityBoard: Codable, Identifiable, Equatable {
             root = rest
             leaves.remove(at: index)
         } else if let home {
-            sections[home].slots.removeAll { $0 == slot }
+            Self.take(slot, from: &sections[home])
         }
         // Empty cards would leave a blank gap beside the new arrangement.
         while let empty = leaves.lastIndex(of: nil), let rest = root.removingLeaf(empty) {
@@ -884,7 +938,7 @@ struct ActivityBoards: Codable, Equatable {
     }
 
     // Pages arrive as a separate section even when the target page has space.
-    // A smaller target grid may display that section across multiple pages.
+    // One with more terminals than the group's layout holds gets an even grid, so it stays one page.
     mutating func receive(_ slots: [Int], in id: Int, asPage: Bool, on page: Int? = nil, relativeTo target: Int? = nil) {
         guard !slots.isEmpty, let i = boards.firstIndex(where: { $0.id == id }) else { return }
         if let target, !boards[i].slots.contains(target) { return }
@@ -902,6 +956,13 @@ struct ActivityBoards: Codable, Equatable {
                 boards[i].padGrids(to: boards[i].pageBreaks?.count ?? 0)
             }
             boards[i].slots += incoming
+            if incoming.count > boards[i].grid.capacity {
+                var grids = boards[i].pageGrids ?? []
+                let section = boards[i].pageBreaks?.count ?? 0
+                while grids.count <= section { grids.append(nil) }
+                grids[section] = .automatic(incoming.count)
+                boards[i].pageGrids = grids
+            }
         } else {
             for slot in incoming { boards[i].insert(slot, startingPage: false) }
         }

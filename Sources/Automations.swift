@@ -1,5 +1,6 @@
 import Combine
 import SwiftUI
+import WebKit
 import Foundation
 
 enum ConfirmationPolicy: String, CaseIterable {
@@ -16,10 +17,12 @@ struct ScheduledJob: Identifiable {
     let minute: Int
     let hourly: Bool
     var recording: InputTape? = nil
+    var browser: BrowserTape? = nil
     var policy: ConfirmationPolicy? = nil
     var needsOutputUpgrade = false
     var schedule: String {
-        hourly ? String(format: "Hourly at :%02d", minute) : String(format: "Daily at %02d:%02d", hour, minute)
+        if browser?.isMonitor == true { return "Every " + (browser?.watchIntervalTitle ?? "") }
+        return hourly ? String(format: "Hourly at :%02d", minute) : String(format: "Daily at %02d:%02d", hour, minute)
     }
     var label: String { "local.bananaShell.job." + id.uuidString }
 }
@@ -125,11 +128,22 @@ struct JobScheduler {
                   let p = try PropertyListSerialization.propertyList(from: Data(contentsOf: url), format: nil) as? [String: Any],
                   p["Label"] as? String == label, let name = p["Comment"] as? String,
                   let arguments = p["ProgramArguments"] as? [String],
-                  let directory = p["WorkingDirectory"] as? String,
-                  let time = p["StartCalendarInterval"] as? [String: Int], let minute = time["Minute"] else { return nil }
+                  let directory = p["WorkingDirectory"] as? String else { return nil }
+            let time = p["StartCalendarInterval"] as? [String: Int]
             let args = commandArguments(arguments)
+            if BrowserAutomation.isBrowser(p) {
+                let command = BrowserAutomation.command(in: p) ?? ""
+                let loaded = try? BrowserAutomation.loadTape(home: home, label: label)
+                let start = loaded?.startURL ?? BrowserAutomation.acceptedURL(command) ?? URL(string: "https://invalid.local")!
+                let monitor = loaded?.isMonitor == true
+                guard monitor || time?["Minute"] != nil else { return nil }
+                var job = ScheduledJob(id: id, name: name, command: loaded?.startURL.absoluteString ?? command, directory: directory, hour: time?["Hour"] ?? 0, minute: time?["Minute"] ?? 0, hourly: !monitor && time?["Hour"] == nil)
+                job.browser = loaded ?? BrowserTape(startURL: start)
+                return job
+            }
+            guard let minute = time?["Minute"] else { return nil }
             guard args.count == 3 || (args.count == 2 && args.first == "/usr/bin/expect") else { return nil }
-            var job = ScheduledJob(id: id, name: name, command: args.count == 3 ? args[2] : (p["bananaShellCommand"] as? String ?? "Terminal recording"), directory: directory, hour: time["Hour"] ?? 0, minute: minute, hourly: time["Hour"] == nil, needsOutputUpgrade: args == arguments)
+            var job = ScheduledJob(id: id, name: name, command: args.count == 3 ? args[2] : (p["bananaShellCommand"] as? String ?? "Terminal recording"), directory: directory, hour: time?["Hour"] ?? 0, minute: minute, hourly: time?["Hour"] == nil, needsOutputUpgrade: args == arguments)
             if p["bananaShellConfirmation"] as? Bool == true {
                 let replay = replayURL(job)
                 if args == ["/usr/bin/expect", replay.path], let old = try? String(contentsOf: replay, encoding: .utf8) {
@@ -217,22 +231,39 @@ struct JobScheduler {
         try fm.createDirectory(at: logFolder, withIntermediateDirectories: true)
         let log = logURL(job).path
         let replay = replayURL(job)
+        let browserFile = BrowserAutomation.tapeURL(home: home, label: job.label)
         var arguments = ["/bin/zsh", "-lc", job.command]
-        if let tape = job.recording {
+        var browserBytes: Data?
+        if let tape = job.browser {
+            browserBytes = try validatedBrowser(tape)
+            try fm.createDirectory(at: browserFile.deletingLastPathComponent(), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            arguments = BrowserAutomation.launchCommand(label: job.label)
+        } else if let tape = job.recording {
             guard !tape.commands.isEmpty, fm.isExecutableFile(atPath: "/usr/bin/expect") else { throw Self.launchError("No recorded commands or the expect executable is unavailable.") }
             try fm.createDirectory(at: replay.deletingLastPathComponent(), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
             arguments = ["/usr/bin/expect", replay.path]
         }
         var plist: [String: Any] = ["Label": job.label, "Comment": job.name,
             "ProgramArguments": launchArguments(arguments, for: job), "WorkingDirectory": job.directory,
-            "StartCalendarInterval": job.hourly ? ["Minute": job.minute] : ["Hour": job.hour, "Minute": job.minute],
             "StandardOutPath": log, "StandardErrorPath": log]
-        if let tape = job.recording { plist["bananaShellCommand"] = tape.summary; plist["bananaShellConfirmation"] = true }
+        if job.browser?.isMonitor == true {
+            plist["RunAtLoad"] = true
+        } else {
+            plist["StartCalendarInterval"] = job.hourly ? ["Minute": job.minute] : ["Hour": job.hour, "Minute": job.minute]
+        }
+        if let tape = job.browser {
+            plist["bananaShellKind"] = BrowserAutomation.kindValue
+            plist["bananaShellCommand"] = tape.startURL.absoluteString
+        } else if let tape = job.recording { plist["bananaShellCommand"] = tape.summary; plist["bananaShellConfirmation"] = true }
         let url = file(job)
         let data = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
         try data.write(to: url, options: .withoutOverwriting)
         do {
             try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+            if let browserBytes {
+                try browserBytes.write(to: browserFile, options: .withoutOverwriting)
+                try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: browserFile.path)
+            }
             if let tape = job.recording {
                 try setPolicy(job.policy ?? .ask, for: job)
                 try Data(tape.script(jobName: job.name).utf8).write(to: replay, options: .withoutOverwriting)
@@ -241,9 +272,20 @@ struct JobScheduler {
             try control(["bootstrap", domain, url.path])
         } catch {
             if job.recording != nil { try? fm.removeItem(at: replay); try? fm.removeItem(at: policyURL(job)) }
+            if browserBytes != nil { try? fm.removeItem(at: browserFile) }
             try fm.removeItem(at: url)
             throw error
         }
+    }
+
+    private func validatedBrowser(_ tape: BrowserTape) throws -> Data {
+        guard BrowserAutomation.acceptedURL(tape.startURL.absoluteString) != nil else {
+            throw Self.launchError("Enter an http or https address.")
+        }
+        guard tape.steps.count <= BrowserTape.stepLimit else { throw Self.launchError("Recording limit reached.") }
+        let data = try tape.encoded()
+        guard data.count <= BrowserTape.byteLimit else { throw Self.launchError("Recording limit reached.") }
+        return data
     }
     // Replace the registered definition in place so its ID, output and replay history survive edits.
     func update(_ job: ScheduledJob) throws {
@@ -256,18 +298,33 @@ struct JobScheduler {
               plist["Label"] as? String == job.label else { throw Self.launchError("Invalid automation definition.") }
         plist["Comment"] = job.name
         plist["WorkingDirectory"] = job.directory
-        plist["StartCalendarInterval"] = job.hourly ? ["Minute": job.minute] : ["Hour": job.hour, "Minute": job.minute]
-        var changes: [(URL, Data)] = []
-        if let tape = job.recording {
-            guard !tape.commands.isEmpty, job.policy != nil else { throw Self.launchError("Record a command first.") }
-            changes.append((replayURL(job), Data(tape.script(jobName: job.name).utf8)))
-            plist["bananaShellCommand"] = tape.summary
+        if job.browser?.isMonitor == true {
+            plist.removeValue(forKey: "StartCalendarInterval")
+            plist["RunAtLoad"] = true
+        } else {
+            plist.removeValue(forKey: "RunAtLoad")
+            plist["StartCalendarInterval"] = job.hourly ? ["Minute": job.minute] : ["Hour": job.hour, "Minute": job.minute]
         }
-        guard let arguments = plist["ProgramArguments"] as? [String] else { throw Self.launchError("Invalid automation command.") }
-        var command = commandArguments(arguments)
-        if command.count == 3 { command[2] = job.command }
-        plist["ProgramArguments"] = launchArguments(command, for: job)
-        if let policy = job.policy { changes.append((policyURL(job), Data(policy.rawValue.utf8))) }
+        var changes: [(URL, Data)] = []
+        if let tape = job.browser {
+            changes.append((BrowserAutomation.tapeURL(home: home, label: job.label), try validatedBrowser(tape)))
+            BrowserAutomation.removeSnapshot(home: home, label: job.label)
+            plist["bananaShellKind"] = BrowserAutomation.kindValue
+            plist["bananaShellCommand"] = tape.startURL.absoluteString
+            plist.removeValue(forKey: "bananaShellConfirmation")
+            plist["ProgramArguments"] = launchArguments(BrowserAutomation.launchCommand(label: job.label), for: job)
+        } else {
+            if let tape = job.recording {
+                guard !tape.commands.isEmpty, job.policy != nil else { throw Self.launchError("Record a command first.") }
+                changes.append((replayURL(job), Data(tape.script(jobName: job.name).utf8)))
+                plist["bananaShellCommand"] = tape.summary
+            }
+            guard let arguments = plist["ProgramArguments"] as? [String] else { throw Self.launchError("Invalid automation command.") }
+            var command = commandArguments(arguments)
+            if command.count == 3 { command[2] = job.command }
+            plist["ProgramArguments"] = launchArguments(command, for: job)
+            if let policy = job.policy { changes.append((policyURL(job), Data(policy.rawValue.utf8))) }
+        }
         changes.append((url, try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)))
         try replaceFiles(changes, for: job, registered: true)
     }
@@ -319,9 +376,43 @@ struct JobScheduler {
 
     func runNow(_ job: ScheduledJob) throws {
         if job.needsOutputUpgrade, try !upgradeOutput(for: [job]) { return }
-        try control(["kickstart", domain + "/" + job.label])
+        let present = BrowserAutomation.presentURL(home: home, label: job.label)
+        if job.browser != nil {
+            try FileManager.default.createDirectory(at: present.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data().write(to: present, options: .atomic)
+        }
+        do { try control(["kickstart", domain + "/" + job.label]) }
+        catch {
+            if job.browser != nil { try? FileManager.default.removeItem(at: present) }
+            throw error
+        }
     }
+    func adoptBrowserLaunchers() {
+        guard let jobs = try? jobs() else { return }
+        for job in jobs where job.browser != nil {
+            let url = file(job)
+            guard var plist = try? PropertyListSerialization.propertyList(from: Data(contentsOf: url), format: nil) as? [String: Any],
+                  let arguments = plist["ProgramArguments"] as? [String] else { continue }
+            let command = commandArguments(arguments)
+            guard command != BrowserAutomation.launchCommand(label: job.label) else { continue }
+            plist["ProgramArguments"] = launchArguments(BrowserAutomation.launchCommand(label: job.label), for: job)
+            if job.browser?.isMonitor == true {
+                plist.removeValue(forKey: "StartCalendarInterval")
+                plist["RunAtLoad"] = true
+            }
+            guard let data = try? PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0) else { continue }
+            try? data.write(to: url, options: .atomic)
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+            try? control(["bootout", domain + "/" + job.label])
+            try? control(["bootstrap", domain, url.path])
+        }
+    }
+
     func stopCurrentRun(_ job: ScheduledJob) throws {
+        if job.browser != nil {
+            let label = job.label
+            MainActor.assumeIsolated { BrowserRunHost.shared.stop(label) }
+        }
         try control(["kill", "SIGTERM", domain + "/" + job.label])
     }
 
@@ -347,12 +438,26 @@ struct JobScheduler {
         return registrations
     }
     func remove(_ job: ScheduledJob) throws {
+        if job.browser != nil {
+            let label = job.label
+            let id = job.id
+            MainActor.assumeIsolated { BrowserRunHost.shared.stop(label, removeStore: id) }
+        }
         do { try control(["bootout", domain + "/" + job.label]) }
         catch let error as NSError where error.domain == "bananaShell.scheduler" && error.code == 3 { /* already unloaded */ }
         let replay = replayURL(job)
         if FileManager.default.fileExists(atPath: replay.path) { try FileManager.default.removeItem(at: replay) }
         if FileManager.default.fileExists(atPath: policyURL(job).path) { try FileManager.default.removeItem(at: policyURL(job)) }
         if FileManager.default.fileExists(atPath: terminalSizeURL(job).path) { try FileManager.default.removeItem(at: terminalSizeURL(job)) }
+        let browserFile = BrowserAutomation.tapeURL(home: home, label: job.label)
+        if FileManager.default.fileExists(atPath: browserFile.path) { try FileManager.default.removeItem(at: browserFile) }
+        BrowserAutomation.removeSnapshot(home: home, label: job.label)
+        let present = BrowserAutomation.presentURL(home: home, label: job.label)
+        if FileManager.default.fileExists(atPath: present.path) { try FileManager.default.removeItem(at: present) }
+        let pending = BrowserAutomation.pendingURL(home: home, label: job.label)
+        if FileManager.default.fileExists(atPath: pending.path) { try FileManager.default.removeItem(at: pending) }
+        let request = BrowserAutomation.runRequestURL(home: home, label: job.label)
+        if FileManager.default.fileExists(atPath: request.path) { try FileManager.default.removeItem(at: request) }
         try FileManager.default.removeItem(at: file(job))
     }
 }
@@ -372,7 +477,7 @@ struct JobScheduler {
                     guard let jobs = try? JobScheduler().jobs(), !jobs.isEmpty,
                           let labels = try? JobScheduler.runningLabels() else { return 0 }
                     return jobs.filter { labels.contains($0.label) }.count
-                }.value
+                }.value + BrowserMonitorHost.shared.monitors.filter(\.watching).count
                 if let self, self.running != count { self.running = count }
                 do { try await Task.sleep(nanoseconds: 2_000_000_000) } catch { break }
             }
@@ -399,14 +504,34 @@ struct AutomationPanel: View {
     @State private var showingDetail = false
     @State private var copied: String?
     @State private var adding = false
+    @State private var addingKind = NewAutomationKind.shell
     @State private var editing: ScheduledJob?
     @State private var removal: ScheduledJob?
     @State private var error: String?
+    @State private var browserTick = 0
+    @ObservedObject private var monitorHost = BrowserMonitorHost.shared
+    @State private var monitorID: UUID?
+
+    /// The open monitor shown instead of a saved automation.
+    private var monitor: BrowserMonitor? { adding ? nil : monitorHost.monitors.first { $0.id == monitorID } }
+
+    private func showMonitor(_ id: UUID) {
+        monitorID = id
+        adding = false
+        showingDetail = true
+    }
+
+    private func closeMonitor(_ monitor: BrowserMonitor) {
+        monitorHost.close(monitor)
+        if monitorID == monitor.id { monitorID = nil; showingDetail = false }
+    }
 
     private var matches: [ScheduledJob] {
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
         return term.isEmpty ? jobs : jobs.filter { job in
-            [job.name, job.command, job.directory, job.schedule].contains { $0.localizedCaseInsensitiveContains(term) }
+            let steps = job.browser?.steps.map(\.summary).joined(separator: " ") ?? ""
+            let watch = job.browser?.watches.map(\.label).joined(separator: " ") ?? ""
+            return [job.name, job.command, job.directory, job.schedule, steps, watch].contains { $0.localizedCaseInsensitiveContains(term) }
         }
     }
     private var current: ScheduledJob? { matches.first(where: { $0.id == selection }) ?? matches.first }
@@ -414,33 +539,68 @@ struct AutomationPanel: View {
     var body: some View {
         GeometryReader { geo in
             let narrow = geo.size.width < 690
+            let empty = jobs.isEmpty && monitorHost.monitors.isEmpty
+            let showList = !empty && (adding || !narrow || !showingDetail)
+            let showDetail = adding || (!empty && (!narrow || showingDetail))
+            let inset = !showDetail
             VStack(alignment: .leading, spacing: 14) {
                 HStack {
                     PageTitle(title: "Automations", subtitle: "Scheduled commands · Local time")
                     Spacer()
-                    Button { adding = true } label: { Label("Add Automation", systemImage: "plus") }
-                        .fixedSize()
-                }.padding(.trailing, jobs.isEmpty || (narrow && !showingDetail) ? 0 : 20)
+                    Menu {
+                        Button("Shell", systemImage: "terminal") { addingKind = .shell; adding = true; showingDetail = true }
+                        Button("Browser", systemImage: "globe") { addingKind = .browser; adding = true; showingDetail = true }
+                        Button("Monitor", systemImage: "eye") { showMonitor(monitorHost.add().id) }
+                    } label: {
+                        Label("Add Automation", systemImage: "plus")
+                    }
+                    .fixedSize()
+                }.padding(.trailing, inset ? 0 : 20)
                 if let error { Text(error).font(.callout).foregroundStyle(.orange).textSelection(.enabled).padding(.trailing, 20) }
-                if jobs.isEmpty {
-                    emptyState("No automations yet", message: "Choose Add Automation to record and schedule commands.", icon: "clock.arrow.circlepath")
+                if empty && !adding {
+                    emptyState("No automations yet", message: "Choose Add Automation to record a shell, a browser path, or a monitor.", icon: "clock.arrow.circlepath")
                 } else {
                     HStack(alignment: .top, spacing: 16) {
-                        if !narrow || !showingDetail {
+                        if showList {
                             VStack(alignment: .leading, spacing: 14) {
-                                TextField("Search by name, command, or folder", text: $query)
+                                TextField("Search by name, command, address, or folder", text: $query)
                                     .textFieldStyle(.roundedBorder)
                                     .accessibilityLabel("Search automations")
                                 ScrollView {
                                     VStack(spacing: 4) {
+                                        ForEach(monitorHost.monitors) { item in
+                                            MonitorRow(monitor: item, selected: monitor === item, select: { showMonitor(item.id) },
+                                                       close: { closeMonitor(item) })
+                                        }
                                         ForEach(matches) { job in sidebarRow(job) }
-                                        if matches.isEmpty { Text("No matching automations").foregroundStyle(.secondary) }
+                                        if matches.isEmpty && !jobs.isEmpty { Text("No matching automations").foregroundStyle(.secondary) }
                                     }
                                 }
-                            }.frame(maxWidth: narrow ? .infinity : 260)
+                            }.frame(maxWidth: narrow && !adding ? .infinity : 260)
                         }
-                        if !narrow { Divider() }
-                        if !narrow || showingDetail {
+                        if showList && showDetail { Divider() }
+                        if adding {
+                            JobEditor(browser: addingKind != .shell, inline: true, cancel: { adding = false }) { job in
+                                try scheduler.add(job)
+                                selection = job.id
+                                query = ""
+                                showingDetail = true
+                                adding = false
+                                reload()
+                            }
+                            .id(addingKind)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .padding(.trailing, 20)
+                        } else if showDetail, let monitor {
+                            VStack(alignment: .leading, spacing: 10) {
+                                if narrow { Button("‹  All Automations") { showingDetail = false } }
+                                BrowserMonitorView(monitor: monitor) { closeMonitor(monitor) }.id(monitor.id)
+                            }
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .padding(.trailing, 20)
+                        } else if showDetail, jobs.isEmpty {
+                            emptyState("No monitor selected", message: "Choose a monitor from the list.", icon: "eye")
+                        } else if showDetail {
                             ScrollView {
                                 VStack(alignment: .leading, spacing: 16) {
                                     if narrow { Button("‹  All Automations") { showingDetail = false } }
@@ -456,7 +616,7 @@ struct AutomationPanel: View {
                     }
                 }
             }.padding([.leading, .vertical], 20)
-             .padding(.trailing, jobs.isEmpty || (narrow && !showingDetail) ? 20 : 0)
+             .padding(.trailing, inset ? 20 : 0)
         }.onAppear { reload() }
         .task {
             let readLabels = runningLabels
@@ -469,12 +629,14 @@ struct AutomationPanel: View {
                         let fileID = try scheduler.outputFileID(job)
                         let replaced = fileID != outputFiles[key]
                         let started = labels.contains(key) && !running.contains(key)
-                        if selection == nil && (started || (replaced && fileID != nil)) {
+                        if selection == nil && monitor == nil && (started || (replaced && fileID != nil)) {
                             selection = job.id
                             showingDetail = true
                         }
                         if replaced { outputFiles[key] = fileID }
                     }
+                    BrowserRunHost.shared.poll()
+                    browserTick += 1
                     if labels != running { running = labels }
                     let requests = Set(jobs.filter { labels.contains($0.label) && scheduler.pendingQuestion($0) != nil }.map(\.label))
                     if requests != waiting { waiting = requests }
@@ -485,6 +647,8 @@ struct AutomationPanel: View {
         .onReceive(openRequest.compactMap { $0 }) { id in
             // CurrentValueSubject retains a click delivered before this view mounts.
             openRequest.send(nil)
+            if monitorHost.monitors.contains(where: { $0.id == id }) { return showMonitor(id) }
+            monitorID = nil
             do {
                 jobs = try scheduler.jobs()
                 guard jobs.contains(where: { $0.id == id }) else {
@@ -494,19 +658,12 @@ struct AutomationPanel: View {
                 query = ""
                 selection = id
                 showingDetail = true
+                adding = false
                 error = nil
             } catch { self.error = error.localizedDescription }
         }
-        .sheet(isPresented: $adding) { JobEditor { job in
-            try scheduler.add(job)
-            selection = job.id
-            query = ""
-            showingDetail = true
-            adding = false
-            reload()
-        } }
         .sheet(item: $editing) { existing in
-            JobEditor(existing: existing) { job in
+            JobEditor(existing: existing, browser: existing.browser != nil, monitor: existing.browser?.isMonitor == true, replaceLocked: running.contains(existing.label)) { job in
                 guard !(try runningLabels()).contains(job.label) else {
                     throw NSError(domain: "bananaShell.scheduler", code: 1, userInfo: [NSLocalizedDescriptionKey: "Stop the current run before saving changes."])
                 }
@@ -525,7 +682,12 @@ struct AutomationPanel: View {
 
     private func sidebarRow(_ job: ScheduledJob) -> some View {
         let active = running.contains(job.label)
-        return LibraryRow(selected: current?.id == job.id, select: { selection = job.id; showingDetail = true }) {
+        return LibraryRow(selected: !adding && monitor == nil && current?.id == job.id, select: {
+            selection = job.id
+            monitorID = nil
+            showingDetail = true
+            adding = false
+        }) {
             HStack {
                 mark(job, size: 34)
                 VStack(alignment: .leading, spacing: 3) {
@@ -553,7 +715,7 @@ struct AutomationPanel: View {
 
     private func mark(_ job: ScheduledJob, size: CGFloat) -> some View {
         let ink: Color = waiting.contains(job.label) ? .orange : running.contains(job.label) ? .green : .accentColor
-        return Image(systemName: waiting.contains(job.label) ? "bubble.left" : "clock.arrow.circlepath")
+        return Image(systemName: waiting.contains(job.label) ? "bubble.left" : (job.browser == nil ? "clock.arrow.circlepath" : (job.browser?.isMonitor == true ? "eye" : "globe")))
             .font(.system(size: size * 0.45, weight: .medium)).foregroundStyle(ink)
             .frame(width: size, height: size)
             .background(ink.opacity(0.12), in: RoundedRectangle(cornerRadius: SurfaceRadius.tile)).accessibilityHidden(true)
@@ -577,18 +739,33 @@ struct AutomationPanel: View {
         }
         Divider()
         if active || outputFiles[job.label] != nil {
-            AutomationRun(job: job, active: active, scheduler: scheduler, terminalHeight: terminalHeight)
+            AutomationRun(job: job, active: active, scheduler: scheduler, terminalHeight: terminalHeight, browserTick: browserTick)
                 .id("\(job.id):\(outputFiles[job.label] ?? 0)")
         } else {
-            emptyState("Ready to run", message: "The live terminal appears here when this automation starts.", icon: "terminal")
+            emptyState(job.browser == nil ? "Ready to run" : "Ready to open",
+                       message: job.browser == nil ? "The live terminal appears here when this automation starts." : (job.browser?.isMonitor == true ? "The browser window opens and keeps checking when this monitor starts." : "The browser window opens when this automation starts."),
+                       icon: job.browser == nil ? "terminal" : (job.browser?.isMonitor == true ? "eye" : "globe"))
                 .frame(height: terminalHeight)
                 .background(Color(nsColor: .controlBackgroundColor).opacity(0.45), in: RoundedRectangle(cornerRadius: 8))
         }
         Divider()
         VStack(alignment: .leading, spacing: 24) {
-            copyField("Command", job.command, icon: "terminal")
-            copyField("Working directory", (job.directory as NSString).abbreviatingWithTildeInPath, icon: "folder")
-            if let policy = job.policy {
+            if let tape = job.browser {
+                copyField("Address", tape.startURL.absoluteString, icon: "globe")
+                if !tape.isMonitor || !tape.steps.isEmpty {
+                    Text("\(tape.steps.count) recorded steps").font(.callout).foregroundStyle(.secondary)
+                }
+                if tape.isMonitor {
+                    Text("Checks every " + tape.watchIntervalTitle).font(.callout).foregroundStyle(.secondary)
+                    ForEach(tape.watches.indices, id: \.self) { index in
+                        Text(verbatim: tape.watches[index].label).font(.callout).foregroundStyle(.secondary)
+                    }
+                }
+            } else {
+                copyField("Command", job.command, icon: "terminal")
+                copyField("Working directory", (job.directory as NSString).abbreviatingWithTildeInPath, icon: "folder")
+            }
+            if job.browser == nil, let policy = job.policy {
                 VStack(alignment: .leading, spacing: 10) {
                     Text("Confirmation").settingsSectionTitle()
                     HStack(spacing: 8) {
@@ -646,6 +823,7 @@ struct AutomationPanel: View {
                 outputFiles[job.label] = try scheduler.outputFileID(job)
             }
             selection = job.id
+            monitorID = nil
             query = ""
             showingDetail = true
             running = try runningLabels()
@@ -662,23 +840,75 @@ struct AutomationPanel: View {
     }
 }
 
+private struct MonitorRow: View {
+    @ObservedObject var monitor: BrowserMonitor
+    let selected: Bool
+    let select: () -> Void
+    let close: () -> Void
+
+    var body: some View {
+        LibraryRow(selected: selected, select: select) {
+            HStack {
+                let ink: Color = monitor.watching ? .green : .accentColor
+                Image(systemName: "eye").font(.system(size: 15, weight: .medium)).foregroundStyle(ink)
+                    .frame(width: 34, height: 34)
+                    .background(ink.opacity(0.12), in: RoundedRectangle(cornerRadius: SurfaceRadius.tile)).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(verbatim: monitor.title).lineLimit(1)
+                    Text(monitor.watching ? "Watching \(monitor.components.count)" : "Not started")
+                        .font(.caption2.monospaced()).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Spacer(minLength: 0)
+            }.help(monitor.title)
+        } action: {
+            if monitor.watching {
+                PanelActionButton(symbol: "stop.fill", title: "Stop " + monitor.title, highlighted: true) { BrowserMonitorHost.shared.stop(monitor) }
+            } else {
+                PanelActionButton(symbol: "xmark", title: "Close " + monitor.title, action: close)
+            }
+        }
+        .contextMenu { Button("Close Monitor", action: close) }
+    }
+}
+
+private enum NewAutomationKind: String {
+    case shell, browser
+}
+
 private struct JobEditor: View {
     @Environment(\.dismiss) var dismiss
     @State private var name = ""
     @State private var policy: ConfirmationPolicy = .ask
     @StateObject private var recorder = RecordingSession()
+    @StateObject private var browserSession: BrowserRecordingSession
     @State private var hourly = false
     @State private var hour: String
     @State private var minute: String
     @State private var error: String?
+    @State private var choosing: Bool
+    @State private var browserLive: Bool
+    @State private var saved = false
     let existing: ScheduledJob?
+    let replaceLocked: Bool
+    let inline: Bool
+    let monitor: Bool
+    let cancel: () -> Void
+    let jobID: UUID
     let save: (ScheduledJob) throws -> Void
     @State private var recording: Bool
     @State private var directory: String
     @State private var command: String
+    @State private var watchSeconds: String
+    @State private var watchSecondsMax: String
 
-    init(existing: ScheduledJob? = nil, save: @escaping (ScheduledJob) throws -> Void) {
+    init(existing: ScheduledJob? = nil, browser: Bool = false, monitor: Bool = false, replaceLocked: Bool = false, inline: Bool = false, cancel: @escaping () -> Void = {}, save: @escaping (ScheduledJob) throws -> Void) {
+        let id = existing?.id ?? UUID()
         self.existing = existing
+        self.replaceLocked = replaceLocked
+        self.inline = inline
+        self.monitor = monitor
+        self.cancel = cancel
+        self.jobID = id
         self.save = save
         _name = State(initialValue: existing?.name ?? "")
         _policy = State(initialValue: existing?.policy ?? .ask)
@@ -687,61 +917,164 @@ private struct JobEditor: View {
         _hourly = State(initialValue: existing?.hourly ?? false)
         _directory = State(initialValue: existing?.directory ?? "")
         _command = State(initialValue: existing?.command ?? "")
-        _recording = State(initialValue: existing == nil)
+        _watchSeconds = State(initialValue: String(existing?.browser?.watchSeconds ?? 5))
+        _watchSecondsMax = State(initialValue: String(existing?.browser?.watchSecondsMax ?? 10))
+        _recording = State(initialValue: existing == nil && !browser)
+        _choosing = State(initialValue: false)
+        _browserLive = State(initialValue: existing == nil && browser)
+        let session = BrowserRecordingSession(storeID: id)
+        session.monitors = monitor
+        _browserSession = StateObject(wrappedValue: session)
+    }
+
+    private var browserJob: Bool { existing?.browser != nil || browserLive || browserSession.finished }
+
+    private var shownTape: BrowserTape? {
+        if browserSession.finished { return browserSession.tape }
+        if !browserLive { return existing?.browser }
+        return nil
+    }
+
+    private var shownWatches: [BrowserWatch] {
+        if browserLive || browserSession.finished { return browserSession.watches }
+        return existing?.browser?.watches ?? []
+    }
+
+    /// The shortest and longest wait typed in, or nil while they make no range.
+    private var watchRange: ClosedRange<Int>? {
+        guard let shortest = Int(watchSeconds), let longest = Int(watchSecondsMax),
+              shortest >= 1, longest <= 3600, shortest <= longest else { return nil }
+        return shortest...longest
+    }
+
+    private var watchRangeFields: some View {
+        HStack(spacing: 8) {
+            TextField("5", text: $watchSeconds).frame(width: 56).accessibilityLabel("Shortest wait in seconds")
+            Text("to")
+            TextField("10", text: $watchSecondsMax).frame(width: 56).accessibilityLabel("Longest wait in seconds")
+            Text("seconds")
+        }
     }
 
     private var canSave: Bool {
-        (hourly || ScheduleNumber.parse(hour, in: 0...23) != nil) && ScheduleNumber.parse(minute, in: 0...59) != nil &&
-        !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
-        (recording ? recorder.finished && recorder.count > 0 && recorder.error == nil
-                   : !command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        let schedule = monitor || ((hourly || ScheduleNumber.parse(hour, in: 0...23) != nil) && ScheduleNumber.parse(minute, in: 0...59) != nil)
+        let interval = !monitor || watchRange != nil
+        let named = !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        guard schedule && interval && named && !choosing else { return false }
+        if browserJob {
+            if monitor && shownWatches.isEmpty { return false }
+            if browserSession.finished { return browserSession.tape != nil }
+            return existing?.browser != nil && !browserLive
+        }
+        return recording ? recorder.finished && recorder.count > 0 && recorder.error == nil
+            : !command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    var body: some View {
-        EditorSheet(icon: "clock.arrow.circlepath",
-                    title: existing == nil ? "Add Automation" : "Edit Automation",
-                    subtitle: "Choose what runs on this Mac and when.",
-                    message: recorder.error ?? error) {
-            if recording && !recorder.finished {
-                editorSection("01", "Record commands") { liveRecording }
-            } else {
-                HStack(alignment: .top, spacing: 14) {
-                    VStack(spacing: 12) {
-                        editorSection("01", "Details") {
-                            editorField("Name") { TextField("Automation name", text: $name) }
-                        }
-                        editorSection("02", "Schedule") { scheduleFields }
-                    }.frame(width: 268)
-                    VStack(spacing: 12) {
-                        editorSection("03", recording || existing?.policy != nil ? "Recording" : "Command") {
-                            commandFields
-                        }
-                        if recording || existing?.policy != nil {
-                            editorSection("04", "Confirmation prompts") {
-                                HStack(spacing: 8) {
-                                    ForEach(ConfirmationPolicy.allCases, id: \.self) { option in
-                                        EditorChoice(policy: option, selected: policy == option) { policy = option }
-                                    }
-                                }
+    private var editorMessage: String? { browserSession.error ?? recorder.error ?? error }
+
+    @ViewBuilder private var editorBody: some View {
+        if recording && !recorder.finished {
+            liveRecording
+        } else if browserLive && !browserSession.finished {
+            if monitor { liveMonitor } else { liveBrowser }
+        } else if inline {
+            ScrollView { reviewForm.padding(.vertical, 4) }
+        } else {
+            reviewForm
+        }
+    }
+
+    private var reviewForm: some View {
+        HStack(alignment: .top, spacing: 14) {
+            VStack(spacing: 12) {
+                editorSection("01", "Details") {
+                    editorField("Name") { TextField("Automation name", text: $name) }
+                }
+                editorSection("02", monitor ? "Refresh" : "Schedule") { scheduleFields }
+            }.frame(width: 268)
+            VStack(spacing: 12) {
+                editorSection("03", monitor ? "Page" : (browserJob || recording || existing?.policy != nil ? "Recording" : "Command")) {
+                    commandFields
+                }
+                if !browserJob && (recording || existing?.policy != nil) {
+                    editorSection("04", "Confirmation prompts") {
+                        HStack(spacing: 8) {
+                            ForEach(ConfirmationPolicy.allCases, id: \.self) { option in
+                                EditorChoice(policy: option, selected: policy == option) { policy = option }
                             }
                         }
                     }
                 }
+                if monitor {
+                    editorSection("04", "Components") { browserOptions }
+                }
             }
-        } actions: {
+        }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var editorActions: some View {
+        Group {
             Spacer()
-            Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+            Button("Cancel") { if inline { cancel() } else { dismiss() } }.keyboardShortcut(.cancelAction)
             Button(existing == nil ? "Save and Schedule" : "Save changes", action: submit)
                 .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction).disabled(!canSave)
+        }
+    }
+
+    var body: some View {
+        Group {
+            if inline {
+                VStack(alignment: .leading, spacing: 12) {
+                    if let editorMessage, !editorMessage.isEmpty {
+                        HStack(alignment: .top, spacing: 9) {
+                            Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.red).accessibilityHidden(true)
+                            Text(editorMessage).font(.callout).fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 0)
+                        }.padding(12).frame(maxWidth: .infinity, alignment: .leading)
+                         .background(Color.red.opacity(0.09), in: RoundedRectangle(cornerRadius: 8))
+                    }
+                    editorBody.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    HStack(spacing: 10) { editorActions }
+                }
+            } else {
+                EditorSheet(icon: browserJob ? "globe" : "clock.arrow.circlepath",
+                            title: existing == nil ? "Add Automation" : "Edit Automation",
+                            subtitle: "Choose what runs on this Mac and when.",
+                            message: editorMessage) {
+                    editorBody
+                } actions: {
+                    editorActions
+                }
+            }
         }
         .onChange(of: recorder.finished) { finished in
             if finished && name.isEmpty { name = recorder.tape.suggestedName }
         }
-        .onDisappear { recorder.stop() }
+        .onChange(of: browserSession.finished) { finished in
+            if finished && name.isEmpty { name = browserSession.tape?.suggestedName ?? "" }
+        }
+        .onChange(of: browserLive) { live in
+            if live { browserSession.clearWatch() }
+        }
+        .onDisappear {
+            recorder.stop()
+            browserSession.stop()
+            if !saved && existing == nil && browserSession.createdWebView {
+                let id = jobID
+                DispatchQueue.main.async { BrowserAutomation.removeDataStore(for: id) }
+            }
+        }
     }
 
     private var scheduleFields: some View {
         VStack(alignment: .leading, spacing: 12) {
+            if monitor {
+                editorField("Random wait between refreshes") {
+                    watchRangeFields
+                }
+                Text("The monitor starts as soon as it is saved and keeps refreshing until you stop it.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            } else {
             HStack(spacing: 8) {
                 EditorChoice("Daily", symbol: "calendar", selected: !hourly) { hourly = false }
                 EditorChoice("Hourly", symbol: "clock", selected: hourly) { hourly = true }
@@ -755,11 +1088,27 @@ private struct JobEditor: View {
             }.settingsSurface()
             Text("Uses your Mac’s local time. Runs while you’re logged in, even when bananaShell is closed.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 
     @ViewBuilder private var commandFields: some View {
-        if recording {
+        if let tape = shownTape {
+            Text(verbatim: tape.startURL.absoluteString).font(.system(size: 12, design: .monospaced))
+                .lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
+            if monitor {
+                Text("\(tape.watches.count) components").font(.callout).foregroundStyle(.secondary)
+            }
+            Text("Recorded steps: \(tape.steps.count)").font(.callout).foregroundStyle(.secondary)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(tape.steps.indices, id: \.self) { index in
+                        Text(verbatim: tape.steps[index].summary).font(.caption.monospaced())
+                    }
+                }.frame(maxWidth: .infinity, alignment: .leading)
+            }.frame(maxHeight: 160)
+            if existing != nil { replaceButton { browserSession.reset(); browserLive = true } }
+        } else if recording {
             Text("Recorded commands: \(recorder.tape.commands.count)").font(.callout).foregroundStyle(.secondary)
             ScrollView {
                 VStack(alignment: .leading, spacing: 6) {
@@ -776,49 +1125,182 @@ private struct JobEditor: View {
         } else if existing?.policy != nil {
             Text(verbatim: command).font(.system(size: 12, design: .monospaced))
                 .lineLimit(3).frame(maxWidth: .infinity, alignment: .leading)
-            Button { recording = true } label: {
-                Label("Replace recording…", systemImage: "arrow.triangle.2.circlepath")
-                    .font(.callout.weight(.medium))
-                    .padding(.horizontal, 12).frame(height: 30)
-            }.buttonStyle(HoverButtonStyle(cornerRadius: SurfaceRadius.tile)).settingsSurface()
+            replaceButton { recording = true }
         } else {
             editorField("Shell command") { TextField("Command", text: $command).font(.body.monospaced()) }
         }
-        editorField("Working directory") {
-            if recording {
-                Text(verbatim: recorder.directory).font(TabTypography.path(size: 12))
-            } else {
-                TextField("Absolute path", text: $directory).font(TabTypography.path(size: 12))
-            }
-        }
-    }
-
-    @ViewBuilder private var liveRecording: some View {
-        Text("● Recording · Run your commands in this terminal.").foregroundStyle(.orange)
-        Text("Commands and follow-up keystrokes are recorded. Do not enter passwords or tokens. Type exit at the shell prompt when finished.").font(.callout)
-        RecordingConsole(session: recorder).frame(height: 300)
-        if let prompt = recorder.prompt {
-            HStack {
-                Text(verbatim: prompt.question).font(.callout).textSelection(.enabled)
-                Spacer()
-                ForEach(Array(prompt.options.enumerated()), id: \.offset) { _, token in
-                    Button(InputTape.Prompt.label(token)) { recorder.choose(token) }
-                        .fontWeight(prompt.preferred == token ? .bold : .regular)
+        if !browserJob {
+            editorField("Working directory") {
+                if recording {
+                    Text(verbatim: recorder.directory).font(TabTypography.path(size: 12))
+                } else {
+                    TextField("Absolute path", text: $directory).font(TabTypography.path(size: 12))
                 }
             }
         }
     }
 
-    private func submit() {
-        guard canSave, let minute = ScheduleNumber.parse(minute, in: 0...59) else { return }
-        do {
-            try save(ScheduledJob(id: existing?.id ?? UUID(), name: name.trimmingCharacters(in: .whitespacesAndNewlines),
-                command: recording ? recorder.tape.summary : command,
-                directory: recording ? recorder.directory : (directory as NSString).expandingTildeInPath,
-                hour: ScheduleNumber.parse(hour, in: 0...23) ?? 0, minute: minute, hourly: hourly, recording: recording ? recorder.tape : nil,
-                policy: recording || existing?.policy != nil ? policy : nil))
-        } catch { self.error = error.localizedDescription }
+    private func replaceButton(_ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(monitor ? "Replace setup…" : "Replace recording…", systemImage: "arrow.triangle.2.circlepath")
+                .font(.callout.weight(.medium))
+                .padding(.horizontal, 12).frame(height: 30)
+        }.buttonStyle(HoverButtonStyle(cornerRadius: SurfaceRadius.tile)).settingsSurface()
+            .disabled(replaceLocked)
+            .help(replaceLocked ? "Stop the current run before replacing the recording." : (monitor ? "Replace setup" : "Replace recording"))
     }
+
+    private var liveRecording: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("● Recording · Run your commands in this terminal.").foregroundStyle(.orange)
+            Text("Commands and follow-up keystrokes are recorded. Do not enter passwords or tokens. Type exit at the shell prompt when finished.").font(.callout)
+            RecordingConsole(session: recorder)
+                .frame(maxWidth: .infinity, minHeight: 320, maxHeight: inline ? .infinity : nil)
+            if let prompt = recorder.prompt {
+                HStack {
+                    Text(verbatim: prompt.question).font(.callout).textSelection(.enabled)
+                    Spacer()
+                    ForEach(Array(prompt.options.enumerated()), id: \.offset) { _, token in
+                        Button(InputTape.Prompt.label(token)) { recorder.choose(token) }
+                            .fontWeight(prompt.preferred == token ? .bold : .regular)
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, minHeight: inline ? 0 : 400, maxHeight: inline ? .infinity : nil, alignment: .topLeading)
+    }
+
+    private var liveBrowser: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("● Recording · Use the page below.").foregroundStyle(.orange)
+            Text("Clicks, typing, and address changes are recorded. A password stays in this window’s cookies and is not stored. Click Finish when you are done.")
+                .font(.callout)
+            HStack(spacing: 8) {
+                TextField("https://", text: $browserSession.address)
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit { browserSession.go() }
+                Button("Go", action: browserSession.go)
+                Button("Finish", action: browserSession.finish).disabled(browserSession.tape == nil)
+            }
+            BrowserCanvas(session: browserSession)
+                .frame(maxWidth: .infinity, minHeight: 240, maxHeight: inline ? .infinity : nil)
+                .background(Color.white)
+                .clipShape(RoundedRectangle(cornerRadius: 6))
+            Text("Recorded steps: \(browserSession.stepCount)").font(.callout).foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, maxHeight: inline ? .infinity : nil, alignment: .topLeading)
+    }
+
+    private var liveMonitor: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Set up the monitor").font(.headline)
+            Text("The path to the page is remembered, including typing. Passwords stay in this window’s cookies and are not stored. After the page is open, add each component.")
+                .font(.callout)
+            HStack(spacing: 8) {
+                TextField("https://", text: $browserSession.address)
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit { browserSession.go() }
+                Button("Go", action: browserSession.go)
+                Button("Done", action: browserSession.finish)
+                    .disabled(browserSession.tape == nil || browserSession.watches.isEmpty)
+            }
+            BrowserCanvas(session: browserSession)
+                .frame(maxWidth: .infinity, minHeight: 240, maxHeight: inline ? .infinity : nil)
+                .background(Color.white)
+                .clipShape(RoundedRectangle(cornerRadius: 6))
+            Text("Recorded steps: \(browserSession.stepCount)").font(.callout).foregroundStyle(.secondary)
+            HStack(spacing: 8) {
+                Text("Refresh every")
+                watchRangeFields.textFieldStyle(.roundedBorder)
+            }
+            browserOptions
+        }
+        .frame(maxWidth: .infinity, maxHeight: inline ? .infinity : nil, alignment: .topLeading)
+    }
+
+    @ViewBuilder private var browserOptions: some View {
+        HStack(spacing: 8) {
+            Button(browserSession.pickingWatch ? "Click the component" : "Add component") {
+                browserSession.beginWatchPick()
+            }
+            .disabled(!browserLive || browserSession.finished)
+            Text(browserSession.pickingWatch ? "Click the component to watch." : "\(shownWatches.count) selected")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        ForEach(shownWatches.indices, id: \.self) { index in
+            HStack {
+                Text(verbatim: shownWatches[index].label).font(.caption).lineLimit(1)
+                Spacer()
+                if browserLive && !browserSession.finished {
+                    Button("Remove") { browserSession.removeWatch(at: index) }
+                        .font(.caption)
+                }
+            }
+        }
+        Text("After this monitor is saved, it follows the remembered path once, then only reloads that page after a random wait in the refresh range. Selected components stay outlined in the browser. The first reading of each component is the baseline. A later change asks you to open the page. Stop ends the watch.")
+            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func submit() {
+        guard canSave else { return }
+        let minute = monitor ? 0 : (ScheduleNumber.parse(minute, in: 0...59) ?? 0)
+        let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hour = ScheduleNumber.parse(hour, in: 0...23) ?? 0
+        saved = true
+        do {
+            if browserJob {
+                guard var tape = browserSession.finished ? browserSession.tape : existing?.browser else { saved = false; return }
+                tape.fullScreen = false
+                tape.watches = monitor ? shownWatches : []
+                if monitor, let watchRange { tape.setWatchInterval(watchRange.lowerBound, watchRange.upperBound) }
+                try save(ScheduledJob(id: jobID, name: title, command: tape.startURL.absoluteString,
+                    directory: FileManager.default.homeDirectoryForCurrentUser.path,
+                    hour: hour, minute: minute, hourly: hourly, browser: tape))
+            } else {
+                try save(ScheduledJob(id: jobID, name: title,
+                    command: recording ? recorder.tape.summary : command,
+                    directory: recording ? recorder.directory : (directory as NSString).expandingTildeInPath,
+                    hour: hour, minute: minute, hourly: hourly, recording: recording ? recorder.tape : nil,
+                    policy: recording || existing?.policy != nil ? policy : nil))
+            }
+        } catch {
+            saved = false
+            self.error = error.localizedDescription
+        }
+    }
+}
+
+private struct BrowserLiveView: NSViewRepresentable {
+    let label: String
+
+    func makeNSView(context: Context) -> NSView {
+        let box = NSView()
+        attach(to: box)
+        return box
+    }
+
+    func updateNSView(_ box: NSView, context: Context) { attach(to: box) }
+
+    static func dismantleNSView(_ box: NSView, coordinator: ()) {
+        // The run host still owns the page; do not let the container release it.
+        box.subviews.forEach { $0.removeFromSuperview() }
+    }
+
+    private func attach(to box: NSView) {
+        guard let view = BrowserRunHost.shared.webView(for: label) else { return }
+        if view.superview !== box {
+            view.removeFromSuperview()
+            view.frame = box.bounds
+            view.autoresizingMask = [.width, .height]
+            box.addSubview(view)
+        }
+    }
+}
+
+private struct BrowserCanvas: NSViewRepresentable {
+    let session: BrowserRecordingSession
+    func makeNSView(context: Context) -> WKWebView { session.makeWebView() }
+    func updateNSView(_ nsView: WKWebView, context: Context) {}
 }
 
 private struct EditorChoice: View {
@@ -902,6 +1384,7 @@ private struct AutomationRun: View {
     let active: Bool
     let scheduler: JobScheduler
     let terminalHeight: CGFloat
+    var browserTick = 0
     @State private var pending: JobScheduler.PendingQuestion?
     @State private var sent: String?
     @State private var responseError: String?
@@ -910,20 +1393,26 @@ private struct AutomationRun: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
                 Circle().fill(active ? Color.green : Color.secondary).frame(width: 6, height: 6)
-                Text(active ? "Live terminal" : "Terminal output").font(.caption.weight(.medium))
+                Text(job.browser == nil ? (active ? "Live terminal" : "Terminal output") : (active ? "Live run" : "Run log")).font(.caption.weight(.medium))
                 if active && job.policy != nil {
                     Text("· Click and type to send input").font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
-                Text((job.directory as NSString).abbreviatingWithTildeInPath)
+                Text(job.browser?.startURL.absoluteString ?? (job.directory as NSString).abbreviatingWithTildeInPath)
                     .font(TabTypography.path(size: NSFont.preferredFont(forTextStyle: .caption1).pointSize)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
             }
-            AutomationConsole(outputURL: scheduler.logURL(job), offset: 0,
-                              sizeURL: job.policy != nil ? scheduler.terminalSizeURL(job) : nil,
-                              inputURL: job.policy != nil ? scheduler.terminalInputURL(job) : nil,
-                              active: active)
-                .frame(height: terminalHeight)
-                .clipShape(RoundedRectangle(cornerRadius: 6))
+            if job.browser != nil, active, BrowserRunHost.shared.webView(for: job.label) != nil {
+                BrowserLiveView(label: job.label)
+                    .frame(height: terminalHeight)
+                    .clipShape(RoundedRectangle(cornerRadius: 6))
+            } else {
+                AutomationConsole(outputURL: scheduler.logURL(job), offset: 0,
+                                  sizeURL: job.policy != nil ? scheduler.terminalSizeURL(job) : nil,
+                                  inputURL: job.policy != nil ? scheduler.terminalInputURL(job) : nil,
+                                  active: active)
+                    .frame(height: terminalHeight)
+                    .clipShape(RoundedRectangle(cornerRadius: 6))
+            }
             if let pending {
                 HStack(alignment: .top, spacing: 10) {
                     Image(systemName: "bubble.left.fill").font(.caption).foregroundStyle(.orange)
@@ -1079,6 +1568,26 @@ final class AutomationNotifications: NSObject, UNUserNotificationCenterDelegate 
             for id in ids { categories.removeValue(forKey: id) }
             center.setNotificationCategories(Set(categories.values))
         }
+    }
+
+    /// A page change found by an open monitor. Clicking it opens that monitor.
+    func postMonitor(id: UUID, title: String, message: String) {
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.subtitle = "Monitor · Changed"
+        content.body = message
+        content.userInfo = ["job": "local.bananaShell.job." + id.uuidString]
+        let request = UNNotificationRequest(identifier: "monitor." + id.uuidString, content: content, trigger: nil)
+        Task {
+            do {
+                guard try await center.requestAuthorization(options: [.alert, .badge]) else { return }
+                try await center.add(request)
+            } catch { NSLog("Monitor notification: %@", error.localizedDescription) }
+        }
+    }
+
+    func withdrawMonitor(id: UUID) {
+        center.removeDeliveredNotifications(withIdentifiers: ["monitor." + id.uuidString])
     }
 
     /// Posts questions to Notification Center with one action button per answer.

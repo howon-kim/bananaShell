@@ -73,17 +73,98 @@ class ComposingTerminalView: TerminalView {
     }
 }
 
+/// A window whose selected terminals all receive what is typed in one of them.
+@MainActor protocol TerminalSelectionWindow: NSWindow {
+    /// The other selected terminals, when `terminal` is selected too.
+    func selectionPeers(of terminal: ComposingProcessTerminalView) -> [ComposingProcessTerminalView]
+    func terminalClicked(_ terminal: ComposingProcessTerminalView)
+}
+
 final class ComposingProcessTerminalView: LocalProcessTerminalView {
     private let composition = TerminalComposition()
 
     override init(frame: CGRect) {
+        _ = Self.installKeyHooks
         super.init(frame: frame)
         disableWheelArrowKeys()
     }
 
     required init?(coder: NSCoder) {
+        _ = Self.installKeyHooks
         super.init(coder: coder)
         disableWheelArrowKeys()
+    }
+
+    // MARK: Typing in several selected terminals
+    //
+    // SwiftTerm writes typed bytes straight to the process, so they can't be copied
+    // on the way out. What the user does is repeated in the other terminals instead:
+    // committed text, editing commands, control and function keys, and pastes.
+    // Replies to a program's queries never pass here, so they stay in their terminal.
+
+    /// Set while input is repeated in other terminals, so they don't repeat it again.
+    private static var repeating = false
+    /// Whether AppKit turned the key being handled into text or a command.
+    private var interpretedKey = false
+
+    private func repeatInSelection(_ action: (ComposingProcessTerminalView) -> Void) {
+        guard !Self.repeating, let window = window as? TerminalSelectionWindow else { return }
+        Self.repeating = true
+        defer { Self.repeating = false }
+        window.selectionPeers(of: self).forEach(action)
+    }
+
+    /// SwiftTerm's `keyDown` and `doCommand` are public but not open, so Swift can't
+    /// override them. AppKit calls both through Objective-C, where a subclass can.
+    private static let installKeyHooks: Void = {
+        typealias KeyDown = @convention(c) (AnyObject, Selector, NSEvent) -> Void
+        typealias Command = @convention(c) (AnyObject, Selector, Selector) -> Void
+        let view = ComposingProcessTerminalView.self, base = LocalProcessTerminalView.self
+        let keyDown = #selector(NSResponder.keyDown(with:)), command = #selector(NSResponder.doCommand(by:))
+        guard let keyMethod = class_getInstanceMethod(base, keyDown),
+              let commandMethod = class_getInstanceMethod(base, command) else { return }
+        let baseKeyDown = unsafeBitCast(method_getImplementation(keyMethod), to: KeyDown.self)
+        let baseCommand = unsafeBitCast(method_getImplementation(commandMethod), to: Command.self)
+
+        let onKeyDown: @convention(block) (ComposingProcessTerminalView, NSEvent) -> Void = { terminal, event in
+            let composing = terminal.hasMarkedText()
+            terminal.interpretedKey = false
+            terminal.returnToLiveScreen(for: event)
+            baseKeyDown(terminal, keyDown, event)
+            guard !terminal.interpretedKey, sendsWithoutInterpreting(event, composing: composing) else { return }
+            terminal.repeatInSelection {
+                $0.returnToLiveScreen(for: event)
+                baseKeyDown($0, keyDown, event)
+            }
+        }
+        let onCommand: @convention(block) (ComposingProcessTerminalView, Selector) -> Void = { terminal, selector in
+            terminal.interpretedKey = true
+            baseCommand(terminal, command, selector)
+            terminal.repeatInSelection {
+                if selector == #selector(NSResponder.cancelOperation(_:)) { $0.scheduleScrollbackCheck() }
+                else { $0.returnToLiveScreen() }
+                baseCommand($0, command, selector)
+            }
+        }
+        class_addMethod(view, keyDown, imp_implementationWithBlock(onKeyDown), method_getTypeEncoding(keyMethod))
+        class_addMethod(view, command, imp_implementationWithBlock(onCommand), method_getTypeEncoding(commandMethod))
+    }()
+
+    /// Keys SwiftTerm encodes itself. Any other key that produced nothing was taken
+    /// by the input method, and must not reach another terminal.
+    private static func sendsWithoutInterpreting(_ event: NSEvent, composing: Bool) -> Bool {
+        let flags = event.modifierFlags
+        if flags.contains(.command) { return false }
+        if flags.contains(.control) { return true }
+        if composing { return false }
+        // Return, Tab, Delete, Escape and keypad Enter.
+        return !flags.isDisjoint(with: [.option, .function, .numericPad]) || [36, 48, 51, 53, 76].contains(event.keyCode)
+    }
+
+    override func paste(_ sender: Any) {
+        returnToLiveScreen()
+        super.paste(sender)
+        repeatInSelection { $0.paste(sender) }
     }
 
     /// The emulator always talks to a tmux client. If that client is left on the
@@ -97,6 +178,20 @@ final class ComposingProcessTerminalView: LocalProcessTerminalView {
     /// selecting), so the session can leave tmux copy mode and take the input.
     var leaveScrollback: (() -> Void)?
     private var mouseActive = false
+
+    private func returnToLiveScreen() {
+        guard mouseActive else { return }
+        mouseActive = false
+        leaveScrollback?()
+        inScrollback = false
+    }
+
+    private func returnToLiveScreen(for event: NSEvent) {
+        // Command keys, such as ⌘C on a selection, send nothing.
+        if event.modifierFlags.contains(.command) { return }
+        // tmux takes Escape to leave copy mode itself, so the program never sees it.
+        if event.keyCode == 53 { scheduleScrollbackCheck() } else { returnToLiveScreen() }
+    }
 
     /// Session actions for the native context menu. tmux's own menus are
     /// disabled; programs that track the mouse still receive right-clicks.
@@ -112,7 +207,10 @@ final class ComposingProcessTerminalView: LocalProcessTerminalView {
     // Control-click is the macOS secondary click.
     override func mouseDown(with event: NSEvent) {
         let control = event.modifierFlags.intersection([.control, .command, .option, .shift]) == .control
-        guard control, showContextMenu(for: event) else { return super.mouseDown(with: event) }
+        guard control, showContextMenu(for: event) else {
+            (window as? TerminalSelectionWindow)?.terminalClicked(self)
+            return super.mouseDown(with: event)
+        }
         showingMenu = false
     }
 
@@ -162,15 +260,13 @@ final class ComposingProcessTerminalView: LocalProcessTerminalView {
         return true
     }
 
+    /// Mouse reports and replies to a program's queries. Typed input doesn't come
+    /// through here; SwiftTerm hands it straight to the process.
     override func send(source: TerminalView, data: ArraySlice<UInt8>) {
         // SGR (ESC [ <) and X10 (ESC [ M) mouse reports go to tmux for scrolling.
         if data.starts(with: [0x1b, 0x5b, 0x3c]) || data.starts(with: [0x1b, 0x5b, 0x4d]) {
             mouseActive = true
             scheduleScrollbackCheck()
-        } else if mouseActive {
-            mouseActive = false
-            leaveScrollback?()
-            inScrollback = false
         }
         super.send(source: source, data: data)
     }
@@ -232,6 +328,7 @@ final class ComposingProcessTerminalView: LocalProcessTerminalView {
         }
     }
     override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+        interpretedKey = true
         super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
         composition.refresh(in: self, selectedRange: selectedRange)
     }
@@ -243,7 +340,11 @@ final class ComposingProcessTerminalView: LocalProcessTerminalView {
 
     override func insertText(_ string: Any, replacementRange: NSRange) {
         composition.stop()
+        interpretedKey = true
+        // An input method can commit text, and a selection repeat it, without a key press.
+        returnToLiveScreen()
         super.insertText(string, replacementRange: replacementRange)
+        repeatInSelection { $0.insertText(string, replacementRange: replacementRange) }
     }
 }
 

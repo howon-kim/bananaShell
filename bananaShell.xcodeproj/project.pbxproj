@@ -9,6 +9,7 @@
 /* Begin PBXBuildFile section */
 		AB0911070000000000000006 /* SUITE-Variable.ttf in Resources */ = {isa = PBXBuildFile; fileRef = AB0911070000000000000004 /* SUITE-Variable.ttf */; };
 		AB0911070000000000000001 /* ClaudeCompletion.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0911070000000000000002 /* ClaudeCompletion.swift */; };
+		E6D0C58C1C1318792CBDCDA2 /* ClaudeLimits.swift in Sources */ = {isa = PBXBuildFile; fileRef = 220389154B05736101413CF5 /* ClaudeLimits.swift */; };
 		AB0911070000000000000007 /* NotchTerminal.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0911070000000000000008 /* NotchTerminal.swift */; };
 		AB0911070000000000000009 /* Updates.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB091107000000000000000A /* Updates.swift */; };
 		AB091107000000000000000B /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = AB091107000000000000000C /* Sparkle */; };
@@ -21,6 +22,9 @@
 		DF0C60684E1746EA8B91A301 /* ThemeMarketplaceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF0C60684E1746EA8B91A302 /* ThemeMarketplaceView.swift */; };
 		DF0C60684E1746EA8B91A201 /* ThemeMarketplace.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF0C60684E1746EA8B91A202 /* ThemeMarketplace.swift */; };
 		0AE0843D85AC9841316E08C0 /* Automations.swift in Sources */ = {isa = PBXBuildFile; fileRef = ECE664BF9F18F9852BBE4D10 /* Automations.swift */; };
+		B4E0A11A7C0B4E6F8A1D0002 /* BrowserAutomation.swift in Sources */ = {isa = PBXBuildFile; fileRef = B4E0A11A7C0B4E6F8A1D0001 /* BrowserAutomation.swift */; };
+		B4E0A11A7C0B4E6F8A1D0022 /* BrowserMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = B4E0A11A7C0B4E6F8A1D0021 /* BrowserMonitor.swift */; };
+		B4E0A11A7C0B4E6F8A1D0032 /* BrowserMonitorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B4E0A11A7C0B4E6F8A1D0031 /* BrowserMonitorView.swift */; };
 		0E73186253C549F6DD219C50 /* JetBrainsMonoNLNerdFontMono-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = BE5C50900D630551A77B7FD5 /* JetBrainsMonoNLNerdFontMono-Regular.ttf */; };
 		140C2D1076EEC2898E325207 /* AutomationTerminal.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9605F97674906E9AB74D446 /* AutomationTerminal.swift */; };
 		2127A8BF4C3B6182BBF8C9C7 /* zstddeclib.c in Sources */ = {isa = PBXBuildFile; fileRef = E63B005B42066DFBBE476F0E /* zstddeclib.c */; };
@@ -56,6 +60,7 @@
 /* Begin PBXFileReference section */
 		AB0911070000000000000004 /* SUITE-Variable.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "SUITE-Variable.ttf"; sourceTree = "<group>"; };
 		AB0911070000000000000002 /* ClaudeCompletion.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClaudeCompletion.swift; sourceTree = "<group>"; };
+		220389154B05736101413CF5 /* ClaudeLimits.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClaudeLimits.swift; sourceTree = "<group>"; };
 		AB0911070000000000000008 /* NotchTerminal.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotchTerminal.swift; sourceTree = "<group>"; };
 		AB091107000000000000000A /* Updates.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Updates.swift; sourceTree = "<group>"; };
 		AB091107000000000000000E /* bananaShell.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = bananaShell.entitlements; sourceTree = "<group>"; };
@@ -96,6 +101,9 @@
 		E49340778ACEC3935BCD678A /* ActivityBoards.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActivityBoards.swift; sourceTree = "<group>"; };
 		E63B005B42066DFBBE476F0E /* zstddeclib.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = zstddeclib.c; sourceTree = "<group>"; };
 		E72F68D9931DF67039DF2E5B /* JetBrainsMono-OFL.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "JetBrainsMono-OFL.txt"; sourceTree = "<group>"; };
+		B4E0A11A7C0B4E6F8A1D0001 /* BrowserAutomation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserAutomation.swift; sourceTree = "<group>"; };
+		B4E0A11A7C0B4E6F8A1D0021 /* BrowserMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserMonitor.swift; sourceTree = "<group>"; };
+		B4E0A11A7C0B4E6F8A1D0031 /* BrowserMonitorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserMonitorView.swift; sourceTree = "<group>"; };
 		ECE664BF9F18F9852BBE4D10 /* Automations.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Automations.swift; sourceTree = "<group>"; };
 		ED373E5809C43E3292B76993 /* PromptEngineInstallView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PromptEngineInstallView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -119,6 +127,9 @@
 				E49340778ACEC3935BCD678A /* ActivityBoards.swift */,
 				58C775BAD170D3D10D19DEE0 /* APIKeyStore.swift */,
 				48B518189677AFA0F950D119 /* APIKeyViews.swift */,
+				B4E0A11A7C0B4E6F8A1D0001 /* BrowserAutomation.swift */,
+				B4E0A11A7C0B4E6F8A1D0021 /* BrowserMonitor.swift */,
+				B4E0A11A7C0B4E6F8A1D0031 /* BrowserMonitorView.swift */,
 				ECE664BF9F18F9852BBE4D10 /* Automations.swift */,
 				C9605F97674906E9AB74D446 /* AutomationTerminal.swift */,
 				C61958DC714B4D21AB78C51E /* PersistentTerminal.swift */,
@@ -146,6 +157,7 @@
 				DF0C60684E1746EA8B91A302 /* ThemeMarketplaceView.swift */,
 				DF0C60684E1746EA8B91A202 /* ThemeMarketplace.swift */,
 				AB0911070000000000000002 /* ClaudeCompletion.swift */,
+				220389154B05736101413CF5 /* ClaudeLimits.swift */,
 				AB0911070000000000000008 /* NotchTerminal.swift */,
 				AB091107000000000000000A /* Updates.swift */,
 			);
@@ -283,6 +295,9 @@
 				EC098E101A1078DC0D5AB30A /* APIKeyViews.swift in Sources */,
 				BD9604613277912E7E73541E /* ActivityBoards.swift in Sources */,
 				140C2D1076EEC2898E325207 /* AutomationTerminal.swift in Sources */,
+				B4E0A11A7C0B4E6F8A1D0002 /* BrowserAutomation.swift in Sources */,
+				B4E0A11A7C0B4E6F8A1D0022 /* BrowserMonitor.swift in Sources */,
+				B4E0A11A7C0B4E6F8A1D0032 /* BrowserMonitorView.swift in Sources */,
 				0AE0843D85AC9841316E08C0 /* Automations.swift in Sources */,
 				05615B75288A4F95B9CD350A /* PersistentTerminal.swift in Sources */,
 				4618318764A0115C2ADA79BF /* EditorSheet.swift in Sources */,
@@ -308,6 +323,7 @@
 				DF0C60684E1746EA8B91A301 /* ThemeMarketplaceView.swift in Sources */,
 				DF0C60684E1746EA8B91A201 /* ThemeMarketplace.swift in Sources */,
 				AB0911070000000000000001 /* ClaudeCompletion.swift in Sources */,
+				E6D0C58C1C1318792CBDCDA2 /* ClaudeLimits.swift in Sources */,
 				AB0911070000000000000007 /* NotchTerminal.swift in Sources */,
 				AB0911070000000000000009 /* Updates.swift in Sources */,
 				A9B2E723B4A6B29819DAD5D1 /* main.swift in Sources */,

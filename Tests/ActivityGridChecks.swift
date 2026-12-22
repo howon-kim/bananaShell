@@ -74,11 +74,11 @@ struct ActivityGridChecks {
         perPage.setGrid(.six, keeping: 4)
         precondition(perPage.current.paginatedSlots.map(Array.init) == [[0, 1, 2, 3], [4, 5], [6, 7], [8, 9]])
         precondition([0, 1, 2, 3].map { perPage.current.grid(on: $0) } == [.quad, .six, .dual, .quad])
-        // New pages take the layout picked last; removing a terminal keeps every page's layout.
+        // New pages take the layout picked last; removing a terminal changes only its own page's layout.
         perPage.insert(10, startingPage: true)
         precondition(perPage.current.visibleGrid == .six)
         perPage.remove(0)
-        precondition([0, 1, 2, 3, 4].map { perPage.current.grid(on: $0) } == [.quad, .six, .dual, .quad, .six])
+        precondition([0, 1, 2, 3, 4].map { perPage.current.grid(on: $0) } == [.automatic(3), .six, .dual, .quad, .six])
         let perPageRestored = try JSONDecoder().decode(ActivityBoards.self, from: JSONEncoder().encode(perPage))
         precondition(perPageRestored == perPage)
         // Boards saved before per-page layouts show every page in the group's layout.
@@ -186,8 +186,10 @@ struct ActivityGridChecks {
         paged.add()
         paged.insert(4)
         precondition(paged.transfer([4], from: 2, to: 1, asPage: false, on: 0))
-        precondition(Array(paged.current.visibleSlots) == [4, 1, 2, 0])
-        precondition(Array(paged.current.slots(on: 1)) == [3])
+        // A full page makes room instead of pushing a terminal onto the next one.
+        precondition(Array(paged.current.visibleSlots) == [1, 2, 0, 3, 4])
+        precondition(paged.current.visibleGrid == .automatic(5) && paged.current.pageCount == 1)
+        paged.insert(6, startingPage: true)
         let beforeInvalidPage = paged
         precondition(!paged.transfer([4], from: 1, to: 1, asPage: false, on: 0))
         precondition(!paged.transfer([4], from: 1, to: 2, asPage: false, on: 99))
@@ -195,8 +197,8 @@ struct ActivityGridChecks {
         precondition(paged == beforeInvalidPage)
         // Cross-window receipt uses the same page placement after slot remapping.
         paged.receive([5], in: 1, asPage: false, on: 1)
-        precondition(Array(paged.current.visibleSlots) == [3, 5])
-        precondition(Set(paged.boards.flatMap(\.slots)) == Set(0...5))
+        precondition(Array(paged.current.visibleSlots) == [6, 5])
+        precondition(Set(paged.boards.flatMap(\.slots)) == Set(0...6))
         for model in [ordered, paged] {
             let restored = try JSONDecoder().decode(ActivityBoards.self, from: JSONEncoder().encode(model))
             precondition(restored == model)
@@ -468,6 +470,50 @@ struct ActivityGridChecks {
         precondition(split.lineForm == nil && split.title == "Custom · 4 terminals")
         let splitRestored = try JSONDecoder().decode(ActivityBoards.self, from: JSONEncoder().encode(dropping))
         precondition(splitRestored == dropping)
+        // New terminals stay on the page, which follows their number up and down.
+        precondition(ActivityGrid.presets.allSatisfy(\.isAutomatic) && (1...ActivityGrid.maxTerminals).allSatisfy { ActivityGrid.automatic($0).capacity == $0 })
+        precondition([3, 5, 7, 10].map { ActivityGrid.automatic($0) } == [[2, 1], [3, 2], [3, 2, 2], [4, 3, 3]].map { ActivityGrid(.rows, $0) })
+        var growing = ActivityBoards()
+        for slot in 0..<ActivityGrid.maxTerminals {
+            growing.insert(slot)
+            precondition(growing.current.pageCount == 1 && growing.current.visibleSlots.count == slot + 1)
+            precondition(slot == 0 || growing.current.visibleGrid == .automatic(slot + 1))
+        }
+        growing.insert(99)
+        precondition(growing.current.pageCount == 2 && Array(growing.current.visibleSlots) == [99])
+        growing.setPage(0)
+        for slot in (1..<ActivityGrid.maxTerminals).reversed() {
+            growing.remove(slot)
+            precondition(growing.current.visibleGrid == .automatic(max(2, slot)))
+        }
+        // From the middle page, the others keep their terminals and layouts.
+        growing = board(.quad, 4)
+        growing.insert(4, startingPage: true)
+        growing.insert(5, startingPage: true)
+        growing.setPage(0)
+        growing.insert(6)
+        precondition(growing.current.paginatedSlots.map(Array.init) == [[0, 1, 2, 3, 6], [4], [5]] && growing.current.page == 0)
+        // Reordering within a page leaves its layout alone.
+        let ordering = growing.current.visibleGrid
+        precondition(growing.transfer([6], from: 1, to: 1, asPage: false, relativeTo: 0))
+        precondition(growing.current.visibleGrid == ordering && Array(growing.current.visibleSlots) == [6, 0, 1, 2, 3])
+        // One terminal per page: a new one joins the page it was opened on.
+        growing = board(.single, 3)
+        growing.setPage(1)
+        growing.insert(3)
+        precondition(growing.current.paginatedSlots.map(Array.init) == [[0], [1, 3], [2]] && growing.current.visibleGrid == .dual)
+        // A page larger than the destination group's layout arrives as one page.
+        growing = board(.automatic(5), 5)
+        growing.add()
+        precondition(growing.transfer([0, 1, 2, 3, 4], from: 1, to: 2, asPage: true))
+        precondition(growing.current.pageCount == 1 && growing.current.visibleGrid == .automatic(5))
+        // An arranged page keeps its other cards and sizes: only the largest one splits.
+        growing = board(ActivityGrid(.columns, [1, 2], weights: [0.7, 0.3]), 3)
+        let arranged = frames(growing)
+        growing.insert(3)
+        let split4 = frames(growing)
+        precondition(growing.current.pageCount == 1 && Array(growing.current.visibleSlots) == [0, 3, 1, 2])
+        precondition([1, 2].allSatisfy { abs(split4[$0]!.height - arranged[$0]!.height) < 0.01 } && split4[0]!.minX == arranged[0]!.minX)
         print("Terminal drops, flexible layouts, grid geometry, legacy persistence, pagination and focus checks passed.")
     }
 }

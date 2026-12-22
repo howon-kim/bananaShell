@@ -47,7 +47,11 @@ private func themedHost<Content: View>(rootView: Content) -> NSHostingView<Theme
     NSHostingView(rootView: ThemedRoot(content: rootView))
 }
 
-private final class ShellWindow: NSWindow {
+private final class ShellWindow: NSWindow, TerminalSelectionWindow {
+    var peersOfTerminal: ((ComposingProcessTerminalView) -> [ComposingProcessTerminalView])?
+    var clickedTerminal: ((ComposingProcessTerminalView) -> Void)?
+    func selectionPeers(of terminal: ComposingProcessTerminalView) -> [ComposingProcessTerminalView] { peersOfTerminal?(terminal) ?? [] }
+    func terminalClicked(_ terminal: ComposingProcessTerminalView) { clickedTerminal?(terminal) }
     var selectTabAtIndex: ((Int) -> Void)?
     var navigateGridTabs: ((GridTabKind, GridTabTarget) -> Bool)?
     var canBrowsePages: (() -> Bool)?
@@ -223,13 +227,14 @@ private struct TerminalStatus: Sendable {
     let busy: Bool
     let status: String
     let icon: String?
-    let limits: [String]
+    var limits: [String]
     let resources: ProcessResources?
 
     static func capture(_ panes: [PersistentTerminal.Pane], directory: URL, server: PersistentTerminal? = nil) -> [UUID: TerminalStatus] {
         let showsUsage = TerminalReadouts.showsUsage
         let resources = TerminalReadouts.showsResources ? ProcessResourceSampler.shared.sample(panes.map { ($0.id, $0.pid) }) : [:]
-        return Dictionary(panes.map { pane in
+        var claudeUsage: [UUID: ClaudeLimits.Snapshot] = [:]
+        var captured = Dictionary(panes.map { pane in
             let group = pane.foregroundProcessGroup
             let busy = group > 0 && group != pane.pid
             var buffer = [CChar](repeating: 0, count: 1024)
@@ -240,11 +245,16 @@ private struct TerminalStatus: Sendable {
             if pane.holdsScroll != holdsScroll {
                 try? server?.setScrollHold(holdsScroll, for: pane.id)
             }
-            let limits = showsUsage && ["claude", "cursor", "grok"].contains(icon ?? "")
-                ? ClaudeLimits.rows(at: directory.appendingPathComponent("limits-\(pane.id.uuidString)-\(group)")) : []
+            let usage = showsUsage && ["claude", "cursor", "grok"].contains(icon ?? "")
+                ? ClaudeLimits.snapshot(at: directory.appendingPathComponent("limits-\(pane.id.uuidString)-\(group)")) : nil
+            if icon == "claude" { claudeUsage[pane.id] = usage }
+            let limits = usage.map { ClaudeLimits.rows($0) } ?? []
             return (pane.id, TerminalStatus(pane: pane, busy: busy, status: status, icon: icon, limits: limits,
                                              resources: resources[pane.id]))
         }, uniquingKeysWith: { first, _ in first })
+        let all = Array(claudeUsage.values)
+        for (id, usage) in claudeUsage { captured[id]?.limits = ClaudeLimits.rows(ClaudeLimits.latest(usage, among: all)) }
+        return captured
     }
 }
 
@@ -292,7 +302,7 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
     private lazy var automations = themedHost(rootView: AutomationPanel(openRequest: workspace.openAutomation))
     private lazy var activity: NSHostingView<ThemedRoot<ActivityPanel>> = themedHost(rootView: ActivityPanel(state: workspace, terminalView: { [weak self] id in
         self?.sessions.first(where: { $0.id == id })?.view
-    }, close: { [weak self] in self?.removeShell($0) }, create: { [weak self] in self?.createTerminalTab(selecting: false) },
+    }, close: { [weak self] in self?.removeShell($0) }, create: { [weak self] in self?.fillGroup(with: $0) },
        releaseFocus: { [weak self] in self?.releaseActivityFocus() },
        expand: { [weak self] id in self?.select(.shell(id)) },
        receiveCard: { [weak self] payload, group, terminal, zone in
@@ -308,6 +318,12 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
     }
     private lazy var maximized: MaximizedTerminalView = {
         let header = themedHost(rootView: MaximizedTerminalHeader(state: workspace,
+            focus: { [weak self] id in
+                // The first click of a double-click may arrive after the terminal went back to its grid.
+                guard let self, self.workspace.selected == .shell(id),
+                      let session = self.sessions.first(where: { $0.id == id }) else { return }
+                self.window.makeFirstResponder(session.view)
+            },
             restore: { [weak self] in self?.restoreToGrid($0) }, close: { [weak self] in self?.removeShell($0) }))
         // AppKit owns the frame; SwiftUI must not size the bar.
         header.sizingOptions = []
@@ -439,6 +455,16 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
             guard let responder = self.window.firstResponder as? NSView else { return true }
             return !self.sessions.contains { responder === $0.view || responder.isDescendant(of: $0.view) }
         }
+        window.peersOfTerminal = { [weak self] terminal in
+            guard let self, let source = self.sessions.first(where: { $0.view === terminal }),
+                  self.workspace.selectedTerminals.contains(source.id) else { return [] }
+            return self.sessions.filter { $0 !== source && self.workspace.selectedTerminals.contains($0.id) }
+                .compactMap { $0.view as? ComposingProcessTerminalView }
+        }
+        window.clickedTerminal = { [weak self] terminal in
+            guard let self, let id = self.sessions.first(where: { $0.view === terminal })?.id else { return }
+            self.workspace.clickOutsideSelection(id)
+        }
         window.responderChanged = { [weak self] responder in
             guard let self, self.workspace.selected == .activity, let view = responder as? NSView,
                   let session = self.sessions.first(where: { view === $0.view || view.isDescendant(of: $0.view) }),
@@ -500,7 +526,7 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
         window.center()
     }
 
-    private static let terminalBarHeight: CGFloat = 36
+    private static let terminalBarHeight: CGFloat = 34
 
     /// Moves the content below the bar, or back up, keeping its size.
     private func slideBody(down: Bool, duration: TimeInterval) {
@@ -576,6 +602,7 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
                                 notifications: AutomationNotifications) -> Bool {
         let id = event.pane
         guard let session = sessions.first(where: { $0.persistentID == id }) else { return false }
+        guard !event.quiet else { return true }
         // The name on the terminal's tab, so the alert and the tab match.
         let tab = workspace.tab(id: session.id)
         let title = tab?.label ?? session.title
@@ -600,6 +627,12 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
             notifications.postCompletion(title: title, summary: event.summary, source: event.sender, pane: id)
         }
         return true
+    }
+
+    /// Takes the unseen alerts of this window's terminals, for the counts on its group tabs.
+    func showUnseenAlerts(_ counts: [UUID: Int]) {
+        let own = Dictionary(uniqueKeysWithValues: sessions.compactMap { session in counts[session.persistentID].map { (session.id, $0) } })
+        if workspace.unseenAlerts != own { workspace.unseenAlerts = own }
     }
 
     /// Reveals the terminal with this persistent ID, if this window owns it.
@@ -677,14 +710,13 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
                 guard let self else { return false }
                 return self.owner?.moveGroup(payload, to: self) ?? false
             }, closeGroup: { [weak self] id in self?.closeGroup(id) },
-            focusTerminal: { [weak self] in self?.focusTerminalInGrid($0) },
             createTerminal: { [weak self] in
                 guard let self else { return }
                 self.createTerminalTab(selecting: self.workspace.selected != .activity)
             }))
         host.sizingOptions = []
         host.widthAnchor.constraint(greaterThanOrEqualToConstant: 220).isActive = true
-        host.heightAnchor.constraint(equalToConstant: WorkspaceTabMetrics.height).isActive = true
+        host.heightAnchor.constraint(equalToConstant: WorkspaceTabMetrics.trayHeight).isActive = true
         item.view = host
         item.autovalidates = false
         if #available(macOS 26, *) { item.isBordered = false; item.isNavigational = true }
@@ -767,6 +799,20 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
         workspace.activityBoards.add()
         workspace.activityTerminal = nil
         select(.activity)
+    }
+
+    /// Opens an empty group in `grid`, with a terminal in each of its places.
+    private func fillGroup(with grid: ActivityGrid) {
+        guard openedWorkspace, workspace.selected == .activity, workspace.activityBoards.current.slots.isEmpty else { return }
+        workspace.activityBoards.setGrid(grid, keeping: nil)
+        for _ in 0..<grid.capacity {
+            let count = sessions.count
+            createTerminalTab(selecting: false)
+            // It failed and said so; don't repeat the alert for every place.
+            if sessions.count == count { break }
+        }
+        if let slot = workspace.activityBoards.current.slots.first,
+           let first = sessions.first(where: { $0.shortcutSlot == slot }) { focusTerminalInGrid(first.id) }
     }
 
     private func closeGroup(_ id: Int) {
@@ -991,12 +1037,15 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
         let shell = ProcessInfo.processInfo.environment["SHELL"] ?? "/bin/zsh"
         window.contentView?.layoutSubtreeIfNeeded()
         let initialDirectory = directory ?? FileManager.default.homeDirectoryForCurrentUser.path
+        let slot = TerminalSlots.assign(occupied: sessions.map(\.shortcutSlot), preferred: restoredSlot)
         let initialFrame: CGRect
         if workspace.selected == .activity, body.bounds.width > 0, body.bounds.height > 0 {
-            // A new terminal fills the next free card on this page, or starts the next page.
-            let board = workspace.activityBoards.current
-            let index = !startingPage && board.visibleSlots.count < board.visibleGrid.capacity ? board.visibleSlots.count : 0
-            let layout = ActivityTileLayout(viewport: body.bounds.size, grid: board.visibleGrid, count: index + 1)
+            // The size of its card once the page has made room for it.
+            var board = workspace.activityBoards.current
+            board.insert(slot, startingPage: startingPage)
+            let shown = Array(board.visibleSlots)
+            let index = shown.firstIndex(of: slot) ?? 0
+            let layout = ActivityTileLayout(viewport: body.bounds.size, grid: board.visibleGrid, count: shown.count)
             initialFrame = CGRect(origin: .zero, size: layout.terminalSize(at: index))
         } else {
             initialFrame = body.contentFrame(inset: WorkspaceContentView.terminalInset) ?? .zero
@@ -1007,7 +1056,6 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
         terminal.nativeBackgroundColor = PromptSetup.background(forShell: shell)
         terminal.nativeForegroundColor = NSColor(white: 0.93, alpha: 1)
         serial += 1
-        let slot = TerminalSlots.assign(occupied: sessions.map(\.shortcutSlot), preferred: restoredSlot)
         let session = Session(serial, terminal, "\(URL(fileURLWithPath: shell).lastPathComponent) · \(serial)", shortcutSlot: slot, persistentID: persistentID ?? UUID())
         session.directory = initialDirectory
         do {
@@ -1337,15 +1385,26 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
     fileprivate private(set) var terminalStatuses: [UUID: TerminalStatus] = [:]
     private var terminalPoller: TerminalStatusPoller<[UUID: TerminalStatus]>?
     private var lastSavedSnapshots: [WindowSnapshot]?
+    private struct UnseenCount: Equatable {
+        /// Every reply, for the group tabs.
+        var replies = 0
+        /// Replies that also showed an alert, for the Dock badge.
+        var alerts = 0
+    }
     /// Completed Claude responses per terminal that the user has not looked at yet.
-    private var unseenCompletions: [UUID: Int] = [:] {
+    private var unseenCompletions: [UUID: UnseenCount] = [:] {
         didSet {
             guard unseenCompletions != oldValue else { return }
-            let total = unseenCompletions.values.reduce(0, +)
+            let total = unseenCompletions.values.reduce(0) { $0 + $1.alerts }
             NSApp.dockTile.badgeLabel = total > 0 ? String(total) : nil
             // Recent macOS hides dock badges unless notification badges are allowed.
             UNUserNotificationCenter.current().setBadgeCount(total) { _ in }
+            showUnseenAlerts()
         }
+    }
+    private func showUnseenAlerts() {
+        let counts = unseenCompletions.mapValues(\.replies)
+        for controller in windows { controller.showUnseenAlerts(counts) }
     }
 
     // Viewing a terminal reads its completions; closed terminals drop theirs.
@@ -1405,6 +1464,29 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
                     self?.confirmations.respond(jobLabel: question.jobLabel, nonce: question.nonce, index: index)
                 })
         }
+        BrowserMonitorHost.shared.onAlert = { [weak self] monitor, message in
+            guard let self else { return }
+            let id = monitor.id
+            switch AlertDestination.current {
+            case .notch:
+                // One card per monitor: its latest change replaces the earlier one.
+                let card = "monitor." + id.uuidString
+                self.completions.retract(id: card)
+                self.completions.showQuestion(id: card, automation: monitor.title, question: message, options: ["Open", "Stop"],
+                    screen: self.activeWindow?.nsWindow.screen,
+                    open: { [weak self] in self?.confirmations.openAutomation?(id) },
+                    answer: { [weak self, weak monitor] index in
+                        if index == 0 { self?.confirmations.openAutomation?(id) }
+                        else if let monitor { BrowserMonitorHost.shared.stop(monitor) }
+                    })
+            case .notificationCenter:
+                self.confirmations.postMonitor(id: id, title: monitor.title, message: message)
+            }
+        }
+        BrowserMonitorHost.shared.onQuiet = { [weak self] monitor in
+            self?.completions.retract(id: "monitor." + monitor.id.uuidString)
+            self?.confirmations.withdrawMonitor(id: monitor.id)
+        }
         confirmations.retractQuestion = { [weak self] id in self?.completions.retract(id: id) }
         // A separate profile must not answer or display the real automations.
         if PersistentTerminal.profile == nil {
@@ -1413,6 +1495,15 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
             try? FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
             try? Data((Bundle.main.bundlePath + "\n").utf8).write(to: support.appendingPathComponent("app-path"), options: .atomic)
             confirmations.start()
+            JobScheduler().adoptBrowserLaunchers()
+            BrowserRunHost.shared.poll()
+            Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in
+                MainActor.assumeIsolated { BrowserRunHost.shared.poll() }
+            }
+        }
+        NotificationCenter.default.addObserver(forName: .bananaOpenAutomation, object: nil, queue: .main) { [weak self] note in
+            guard let id = note.object as? UUID else { return }
+            MainActor.assumeIsolated { self?.confirmations.openAutomation?(id) }
         }
         notchTerminal.groups = { [weak self] in self?.notchWindow?.notchGroups ?? [] }
         notchTerminal.preferredTerminal = { [weak self] in self?.notchWindow?.lastTerminal }
@@ -1438,13 +1529,18 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
                             guard controller.notifyClaudeCompletion(event, using: self.completions, notifications: self.confirmations) else { continue }
                             // A response finished in the terminal being watched needs no badge.
                             if !(NSApp.isActive && controller.visibleTerminal == event.pane) {
-                                self.unseenCompletions[event.pane, default: 0] += 1
+                                var count = self.unseenCompletions[event.pane] ?? UnseenCount()
+                                count.replies += 1
+                                if !event.quiet { count.alerts += 1 }
+                                self.unseenCompletions[event.pane] = count
                             }
                             break
                         }
                     }
                 }
                 self?.clearSeenCompletions()
+                // Terminals may have moved to another window since the counts changed.
+                self?.showUnseenAlerts()
             }
         }
         notificationTimer?.tolerance = 0.2
@@ -1700,6 +1796,12 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
 }
 
 // After every top-level global above is initialized (fonts, colors).
+MainActor.assumeIsolated {
+    if CommandLine.arguments.contains("--browser-run") {
+        BrowserRunner.startIfRequested()
+        return
+    }
+}
 #if DEBUG
 MainActor.assumeIsolated { DebugSnapshots.renderIfRequested() }
 #endif

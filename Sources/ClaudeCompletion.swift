@@ -32,6 +32,8 @@ struct ClaudeCompletion {
     let timestamp: TimeInterval
     /// Plain-text preview of the agent's final reply, already trimmed by the hook.
     let summary: String?
+    /// Background work is still running: count the reply without showing an alert.
+    let quiet: Bool
 
     /// What a hook writes: Claude and Codex name their terminal; Grok names its
     /// session, which `resolve` maps to a terminal.
@@ -41,6 +43,7 @@ struct ClaudeCompletion {
         let session: String?
         let timestamp: TimeInterval
         let summary: String?
+        let quiet: Bool?
     }
 
     static func drain(_ directory: URL, now: Date = Date(),
@@ -55,7 +58,8 @@ struct ClaudeCompletion {
                   (0...60).contains(now.timeIntervalSince1970 - record.timestamp),
                   let pane = record.pane ?? record.session.flatMap({ resolve(record.source ?? .claude, $0) })
             else { return nil }
-            return ClaudeCompletion(source: record.source, pane: pane, timestamp: record.timestamp, summary: record.summary)
+            return ClaudeCompletion(source: record.source, pane: pane, timestamp: record.timestamp, summary: record.summary,
+                                    quiet: record.quiet ?? false)
         }.sorted { $0.timestamp < $1.timestamp }
     }
 }
@@ -119,13 +123,17 @@ enum GrokCompletions {
 struct IslandHeader {
     let name: String
     let status: String
+    /// Short label for the right notch ear badge on single-alert cards.
+    let badge: String
     let icon: String
     var announcement: String { name + " · " + status }
-    init(name: String, status: String, icon: String = "bell.fill") {
-        self.name = name; self.status = status; self.icon = icon
+    init(name: String, status: String, badge: String = "Done", icon: String = "bell.fill") {
+        self.name = name; self.status = status; self.badge = badge; self.icon = icon
     }
-    init(_ source: ClaudeCompletion.Source) { self.init(name: source.name, status: source.status) }
-    static let automation = IslandHeader(name: "Automation", status: "Needs input", icon: "gearshape.2.fill")
+    init(_ source: ClaudeCompletion.Source) {
+        self.init(name: source.name, status: source.status, badge: source == .test ? "Test" : "Done")
+    }
+    static let automation = IslandHeader(name: "Automation", status: "Needs input", badge: "Input", icon: "gearshape.2.fill")
 }
 
 /// Where a completion came from, shown on its card: the program's logo, the
@@ -139,8 +147,17 @@ struct CompletionOrigin {
     var group: String? = nil
     var branch: String? = nil
     var accent: NSColor? = nil
+    /// Project folder only when it adds information beyond the group name.
+    var distinctProject: String? {
+        guard let project, !project.isEmpty else { return nil }
+        if let group, group.caseInsensitiveCompare(project) == .orderedSame { return nil }
+        return project
+    }
+    var hasMeta: Bool {
+        !(group?.isEmpty ?? true) || distinctProject != nil || !(branch?.isEmpty ?? true)
+    }
     var meta: String? {
-        let parts = [project, group, branch].compactMap { $0 }.filter { !$0.isEmpty }
+        let parts = [group, distinctProject, branch].compactMap { $0 }.filter { !$0.isEmpty }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
@@ -547,9 +564,10 @@ private struct IslandGeometry {
 
 private enum CompletionIslandMetrics {
     static let bezelOverflow: CGFloat = 20
-    static let mediumWidth: CGFloat = 340
-    /// Reply previews wrap to this many lines; the card height reserves them up front.
-    static let summaryLineLimit = 3
+    static let mediumWidth: CGFloat = 356
+    /// Reply previews wrap to 2 lines below metadata (or 3 when there is no metadata).
+    static let summaryLineLimit = 2
+    static let summaryLineSpacing: CGFloat = 2.5
     /// A card holds at most this many completions, one shown at a time.
     static let pageLimit = 9
     /// Up to this many completions show as dots; more show "3 / 9".
@@ -558,21 +576,24 @@ private enum CompletionIslandMetrics {
     /// The pill is as wide as the card, with a chin below the notch for the countdown.
     static let pillChin: CGFloat = 8
     /// The countdown line along the bottom of the pill.
-    static let countdownHeight: CGFloat = 4
-    /// The card text's right edge; the ears' count and dots end there too.
-    static let earTrailing: CGFloat = 18
-    /// The card text's left edge, past the group's color strip when there is
-    /// one; the ears' logo starts there too.
-    static func contentLeading(accent: Bool) -> CGFloat { accent ? 21 : 18 }
+    static let countdownHeight: CGFloat = 3.5
+    /// Unified horizontal margin for ears, card content, and the anchored footer.
+    static let earHorizontal: CGFloat = 16
+    static let earTrailing: CGFloat = earHorizontal
+    /// Width of the header accent bar plus its gap to the title.
+    static let accentBarWidth: CGFloat = 3
+    static let accentBarGap: CGFloat = 9
+    static let accentContentOffset: CGFloat = accentBarWidth + accentBarGap
     /// The pill on displays without a notch.
-    static let pillWidth: CGFloat = 240
+    static let pillWidth: CGFloat = 248
     static let pillHeight: CGFloat = 30
     static func pillRadius(height: CGFloat) -> CGFloat { min(16, height / 2) }
 
-    /// Medium cards: padding above the first line, spacing between lines, and the
-    /// gap kept between the last line and the black-to-glass fade / hover tray.
-    static let mediumTopPadding: CGFloat = 4
-    static let mediumLineSpacing: CGFloat = 5
+    /// Medium cards: padding above the first line, spacing between sections, and the
+    /// gap kept between the summary and the anchored footer.
+    static let mediumTopPadding: CGFloat = 6
+    static let titleToMetaSpacing: CGFloat = 4
+    static let mediumLineSpacing: CGFloat = 7
     static let mediumBottomGap: CGFloat = 10
 
     private static var lineHeights: [String: CGFloat] = [:]
@@ -588,34 +609,33 @@ private enum CompletionIslandMetrics {
         return height
     }
 
-    @MainActor static var headerHeight: CGFloat { max(lineHeight(11, .semibold), lineHeight(17, .medium)) }
-    /// Header, title, then three lines: the group and branch line, when there
-    /// is one, takes the first of them. Every card is this tall, so switching
-    /// between completions never resizes it.
-    /// Beside a notch the header's logo and dots sit in the ears instead.
+    @MainActor static var headerHeight: CGFloat { max(lineHeight(11, .semibold), 19) }
+    @MainActor static var metaHeight: CGFloat { max(lineHeight(11, .semibold), 17) }
+    @MainActor static var summaryHeight: CGFloat {
+        lineHeight(12.5, .medium) * CGFloat(summaryLineLimit) + summaryLineSpacing * CGFloat(summaryLineLimit - 1) + 2
+    }
+    /// Header (when non-notched), title + metadata block, then two airy lines of
+    /// summary. Every card shares this height so paging never resizes the panel.
     @MainActor static func cardValueHeight(header: Bool) -> CGFloat {
-        mediumValueHeight(lines: (header ? [headerHeight] : [])
-                          + [lineHeight(15, .bold), lineHeight(11.5, .medium) * CGFloat(summaryLineLimit)])
+        let titleBlock = lineHeight(15, .bold) + titleToMetaSpacing + metaHeight
+        let sections = (header ? [headerHeight] : []) + [titleBlock, summaryHeight]
+        return mediumValueHeight(lines: sections)
     }
 
-    /// Height of a medium card from its line heights, top to bottom.
+    /// Height of a medium card from its section heights, top to bottom.
     static func mediumValueHeight(lines: [CGFloat]) -> CGFloat {
         mediumTopPadding + lines.reduce(0, +)
             + mediumLineSpacing * CGFloat(max(0, lines.count - 1)) + mediumBottomGap
     }
-    /// The 34 pt buttons sit at the bottom of this band, leaving a 10 pt gap
-    /// between the content and the controls.
-    static let expandedTrayHeight: CGFloat = 44
+    /// Anchored 32 pt footer controls with a 4 pt gap below the summary.
+    static let expandedTrayHeight: CGFloat = 36
     static let collapseDelay: Duration = .milliseconds(160)
-    /// Glass band at the very bottom, collapsed or expanded. Kept short so the
-    /// island fits its content; the fade doesn't need to cover the whole band.
-    static let glassRimHeight: CGFloat = 16
-    /// The black starts fading this far above the end of the content and keeps
-    /// fading all the way to the bottom edge, so the tray sits on a long, gentle
-    /// gradient rather than on bare glass.
-    static let fadeOverlap: CGFloat = 12
+    /// Glass band at the very bottom below the footer.
+    static let glassRimHeight: CGFloat = 14
+    /// The black starts fading above the footer so the buttons sit over subtle glass.
+    static let fadeOverlap: CGFloat = 14
     /// A faint tint left at the very bottom so the glass never reads as a hard cut.
-    static let fadeEndOpacity: Double = 0.1
+    static let fadeEndOpacity: Double = 0.14
     static let cornerRadius: CGFloat = 20
 
     static func bodyHeight(isExpanded: Bool, valueHeight: CGFloat) -> CGFloat {
@@ -624,6 +644,36 @@ private enum CompletionIslandMetrics {
 
     static func topInset(for notchHeight: CGFloat) -> CGFloat {
         notchHeight > 0 ? notchHeight : 16
+    }
+}
+
+/// Compact status pill for the right notch ear (and non-notched card header).
+private struct IslandStatusBadge: View {
+    let text: String
+    let dotColor: Color
+    var textColor: Color = .white.opacity(0.8)
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Circle()
+                .fill(dotColor)
+                .frame(width: 5.5, height: 5.5)
+            Text(verbatim: text)
+                .font(SuiteFont.font(size: 10.5, weight: .semibold))
+                .foregroundStyle(textColor)
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 7)
+        .padding(.vertical, 2.5)
+        .background {
+            Capsule(style: .continuous)
+                .fill(Color.white.opacity(0.08))
+                .overlay {
+                    Capsule(style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.11), lineWidth: 0.5)
+                }
+        }
+        .fixedSize()
     }
 }
 
@@ -702,9 +752,9 @@ private struct CompletionIslandView: View {
             // The card's contents drop down from the menu bar as the island
             // opens, and slide back up into the notch first when it closes.
             if g.hasNotch {
-                // The logo stays put in the left ear, pill or card.
+                // The logo stays put in the left ear, aligned with the card's left edge.
                 IslandLogo(header: entry.header, origin: entry.origin, size: 15)
-                    .padding(.leading, M.contentLeading(accent: entry.origin.accent != nil))
+                    .padding(.leading, M.earHorizontal)
                     .frame(width: g.pill.width, height: g.notchHeight, alignment: .leading)
                     .offset(y: M.bezelOverflow)
                     .accessibilityHidden(true)
@@ -719,18 +769,27 @@ private struct CompletionIslandView: View {
                            value: expanded)
                 .allowsHitTesting(expanded)
                 .accessibilityHidden(!expanded)
-            if g.hasNotch && several {
-                // The open card's dots, in the right ear where the pill shows the count.
-                CompletionPageDots(count: entries.count, titles: entries.map(\.title), presentation: presentation,
-                                   maxWidth: g.cardEarWidth)
-                    .padding(.trailing, M.earTrailing)
-                    .frame(width: g.cardWidth, height: g.notchHeight, alignment: .trailing)
-                    .offset(y: M.bezelOverflow)
-                    .opacity(expanded ? 1 : 0)
-                    .animation(reduceMotion ? nil : expanded ? .easeOut(duration: 0.2).delay(0.08) : .easeIn(duration: 0.1),
-                               value: expanded)
-                    .allowsHitTesting(expanded)
-                    .accessibilityHidden(!expanded)
+            if g.hasNotch {
+                // Right ear on the open card: page dots for multiple alerts, or a compact status badge for one.
+                Group {
+                    if several {
+                        CompletionPageDots(count: entries.count, titles: entries.map(\.title), presentation: presentation,
+                                           activeColor: accent, maxWidth: g.cardEarWidth)
+                    } else {
+                        IslandStatusBadge(text: entry.header.badge,
+                                          dotColor: choices.isEmpty ? Color(red: 0.188, green: 0.820, blue: 0.345) : .orange,
+                                          textColor: choices.isEmpty ? .white.opacity(0.80) : .orange)
+                            .accessibilityHidden(true)
+                    }
+                }
+                .padding(.trailing, M.earHorizontal)
+                .frame(width: g.cardWidth, height: g.notchHeight, alignment: .trailing)
+                .offset(y: M.bezelOverflow)
+                .opacity(expanded ? 1 : 0)
+                .animation(reduceMotion ? nil : expanded ? .easeOut(duration: 0.2).delay(0.08) : .easeIn(duration: 0.1),
+                           value: expanded)
+                .allowsHitTesting(expanded && several)
+                .accessibilityHidden(!expanded || !several)
             }
         }
         .frame(width: g.canvas.width, height: g.canvas.height, alignment: .top)
@@ -815,10 +874,13 @@ private struct CompletionIslandView: View {
                     .foregroundStyle(Color.black.opacity(0.86))
                     .padding(.horizontal, 5)
                     .frame(minWidth: 17, minHeight: 17)
-                    .background(Color.orange, in: Capsule())
+                    .background(accent, in: Capsule())
                     .contentTransition(.numericText())
             } else {
-                Circle().fill(accent).frame(width: 7, height: 7)
+                Circle()
+                    .fill(accent)
+                    .frame(width: 7, height: 7)
+                    .shadow(color: accent.opacity(0.6), radius: 4)
             }
         }
         .padding(.leading, 12)
@@ -833,7 +895,8 @@ private struct CompletionIslandView: View {
         VStack(spacing: 0) {
             Button(action: activate) {
                 ZStack(alignment: .topLeading) {
-                    CompletionAlertIslandCard(entry: entry, showsHeader: !geometry.hasNotch, showsStatus: !several)
+                    CompletionAlertIslandCard(entry: entry, showsHeader: !geometry.hasNotch, showsStatus: !several,
+                                              isQuestion: !choices.isEmpty)
                         .id(index)
                         .transition(.asymmetric(
                             insertion: .offset(x: 28 * presentation.direction).combined(with: .opacity),
@@ -850,9 +913,10 @@ private struct CompletionIslandView: View {
             // Outside the card's button, so a dot switches instead of opening.
             .overlay(alignment: .topTrailing) {
                 if several && !geometry.hasNotch {
-                    CompletionPageDots(count: entries.count, titles: entries.map(\.title), presentation: presentation)
+                    CompletionPageDots(count: entries.count, titles: entries.map(\.title), presentation: presentation,
+                                       activeColor: accent)
                         .padding(.top, M.mediumTopPadding)
-                        .padding(.trailing, 14)
+                        .padding(.trailing, M.earHorizontal)
                 }
             }
             .frame(height: geometry.valueHeight, alignment: .top)
@@ -864,94 +928,164 @@ private struct CompletionIslandView: View {
     }
 
     private var trayControls: some View {
-        HStack(spacing: choices.isEmpty ? 18 : 10) {
-            ForEach(Array(choices.enumerated()), id: \.offset) { index, choice in
-                Button { answer(index) } label: {
-                    Text(verbatim: choice)
-                        .font(SuiteFont.font(size: 13, weight: .semibold))
-                        .lineLimit(1)
-                        .fixedSize()
-                        .padding(.horizontal, 14)
+        HStack(spacing: 8) {
+            if choices.isEmpty {
+                Button(action: activate) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "terminal")
+                            .font(.system(size: 13.5, weight: .semibold))
+                        Text("Open Terminal")
+                            .font(SuiteFont.font(size: 12, weight: .semibold))
+                            .lineLimit(1)
+                    }
                 }
-                .buttonStyle(IslandTrayButtonStyle(prominent: index == 0))
-                .accessibilityLabel(choice)
+                .buttonStyle(IslandFooterButtonStyle(role: .primary, fullWidth: true))
+                .help("Open terminal")
+                .accessibilityLabel("Open terminal")
+            } else {
+                ForEach(Array(choices.enumerated()), id: \.offset) { index, choice in
+                    Button { answer(index) } label: {
+                        Text(verbatim: choice)
+                            .font(SuiteFont.font(size: 12, weight: .semibold))
+                            .lineLimit(1)
+                    }
+                    .buttonStyle(IslandFooterButtonStyle(role: index == 0 ? .accent(accent) : .secondary, fullWidth: true))
+                    .accessibilityLabel(choice)
+                }
+                Button(action: activate) {
+                    Image(systemName: "arrow.up.forward.app")
+                        .font(.system(size: 13, weight: .semibold))
+                }
+                .buttonStyle(IslandFooterButtonStyle(role: .secondary, fullWidth: false))
+                .help("Open automation")
+                .accessibilityLabel("Open automation")
             }
-            if !choices.isEmpty { Spacer(minLength: 0) }
-            Button(action: activate) { Image(systemName: choices.isEmpty ? "terminal" : "arrow.up.forward.app") }
-                .buttonStyle(IslandTrayButtonStyle(prominent: choices.isEmpty, title: choices.isEmpty ? "Terminal" : "Open"))
-                .help(choices.isEmpty ? "Open terminal" : "Open automation")
-                .accessibilityLabel(choices.isEmpty ? "Open terminal" : "Open automation")
-            Button(action: close) { Image(systemName: "xmark") }
-                .buttonStyle(IslandTrayButtonStyle(title: several ? "Close all" : "Close"))
-                .help(several ? "Dismiss all alerts" : "Dismiss alert")
-                .accessibilityLabel(several ? "Dismiss all alerts" : "Dismiss alert")
+            Button(action: close) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 12, weight: .semibold))
+            }
+            .buttonStyle(IslandFooterButtonStyle(role: .secondary, fullWidth: false))
+            .help(several ? "Dismiss all alerts" : "Dismiss alert")
+            .accessibilityLabel(several ? "Dismiss all alerts" : "Dismiss alert")
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, M.earHorizontal)
     }
 }
 
 private struct CompletionAlertIslandCard: View {
     let entry: CompletionIslandView.Entry
-    /// Off beside a notch, whose ears hold the logo and dots.
+    /// Off beside a notch, whose ears hold the logo and status/dots.
     var showsHeader = true
     /// Off when page dots take the status's place.
     var showsStatus = true
+    var isQuestion = false
     private typealias M = CompletionIslandMetrics
 
+    private var accentColor: Color { entry.origin.accent.map { Color(nsColor: $0) } ?? .orange }
+    private var hasAccent: Bool { entry.origin.accent != nil }
+
     var body: some View {
-        let meta = entry.origin.meta
-        HStack(alignment: .top, spacing: 9) {
-            if let accent = entry.origin.accent {
-                // The group's color, down the card's left edge.
-                Capsule().fill(Color(nsColor: accent))
-                    .frame(width: 3)
-                    .frame(maxHeight: .infinity)
-                    .accessibilityHidden(true)
-            }
-            VStack(alignment: .leading, spacing: M.mediumLineSpacing) {
-                if showsHeader {
+        let hasMeta = entry.origin.hasMeta
+        VStack(alignment: .leading, spacing: M.mediumLineSpacing) {
+            if showsHeader {
                 HStack(spacing: 6) {
-                    IslandLogo(header: entry.header, origin: entry.origin, size: 12)
+                    IslandLogo(header: entry.header, origin: entry.origin, size: 13)
                     Text(verbatim: entry.header.name)
-                        .font(SuiteFont.font(size: 11, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.6))
+                        .font(SuiteFont.font(size: 11.5, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.62))
                     Spacer(minLength: 8)
-                    Text(verbatim: entry.header.status)
-                        .font(SuiteFont.font(size: 17, weight: .medium))
-                        .monospacedDigit()
-                        .foregroundStyle(.orange)
+                    IslandStatusBadge(text: entry.header.badge,
+                                      dotColor: isQuestion ? .orange : Color(red: 0.188, green: 0.820, blue: 0.345),
+                                      textColor: isQuestion ? .orange : .white.opacity(0.80))
                         .opacity(showsStatus ? 1 : 0)
                         .accessibilityHidden(!showsStatus)
                 }
                 .frame(height: M.headerHeight)
-                }
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(verbatim: entry.title)
-                        .font(SuiteFont.font(size: 15, weight: .bold))
-                        .foregroundStyle(.white)
-                    if let meta {
-                        Text(verbatim: meta)
-                            .font(SuiteFont.font(size: 11.5, weight: .medium))
-                            .foregroundStyle(.white.opacity(0.45))
-                    }
-                }
-                Text(verbatim: entry.summary ?? "Check the terminal for the result")
-                    .font(SuiteFont.font(size: 11.5, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.7))
-                    .lineLimit(entry.summary == nil ? 1 : M.summaryLineLimit - (meta == nil ? 0 : 1))
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 0)
             }
+            // Title + structured metadata, with the group's color bar scoped to this header block.
+            VStack(alignment: .leading, spacing: M.titleToMetaSpacing) {
+                Text(verbatim: entry.title)
+                    .font(SuiteFont.font(size: 15, weight: .bold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                if hasMeta {
+                    metadataRow
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.leading, hasAccent ? M.accentContentOffset : 0)
+            .overlay(alignment: .leading) {
+                if let accent = entry.origin.accent {
+                    Capsule(style: .continuous)
+                        .fill(Color(nsColor: accent))
+                        .frame(width: M.accentBarWidth)
+                        .padding(.vertical, 2)
+                        .accessibilityHidden(true)
+                }
+            }
+            Text(verbatim: entry.summary ?? "Check the terminal for the result")
+                .font(SuiteFont.font(size: 12.5, weight: .medium))
+                .foregroundStyle(.white.opacity(0.78))
+                .lineSpacing(M.summaryLineSpacing)
+                .lineLimit(entry.summary == nil ? 1 : hasMeta ? M.summaryLineLimit : M.summaryLineLimit + 1)
+                .truncationMode(.tail)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.leading, hasAccent ? M.accentContentOffset : 0)
+            Spacer(minLength: 0)
         }
-        .lineLimit(1)
-        .truncationMode(.tail)
-        .padding(.leading, entry.origin.accent == nil ? M.contentLeading(accent: false) : 9)
-        .padding(.trailing, M.earTrailing)
+        .padding(.horizontal, M.earHorizontal)
         .padding(.top, M.mediumTopPadding)
         .padding(.bottom, M.mediumBottomGap)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
+    }
+
+    private var metadataRow: some View {
+        let group = entry.origin.group?.isEmpty == false ? entry.origin.group : nil
+        let project = entry.origin.distinctProject
+        let branch = entry.origin.branch?.isEmpty == false ? entry.origin.branch : nil
+        return HStack(spacing: 6) {
+            if let group {
+                HStack(spacing: 4) {
+                    Circle()
+                        .fill(accentColor)
+                        .frame(width: 6, height: 6)
+                        .accessibilityHidden(true)
+                    Text(verbatim: group)
+                        .font(SuiteFont.font(size: 11, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.84))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+            }
+            if let project {
+                Text(verbatim: group == nil ? project : "· " + project)
+                    .font(SuiteFont.font(size: 11, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.48))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            if let branch {
+                HStack(spacing: 3) {
+                    Image(systemName: "arrow.triangle.branch")
+                        .font(.system(size: 9, weight: .semibold))
+                        .accessibilityHidden(true)
+                    Text(verbatim: branch)
+                        .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                .foregroundStyle(.white.opacity(0.68))
+                .padding(.horizontal, 6)
+                .padding(.vertical, 1.5)
+                .background(Color.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                .layoutPriority(1)
+            }
+            Spacer(minLength: 0)
+        }
+        .frame(height: M.metaHeight)
     }
 }
 
@@ -961,6 +1095,7 @@ private struct CompletionPageDots: View {
     let count: Int
     let titles: [String]
     @ObservedObject var presentation: CompletionIslandPresentation
+    var activeColor: Color = .orange
     /// Falls back to "3 / 9" when the dots would be wider.
     var maxWidth: CGFloat = .infinity
 
@@ -976,10 +1111,12 @@ private struct CompletionPageDots: View {
             if dotsFit {
                 HStack(spacing: 0) {
                     ForEach(0..<count, id: \.self) { index in
-                        CompletionPageDot(selected: presentation.selected == index, compact: compact) { presentation.select(index) }
-                            .accessibilityLabel("Show \(titles[index])")
-                            .accessibilityValue("\(index + 1) of \(count)")
-                            .accessibilityAddTraits(presentation.selected == index ? .isSelected : [])
+                        CompletionPageDot(selected: presentation.selected == index, activeColor: activeColor, compact: compact) {
+                            presentation.select(index)
+                        }
+                        .accessibilityLabel("Show \(titles[index])")
+                        .accessibilityValue("\(index + 1) of \(count)")
+                        .accessibilityAddTraits(presentation.selected == index ? .isSelected : [])
                     }
                 }
             } else {
@@ -997,6 +1134,7 @@ private struct CompletionPageDots: View {
 
 private struct CompletionPageDot: View {
     let selected: Bool
+    var activeColor: Color = .orange
     /// Tighter spacing, to fit beside a notch.
     var compact = false
     let action: () -> Void
@@ -1010,7 +1148,7 @@ private struct CompletionPageDot: View {
     var body: some View {
         Button(action: action) {
             Capsule()
-                .fill(selected ? Color.orange : Color.white.opacity(hovered ? 0.75 : 0.35))
+                .fill(selected ? activeColor : Color.white.opacity(hovered ? 0.75 : 0.35))
                 .frame(width: selected ? 14 : 6, height: 6)
                 .frame(width: Self.width(selected: selected, compact: compact), height: 22)
                 .contentShape(Rectangle())
@@ -1031,80 +1169,93 @@ private struct CompletionCountdownBar: View {
         TimelineView(.animation(minimumInterval: 1.0 / 30, paused: countdown == nil || countdown?.paused != nil)) { context in
             let fraction = countdown.map { min(1, $0.remaining(at: context.date) / $0.total) } ?? 0
             GeometryReader { proxy in
-                Capsule().fill(color.opacity(0.9))
-                    .frame(width: proxy.size.width * fraction)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.white.opacity(0.10))
+                    Capsule().fill(color.opacity(0.92))
+                        .frame(width: proxy.size.width * fraction)
+                }
             }
         }
         .opacity(countdown == nil ? 0 : 1)
     }
 }
 
-/// Icon-only controls on the bare-glass tray. Every glyph sits on a translucent
-/// dark circle so it reads over any wallpaper, including white; the primary
-/// action's circle is a little stronger, and hover brightens it.
-private struct IslandTrayButtonStyle: ButtonStyle {
-    var prominent = false
-    /// Shown beside the icon while hovered, since tooltips don't appear on
-    /// the non-key island.
-    var title: String? = nil
+/// Anchored capsule controls at the bottom of the card. Each button uses a dark
+/// translucent wash + subtle rim so it stays crisp over any wallpaper behind the glass.
+private struct IslandFooterButtonStyle: ButtonStyle {
+    enum Role {
+        case primary
+        case secondary
+        case accent(Color)
+    }
+    let role: Role
+    let fullWidth: Bool
 
     func makeBody(configuration: Configuration) -> some View {
-        IslandTrayButton(configuration: configuration, prominent: prominent, title: title)
+        IslandFooterButton(configuration: configuration, role: role, fullWidth: fullWidth)
     }
 }
 
 /// Hover state lives in a real view; ButtonStyle itself is not a stable state host.
-private struct IslandTrayButton: View {
+private struct IslandFooterButton: View {
     let configuration: ButtonStyleConfiguration
-    let prominent: Bool
-    let title: String?
+    let role: IslandFooterButtonStyle.Role
+    let fullWidth: Bool
     @State private var isHovered = false
 
-    private var circleOpacity: Double {
-        if prominent { return isHovered ? 0.62 : 0.45 }
-        return isHovered ? 0.55 : 0.30
+    private var baseFill: Color {
+        switch role {
+        case .primary: return Color.black.opacity(isHovered ? 0.56 : 0.44)
+        case .secondary: return Color.black.opacity(isHovered ? 0.48 : 0.32)
+        case .accent(let color): return color.opacity(isHovered ? 0.96 : 0.84)
+        }
     }
 
-    private var showsTitle: Bool { isHovered && title?.isEmpty == false }
+    private var whiteWash: Double {
+        switch role {
+        case .primary: return isHovered ? 0.18 : 0.11
+        case .secondary: return isHovered ? 0.14 : 0.07
+        case .accent: return isHovered ? 0.10 : 0.0
+        }
+    }
+
+    private var borderOpacity: Double {
+        switch role {
+        case .primary: return isHovered ? 0.38 : 0.22
+        case .secondary: return isHovered ? 0.30 : 0.14
+        case .accent: return isHovered ? 0.42 : 0.26
+        }
+    }
+
+    private var foregroundOpacity: Double {
+        switch role {
+        case .primary, .accent: return 1.0
+        case .secondary: return isHovered ? 0.96 : 0.78
+        }
+    }
 
     var body: some View {
         let pressed = configuration.isPressed
-        // Hovering widens the circle into a pill that names the button.
-        return HStack(spacing: 6) {
-            configuration.label
-                .font(.system(size: prominent ? 16 : 14, weight: .semibold))
-            if showsTitle, let title {
-                Text(title)
-                    .font(SuiteFont.font(size: 12, weight: .semibold))
-                    .lineLimit(1)
-                    .fixedSize()
-                    .transition(.opacity.combined(with: .move(edge: .leading)))
+        return configuration.label
+            .foregroundStyle(Color.white.opacity(foregroundOpacity))
+            .padding(.horizontal, fullWidth ? 12 : 0)
+            .frame(maxWidth: fullWidth ? .infinity : nil)
+            .frame(minWidth: 32, minHeight: 32, maxHeight: 32)
+            .background {
+                Capsule(style: .continuous)
+                    .fill(baseFill)
+                    .overlay { Capsule(style: .continuous).fill(Color.white.opacity(whiteWash)) }
+                    .overlay {
+                        Capsule(style: .continuous)
+                            .strokeBorder(Color.white.opacity(borderOpacity), lineWidth: isHovered ? 0.8 : 0.5)
+                    }
             }
-        }
-        .foregroundStyle(Color.white.opacity(prominent || isHovered ? 1 : 0.85))
-        .padding(.horizontal, showsTitle ? 12 : 0)
-        .frame(minWidth: 34)
-        .frame(height: 34)
-        .background {
-            Capsule(style: .circular)
-                .fill(Color.black.opacity(circleOpacity))
-                // Hover: a soft white wash inside and a brighter rim.
-                .overlay { Capsule(style: .circular).fill(Color.white.opacity(isHovered ? 0.12 : 0)) }
-                .overlay {
-                    Capsule(style: .circular).strokeBorder(Color.white.opacity(isHovered ? 0.45 : prominent ? 0.22 : 0.12),
-                                                           lineWidth: isHovered ? 1 : 0.5)
-                }
-                .shadow(color: .white.opacity(isHovered ? 0.18 : 0), radius: 6)
-        }
-        .contentShape(Capsule(style: .circular))
-        .scaleEffect(pressed ? 0.92 : isHovered ? 1.05 : 1)
-        .opacity(pressed ? 0.8 : 1)
-        .animation(.spring(response: 0.25, dampingFraction: 0.78), value: isHovered)
-        .animation(.easeOut(duration: 0.12), value: pressed)
-        // The island never becomes key, so SwiftUI's onHover can stay silent;
-        // the always-active tracking area used for the island itself works here.
-        .background { IslandButtonHoverTracker { isHovered = $0 } }
+            .contentShape(Capsule(style: .continuous))
+            .scaleEffect(pressed ? 0.97 : 1)
+            .opacity(pressed ? 0.86 : 1)
+            .animation(.easeOut(duration: 0.14), value: isHovered)
+            .animation(.easeOut(duration: 0.10), value: pressed)
+            .background { IslandButtonHoverTracker { isHovered = $0 } }
     }
 }
 

@@ -11,14 +11,19 @@ zstd_include=Vendor/BananaZstd/Sources/BananaZstd/include
 zstd_object="$out/zstddeclib.o"
 
 # Not run here: checks that link SwiftTerm from the Xcode build (AutomationTerminal,
-# PersistentTerminal, TerminalComposition, ThemeMarketplace), APIKeyStore (uses the
-# keychain), AutomationInputWait, WorkspacePerformance (a benchmark), and
+# PersistentTerminal, TerminalComposition, TerminalScrollback, TerminalSelection,
+# ThemeMarketplace), APIKeyStore (uses the keychain), AutomationInputWait, WorkspacePerformance (a benchmark), and
 # ActivityBoard and SSHKeyGeneration, whose source lists no longer compile on their own.
 #
 # name|sources (the check file is added automatically)|extra swiftc flags
 checks=(
+  "BrowserTapeChecks|Sources/BrowserAutomation.swift|"
+  "BrowserPointerChecks|Sources/BrowserAutomation.swift|"
+  "BrowserRunHostChecks|Sources/BrowserAutomation.swift|"
+  "BrowserMonitorChecks|Sources/BrowserAutomation.swift Sources/BrowserMonitor.swift|"
   "ActivityGridChecks|Sources/ActivityBoards.swift|"
   "ClaudeCompletionChecks|Sources/ClaudeCompletion.swift Sources/SuiteFont.swift|"
+  "ClaudeLimitsChecks|Sources/ClaudeLimits.swift|"
   "PersistentPaneChecks|Sources/PersistentTerminal.swift|"
   "TerminalStatusPollerChecks|Sources/PersistentTerminal.swift|"
   "PromptEngineChecks|Sources/PromptEngine.swift|"

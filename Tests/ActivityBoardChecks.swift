@@ -69,15 +69,11 @@ struct ActivityBoardChecks {
             state.activityBoards.setGrid(grid, keeping: 16)
             let saved = state.activityBoards
             state.selected = .shell(17)
-            precondition(state.displayedGrid == .single)
             state.selected = .activity
-            precondition(state.displayedGrid == grid && state.activityBoards == saved)
+            precondition(state.activityBoards.current.visibleGrid == grid && state.activityBoards == saved)
         }
-        state.selected = .settings
-        precondition(state.displayedGrid == nil)
-        state.selected = .activity
         weak var focusWindow: NSWindow?
-        let panel = ActivityPanel(state: state, terminalView: { terminals[$0] }, close: { _ in }, create: {},
+        let panel = ActivityPanel(state: state, terminalView: { terminals[$0] }, close: { _ in }, create: { _ in },
                                   releaseFocus: { focusWindow?.makeFirstResponder(nil) }, expand: { state.selected = .shell($0) })
         let host = NSHostingView(rootView: panel)
         let window = NSWindow(contentRect: NSRect(x: -3000, y: 0, width: 1000, height: 700),
@@ -170,7 +166,7 @@ struct ActivityBoardChecks {
             var transient: ProbeTerminal? = ProbeTerminal()
             released = transient
             retainedHost = NSHostingView(rootView: ActivityPanel(state: transientState, terminalView: { _ in transient },
-                close: { _ in }, create: {}, releaseFocus: {}, expand: { _ in }))
+                close: { _ in }, create: { _ in }, releaseFocus: {}, expand: { _ in }))
             window.contentView = retainedHost
             for _ in 0..<10 {
                 RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02))

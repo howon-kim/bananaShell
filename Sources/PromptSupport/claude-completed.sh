@@ -4,26 +4,16 @@
 umask 077
 [ -n "$BANANA_LIMITS_BASE" ] || exit 0
 payload=$(cat)
-printf '%s' "$payload" | /usr/bin/jq -e '.hook_event_name == "Stop" and ((.background_tasks // []) | length == 0) and ((.session_crons // []) | length == 0)' >/dev/null 2>&1 || exit 0
+printf '%s' "$payload" | /usr/bin/jq -e '.hook_event_name == "Stop" and ((.session_crons // []) | length == 0)' >/dev/null 2>&1 || exit 0
+# With background work still running, the reply only raises the group's count, without an alert.
+quiet=$(printf '%s' "$payload" | /usr/bin/jq '(.background_tasks // []) | length > 0' 2>/dev/null)
+[ "$quiet" = true ] || quiet=false
 pane=${BANANA_LIMITS_BASE##*/limits-}
-# A session Claude moved to its background service inherits the environment of
-# whichever terminal started that service, not the one showing the session.
-# Claude's session list names the job each interactive process displays, and
-# the tmux session that process runs in. No terminal shows it: nothing to open.
+# A background session belongs to the terminal showing it. With none, there is nothing to open.
 if [ "${CLAUDE_CODE_SESSION_KIND:-}" = bg ]; then
-  job=${CLAUDE_JOB_DIR##*/}
-  [ -n "$job" ] || exit 0
-  pane=
-  for file in "${CLAUDE_JOB_DIR%/jobs/*}"/sessions/*.json; do
-    viewer=$(/usr/bin/jq -r --arg job "$job" 'select(.parkedJobId == $job) | "\(.pid) \(.tmux // "")"' "$file" 2>/dev/null)
-    case $viewer in *" banana-"*) ;; *) continue ;; esac
-    # Skip entries left behind by a process that has ended.
-    kill -0 "${viewer%% *}" 2>/dev/null || continue
-    pane=${viewer#* banana-}
-    pane=${pane%%:*}
-    break
-  done
-  [ -n "$pane" ] || exit 0
+  . "${0%/*}/claude-viewer.sh"
+  banana_claude_viewer || exit 0
+  pane=$viewer_pane
 fi
 directory="${BANANA_LIMITS_BASE%/*}/completions"
 mkdir -p "$directory" || exit 0
@@ -35,6 +25,6 @@ source=claude
 summary=$(printf '%s' "$payload" | /usr/bin/jq -r '(.last_assistant_message // "") | strings
   | gsub("```[^\n]*"; " ") | gsub("[`*_#>|]+"; "") | gsub("\\[(?<t>[^\\]]*)\\]\\([^)]*\\)"; "\(.t)")
   | gsub("\\s+"; " ") | ltrimstr(" ") | rtrimstr(" ") | .[:200]' 2>/dev/null)
-/usr/bin/jq -nc --arg source "$source" --arg pane "$pane" --arg summary "$summary" --argjson timestamp "$(date +%s)" \
-  '{pane: $pane, timestamp: $timestamp, source: $source} + (if $summary == "" then {} else {summary: $summary} end)' > "$tmp" && mv "$tmp" "$tmp.json"
+/usr/bin/jq -nc --arg source "$source" --arg pane "$pane" --arg summary "$summary" --argjson timestamp "$(date +%s)" --argjson quiet "$quiet" \
+  '{pane: $pane, timestamp: $timestamp, source: $source} + (if $summary == "" then {} else {summary: $summary} end) + (if $quiet then {quiet: true} else {} end)' > "$tmp" && mv "$tmp" "$tmp.json"
 exit 0

@@ -23,6 +23,8 @@ import Foundation
         precondition(test.summary == nil && test.sender.logo == nil)
         try write("preview.json", "{\"pane\":\"\(id)\",\"timestamp\":999,\"summary\":\"완료\"}")
         precondition(ClaudeCompletion.drain(directory, now: now)[0].summary == "완료")
+        try write("quiet.json", "{\"pane\":\"\(id)\",\"timestamp\":999,\"quiet\":true}")
+        precondition(ClaudeCompletion.drain(directory, now: now)[0].quiet)
 
         // Grok names its session; the app maps it to a terminal, or drops it.
         try write("grok.json", "{\"session\":\"s-1\",\"timestamp\":999,\"source\":\"grok\"}")
@@ -56,6 +58,15 @@ import Foundation
         precondition(FileManager.default.fileExists(atPath: grokHome.appendingPathComponent("hooks/bananashell-x.json").path))
         precondition(ClaudeCompletion.drain(directory, now: now).isEmpty)
         precondition(FileManager.default.fileExists(atPath: directory.appendingPathComponent(".pending").path))
+
+        // Case-insensitive duplicate project/group names are collapsed in origin metadata.
+        let dupOrigin = CompletionOrigin(project: "bananaCal", group: "BananaCal", branch: "main")
+        precondition(dupOrigin.distinctProject == nil && dupOrigin.hasMeta && dupOrigin.meta == "BananaCal · main")
+        let diffOrigin = CompletionOrigin(project: "bananaShell", group: "Core", branch: "feat/island")
+        precondition(diffOrigin.distinctProject == "bananaShell" && diffOrigin.meta == "Core · bananaShell · feat/island")
+        precondition(!CompletionOrigin().hasMeta && CompletionOrigin().meta == nil)
+        precondition(IslandHeader(.claude).badge == "Done" && IslandHeader.automation.badge == "Input")
+
         print("Completion checks passed: routing, Grok sessions, the Grok hook file, stale/future/malformed filtering, exactly-once consumption, atomic writes.")
     }
 }

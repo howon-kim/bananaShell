@@ -10,3 +10,4 @@ DerivedData/
 .zsh_sessions/
 .bash_history
 .claude/
+__pycache__/

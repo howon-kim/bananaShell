@@ -56,7 +56,7 @@ enum DebugSnapshots {
             }
             exit(0)
         }
-        let modes = ["--render-marketplace", "--render-tabbar", "--render-settings", "--render-prompt-options", "--render-automations", "--render-extensions", "--render-terminal", "--render-terminalbar", "--render-maximized", "--render-layout", "--render-group-editor", "--render-calibration", "--render-api-key"]
+        let modes = ["--render-marketplace", "--render-tabbar", "--render-settings", "--render-prompt-options", "--render-automations", "--render-monitor", "--render-extensions", "--render-terminal", "--render-terminalbar", "--render-maximized", "--render-layout", "--render-group-editor", "--render-calibration", "--render-api-key"]
         guard let flag = args.firstIndex(where: modes.contains), args.indices.contains(flag + 1) else { return }
         let mode = args[flag]
         let tabBar = mode == "--render-tabbar"
@@ -77,6 +77,12 @@ enum DebugSnapshots {
             state.activityBoards.add()
             state.activityBoards.setIcon(2, to: "grok")
             state.activityBoards.add()
+            // Three alerts in two terminals of one group, many in another.
+            state.tabs = (0..<3).map { TabActivity(id: $0 + 1, shortcutSlot: $0, programIcon: nil, name: "zsh", status: "", directory: "~", busy: false, limits: []) }
+            state.activityBoards.receive([0, 1], in: 1, asPage: false)
+            state.activityBoards.receive([2], in: 2, asPage: false)
+            state.unseenAlerts = [1: 1, 2: 2, 3: 120]
+            state.activityBoards.select(3)
             state.selected = ["keys": .keys, "automations": .automations, "themes": .themes, "settings": .settings][selection ?? ""] ?? .activity
             host = NSHostingView(rootView: ThemedRoot(content: FavoriteTabs(state: state, select: { _ in })
                 .frame(maxWidth: .infinity, maxHeight: .infinity).background(Color(nsColor: shellSurface))))
@@ -101,7 +107,7 @@ enum DebugSnapshots {
             state.activityTerminal = 2
             host = NSHostingView(rootView: ThemedRoot(content: VStack(spacing: 0) {
                 TerminalToolbar(state: state, select: { _ in }, focusTerminal: { _ in }, close: { _ in }, move: { _, _ in })
-                    .frame(height: 36)
+                    .frame(height: 34)
                 Color(nsColor: shellSurface)
             }.frame(maxWidth: .infinity, maxHeight: .infinity)))
         } else if mode == "--render-maximized" {
@@ -129,6 +135,9 @@ enum DebugSnapshots {
                 state.activityBoards = ActivityBoards(board: ActivityBoard(id: 1, grid: ActivityGrid(.columns, [2, 2, 1]), slots: [0, 1, 2, 3, 4]))
                 state.activityBoards.remove(4)
             }
+            // A new group, before its layout is picked.
+            if selection == "empty" { state.activityBoards = ActivityBoards() }
+            if selection == "selected" { state.selectTerminals([1, 3, 4]); state.activityTerminal = 1 }
             if selection == "split" {
                 // A 2×2 grid after dropping the fourth terminal on the first one's bottom edge.
                 state.activityBoards = ActivityBoards(board: ActivityBoard(id: 1, grid: .quad, slots: [0, 1, 2, 3]))
@@ -142,7 +151,7 @@ enum DebugSnapshots {
                 return (i + 1, view)
             })
             host = NSHostingView(rootView: ThemedRoot(content: ZStack(alignment: .topTrailing) {
-                ActivityPanel(state: state, terminalView: { views[$0] }, close: { _ in }, create: {}, releaseFocus: {}, expand: { _ in })
+                ActivityPanel(state: state, terminalView: { views[$0] }, close: { _ in }, create: { _ in }, releaseFocus: {}, expand: { _ in })
                 if selection == "drag" {
                     Color.clear.onAppear { DebugCardDrag.hover(window: state.id, group: 1, from: 5, over: 0, edge: .right) }
                 }
@@ -168,6 +177,30 @@ enum DebugSnapshots {
             host = NSHostingView(rootView: ThemedRoot(content: view.background(Color(nsColor: shellSurface))))
         } else if mode == "--render-settings" {
             host = NSHostingView(rootView: ThemedRoot(content: PromptSettings(initialSection: selection, didChange: {})
+                .background(Color(nsColor: shellSurface))))
+        } else if mode == "--render-monitor" {
+            // The last argument is the address of the page to open. Clicks two components
+            // near its top left; `-monitorStart YES` also starts watching them.
+            let monitor = BrowserMonitorHost.shared.add()
+            monitor.address = selection ?? ""
+            monitor.go()
+            RunLoop.main.run(until: Date().addingTimeInterval(2))
+            monitor.selecting = true
+            for y in [20.0, 70] {
+                for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                    guard let event = NSEvent.mouseEvent(with: type, location: monitor.webView.convert(NSPoint(x: 30, y: y), to: nil),
+                        modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: 0, context: nil,
+                        eventNumber: 0, clickCount: 1, pressure: 1) else { continue }
+                    if type == .leftMouseDown { monitor.webView.mouseDown(with: event) } else { monitor.webView.mouseUp(with: event) }
+                }
+                RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+            }
+            if UserDefaults.standard.bool(forKey: "monitorStart") {
+                monitor.interval = 1...2
+                monitor.start()
+                RunLoop.main.run(until: Date().addingTimeInterval(9))
+            }
+            host = NSHostingView(rootView: ThemedRoot(content: AutomationPanel(openRequest: .init(monitor.id))
                 .background(Color(nsColor: shellSurface))))
         } else if mode == "--render-automations" {
             host = NSHostingView(rootView: ThemedRoot(content: AutomationPanel()

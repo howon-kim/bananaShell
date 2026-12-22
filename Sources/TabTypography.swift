@@ -14,6 +14,8 @@ enum TabTypography {
     /// Shortcut hints and count badges inside tabs.
     static let tabShortcut = suite(size: 11, weight: .medium)
     static let tabBadge = suite(size: 10.5, weight: .medium)
+    /// The inline position number before a group name.
+    static let tabPosition = suite(size: 10, weight: .medium)
 
     /// Page title sizes, shared by Settings, Keys, Automations, Themes and Extensions.
     static let pageTitle = suite(size: 26, weight: .bold, relativeTo: .title)

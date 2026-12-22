@@ -29,8 +29,13 @@ with tempfile.TemporaryDirectory(prefix='banana completion ') as temp:
         assert result.returncode == 0 and not result.stdout
     hook('invalid')
     hook(json.dumps({'hook_event_name':'StopFailure'}))
-    hook(json.dumps({'hook_event_name':'Stop', 'background_tasks':[{'status':'running'}]}))
+    hook(json.dumps({'hook_event_name':'Stop', 'session_crons':[{'id':'1'}]}))
     assert not (root / 'completions').exists()
+    # Background work still running: counted, but marked to skip the alert.
+    hook(json.dumps({'hook_event_name':'Stop', 'background_tasks':[{'status':'running'}]}))
+    file, = (root / 'completions').glob('*.json')
+    assert json.loads(file.read_text())['quiet'] is True
+    file.unlink()
     for _ in range(2):
         hook(json.dumps({'hook_event_name':'Stop', 'last_assistant_message':'private response'}))
     files = list((root / 'completions').glob('*.json'))
@@ -61,10 +66,21 @@ with tempfile.TemporaryDirectory(prefix='banana completion ') as temp:
     files = list((root / 'completions').glob('*.json'))
     assert len(files) == 1 and json.loads(files[0].read_text())['pane'] == shown
     files[0].unlink()
+    # Its usage goes to that terminal's Claude too, never to the inherited path.
+    def collect():
+        env['BANANA_CLAUDE_LIMITS'] = env['BANANA_LIMITS_BASE'] + '-4242'
+        subprocess.run(['/bin/sh', str(support / 'claude-limits.sh')], input=json.dumps({'rate_limits': {'seven_day': {'used_percentage': 5, 'resets_at': 9}}}),
+                       text=True, env=env, check=True)
+        found = [file.name for file in root.glob('limits-*')]
+        for file in root.glob('limits-*'): file.unlink()
+        return found
+    assert collect() == ['limits-' + shown.upper() + '-' + str(os.getpid())]
     env['CLAUDE_JOB_DIR'] = str(root / 'config/jobs/unseen')
     hook(json.dumps({'hook_event_name':'Stop'}))
     assert not list((root / 'completions').glob('*.json'))
+    assert collect() == []
     del env['CLAUDE_CODE_SESSION_KIND'], env['CLAUDE_JOB_DIR']
+    assert collect() == ['limits-12345678-1234-1234-1234-123456789ABC-4242']
     env['BANANA_COMPLETION_SOURCE'] = 'test'
     hook(json.dumps({'hook_event_name':'Stop'}))
     assert any(json.loads(f.read_text())['source'] == 'test' for f in (root / 'completions').glob('*.json'))
