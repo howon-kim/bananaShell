@@ -391,10 +391,10 @@ enum ActivityDropZone: Equatable {
 // Share the actual pane dimensions with the PTY before the shell prints its first prompt.
 struct ActivityTileLayout {
     static let outerInset: CGFloat = 10
-    static let gap: CGFloat = 6
-    static let header: CGFloat = 28
-    static let inset: CGFloat = 4
-    static let minimumCard = CGSize(width: 120, height: 82)
+    static let gap: CGFloat = 8
+    static let header: CGFloat = 34
+    static let inset: CGFloat = 8
+    static let minimumCard = CGSize(width: 120, height: 88)
 
     /// The gap between two siblings of a split, which a drag can move.
     struct Divider {

@@ -17,8 +17,8 @@ struct EditorSheet<Content: View, Actions: View>: View {
                     .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: SurfaceRadius.panel))
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(title).font(.system(size: 21, weight: .semibold))
-                    Text(subtitle).font(.callout).foregroundStyle(.secondary)
+                    Text(title).bananaTypography(.sectionTitle)
+                    Text(subtitle).bananaTypography(.secondary).foregroundStyle(.secondary)
                 }
                 Spacer()
             }.padding(.horizontal, 24).padding(.vertical, 18)
@@ -29,7 +29,7 @@ struct EditorSheet<Content: View, Actions: View>: View {
             if let message, !message.isEmpty {
                 HStack(alignment: .top, spacing: 9) {
                     Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.red).accessibilityHidden(true)
-                    Text(message).font(.callout).fixedSize(horizontal: false, vertical: true)
+                    Text(message).bananaTypography(.secondary).fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 0)
                 }.padding(12).frame(maxWidth: .infinity, alignment: .leading)
                  .background(Color.red.opacity(0.09), in: RoundedRectangle(cornerRadius: 8))
@@ -47,12 +47,12 @@ struct EditorSheet<Content: View, Actions: View>: View {
 func editorSection<Content: View>(_ number: String, _ title: String, optional: Bool = false, @ViewBuilder content: () -> Content) -> some View {
     VStack(alignment: .leading, spacing: 12) {
         HStack(spacing: 8) {
-            Text(number).font(.system(size: 11, weight: .medium, design: .monospaced))
+            Text(number).bananaTypography(.badge).monospacedDigit()
                 .foregroundStyle(Color.accentColor).frame(width: 24, height: 22)
                 .background(Color.accentColor.opacity(0.1), in: RoundedRectangle(cornerRadius: 5))
-            Text(title).font(.system(size: 13, weight: .semibold))
+            Text(title).bananaTypography(.headline)
             Spacer(minLength: 0)
-            if optional { Text("Optional").font(.caption).foregroundStyle(.secondary) }
+            if optional { Text("Optional").bananaTypography(.caption).foregroundStyle(.secondary) }
         }
         content()
     }
@@ -65,8 +65,8 @@ func editorSection<Content: View>(_ number: String, _ title: String, optional: B
 func editorField<Content: View>(_ title: String, optional: Bool = false, @ViewBuilder content: () -> Content) -> some View {
     VStack(alignment: .leading, spacing: 7) {
         HStack(spacing: 6) {
-            Text(title).font(.system(size: 12, weight: .medium))
-            if optional { Text("Optional").font(.system(size: 11)).foregroundStyle(.secondary) }
+            Text(title).bananaTypography(.caption)
+            if optional { Text("Optional").bananaTypography(.caption, size: 11).foregroundStyle(.secondary) }
         }
         content().textFieldStyle(.roundedBorder).controlSize(.large)
     }.frame(maxWidth: .infinity, alignment: .leading)

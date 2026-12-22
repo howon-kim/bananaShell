@@ -104,9 +104,9 @@ struct PromptEngineInstallView: View {
             HStack(spacing: 14) {
                 Image(systemName: "arrow.down.circle").font(.system(size: 28)).foregroundStyle(Color.accentColor)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Install " + installation.engine.title).font(.system(size: 21, weight: .semibold))
+                    Text("Install " + installation.engine.title).bananaTypography(.sectionTitle)
                     Text(theme.map { "Required to apply “" + $0 + "”." } ?? "Prompt engine for \(installation.engine.title) themes.")
-                        .font(.callout).foregroundStyle(.secondary)
+                        .bananaTypography(.secondary).foregroundStyle(.secondary)
                 }
                 Spacer()
             }.padding(24)
@@ -116,9 +116,9 @@ struct PromptEngineInstallView: View {
                      ? "Homebrew will be installed first, followed by \(installation.engine.title). Enter your administrator password in the terminal if requested."
                         + (theme == nil ? "" : " Your selected theme will be applied when installation finishes.")
                      : "Install \(installation.engine.title) with Homebrew" + (theme == nil ? "." : ", then automatically apply your selected theme."))
-                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    .bananaTypography(.secondary).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 if let theme {
-                    Label(theme, systemImage: "paintpalette").font(.callout.weight(.medium))
+                    Label(theme, systemImage: "paintpalette").bananaTypography(.body, size: 13)
                         .frame(maxWidth: .infinity, alignment: .leading).padding(14).settingsSurface()
                 }
                 if installation.started {
@@ -127,11 +127,11 @@ struct PromptEngineInstallView: View {
                         .clipShape(RoundedRectangle(cornerRadius: SurfaceRadius.tile))
                         .overlay(RoundedRectangle(cornerRadius: SurfaceRadius.tile).strokeBorder(.white.opacity(0.1)))
                 }
-                if let failure = installation.failure { Text(failure).font(.callout).foregroundStyle(.red).textSelection(.enabled) }
+                if let failure = installation.failure { Text(failure).bananaTypography(.secondary).foregroundStyle(.red).textSelection(.enabled) }
             }.padding(24)
             Divider()
             HStack {
-                if installation.running { ProgressView().controlSize(.small); Text("Installing…").font(.callout).foregroundStyle(.secondary) }
+                if installation.running { ProgressView().controlSize(.small); Text("Installing…").bananaTypography(.secondary).foregroundStyle(.secondary) }
                 Spacer()
                 if installation.running {
                     Button("Stop") { installation.stop() }

@@ -52,6 +52,8 @@ private final class ShellWindow: NSWindow, TerminalSelectionWindow {
     var clickedTerminal: ((ComposingProcessTerminalView) -> Void)?
     func selectionPeers(of terminal: ComposingProcessTerminalView) -> [ComposingProcessTerminalView] { peersOfTerminal?(terminal) ?? [] }
     func terminalClicked(_ terminal: ComposingProcessTerminalView) { clickedTerminal?(terminal) }
+    var endTerminalSelection: (() -> Bool)?
+    func clearTerminalSelection() { _ = endTerminalSelection?() }
     var selectTabAtIndex: ((Int) -> Void)?
     var navigateGridTabs: ((GridTabKind, GridTabTarget) -> Bool)?
     var canBrowsePages: (() -> Bool)?
@@ -86,6 +88,10 @@ private final class ShellWindow: NSWindow, TerminalSelectionWindow {
             }
         }
         if handleNavigationShortcut(event) { return }
+        // A focused terminal handles Escape itself; this is for when nothing has the keyboard.
+        if event.type == .keyDown, event.keyCode == UInt16(kVK_Escape), !event.isARepeat, isKeyWindow, attachedSheet == nil,
+           event.modifierFlags.isDisjoint(with: [.command, .shift, .option, .control]),
+           firstResponder === self, endTerminalSelection?() == true { return }
         if event.type == .keyDown, attachedSheet == nil,
            event.modifierFlags.intersection([.command, .shift, .option, .control]).isEmpty {
             if isKeyWindow, let step = bracketStep(event), canBrowsePages?() == true,
@@ -214,6 +220,7 @@ private final class Session {
     var pane: PersistentTerminal.Pane?
     var title: String
     var directory = FileManager.default.currentDirectoryPath
+    var branch: String?
     var hasReportedDirectory = false
     var lastReconnect: TimeInterval?
     init(_ id: Int, _ view: LocalProcessTerminalView, _ title: String, shortcutSlot: Int, persistentID: UUID) {
@@ -464,6 +471,11 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
         window.clickedTerminal = { [weak self] terminal in
             guard let self, let id = self.sessions.first(where: { $0.view === terminal })?.id else { return }
             self.workspace.clickOutsideSelection(id)
+        }
+        window.endTerminalSelection = { [weak self] in
+            guard let self, !self.workspace.selectedTerminals.isEmpty else { return false }
+            self.workspace.clearSelection()
+            return true
         }
         window.responderChanged = { [weak self] responder in
             guard let self, self.workspace.selected == .activity, let view = responder as? NSView,
@@ -1317,9 +1329,11 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
         let hostName = ProcessInfo.processInfo.hostName
         for session in sessions {
             if let pane = statuses[session.persistentID]?.pane, session.pane != pane {
+                let directoryChanged = session.directory != pane.directory || !session.hasReportedDirectory
                 session.pane = pane
                 session.directory = pane.directory
                 session.hasReportedDirectory = true
+                if directoryChanged { session.branch = CompletionOrigin.branch(in: pane.directory) }
                 session.title = pane.title.isEmpty || pane.title == hostName ? pane.directory : pane.title
             }
         }
@@ -1327,7 +1341,7 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
             let status = statuses[session.persistentID]
             return TabActivity(id: session.id, shortcutSlot: session.shortcutSlot, programIcon: status?.icon, name: session.title, status: status?.status ?? "Checking status",
                                directory: (session.hasReportedDirectory ? "" : "Started in: ") + (session.directory as NSString).abbreviatingWithTildeInPath,
-                               busy: status?.busy ?? false, limits: status?.limits ?? [], resources: status?.resources)
+                               busy: status?.busy ?? false, limits: status?.limits ?? [], resources: status?.resources, branch: session.branch)
         }
         if workspace.tabs != rows { workspace.tabs = rows }
         if case .shell(let id) = workspace.selected, let session = sessions.first(where: { $0.id == id }) {

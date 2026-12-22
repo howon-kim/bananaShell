@@ -296,7 +296,7 @@ struct ThemeMarketplaceView: View {
                         hero(prompt: prompt)
                         toolbar
                         if let note = store.catalogNote, section != .installed {
-                            Label(note, systemImage: "wifi.exclamationmark").font(.caption).foregroundStyle(.secondary)
+                            Label(note, systemImage: "wifi.exclamationmark").bananaTypography(.caption).foregroundStyle(.secondary)
                         }
                         if section == .installed { appearancePanel }
                         if section == .featured && search.isEmpty { shelves(prompt: prompt) } else { grid(prompt: prompt) }
@@ -396,11 +396,11 @@ struct ThemeMarketplaceView: View {
         HStack(spacing: 10) {
             Image(systemName: icon).frame(width: 18).foregroundStyle(Color.accentColor)
             VStack(alignment: .leading, spacing: 1) {
-                Text(title).font(.caption).foregroundStyle(.secondary)
-                Text(value).font(.system(size: 13, weight: .medium)).lineLimit(1)
+                Text(title).bananaTypography(.caption).foregroundStyle(.secondary)
+                Text(value).bananaTypography(.body, size: 13).lineLimit(1)
             }
             Spacer(minLength: 6)
-            Button("Change", action: change).buttonStyle(.borderless).font(.caption)
+            Button("Change", action: change).buttonStyle(.borderless).bananaTypography(.caption)
         }
     }
 
@@ -453,7 +453,7 @@ struct ThemeMarketplaceView: View {
                        seeAll: @escaping () -> Void) -> some View {
         VStack(alignment: .leading, spacing: MarketplaceMetrics.shelfHeaderSpacing) {
             MarketplaceShelfHeader(title: title, subtitle: subtitle) {
-                Button("See All", action: seeAll).buttonStyle(.borderless).font(.callout)
+                Button("See All", action: seeAll).buttonStyle(.borderless).bananaTypography(.secondary)
             }
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(spacing: MarketplaceMetrics.gridColumnSpacing) {
@@ -472,7 +472,7 @@ struct ThemeMarketplaceView: View {
                                           : paletteHue != nil && section == .colors ? "No schemes match this color." : "No matches.")
             } else {
                 VStack(alignment: .leading, spacing: MarketplaceMetrics.shelfHeaderSpacing) {
-                    Text("\(list.count) \(list.count == 1 ? "item" : "items")").font(.caption).foregroundStyle(.secondary)
+                    Text("\(list.count) \(list.count == 1 ? "item" : "items")").bananaTypography(.caption).foregroundStyle(.secondary)
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: section == .prompts ? 520 : 220), spacing: MarketplaceMetrics.gridColumnSpacing)],
                               spacing: section == .prompts ? 12 : MarketplaceMetrics.gridRowSpacing) {
                         ForEach(list) { card in tile(card, prompt: prompt) }
@@ -559,7 +559,7 @@ struct ThemeMarketplaceView: View {
             Button("Revert") { store.revert() }
             Button("Keep") { store.keep() }.keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent)
         }
-        .font(.callout)
+        .bananaTypography(.secondary)
         .padding(.leading, 18).padding(.trailing, 10).frame(height: 46)
         .frame(maxWidth: 520)
         .background(.regularMaterial, in: Capsule())
@@ -707,7 +707,7 @@ private struct LookPreview: View {
             } else {
                 (Text("❯ ").foregroundColor(accentColor) + Text("~/project ").foregroundColor(s.ansiColor(4))
                  + Text("git status").foregroundColor(fg))
-                    .font(.system(size: size, design: .monospaced))
+                    .font(TabTypography.path(size: size))
             }
             Group {
                 (Text("On branch ").foregroundColor(fg) + Text("main").foregroundColor(s.ansiColor(2)))
@@ -718,7 +718,7 @@ private struct LookPreview: View {
                      + Text("warn.log").foregroundColor(s.ansiColor(3)))
                 }
             }
-            .font(.system(size: size, design: .monospaced))
+            .font(TabTypography.path(size: size))
             Spacer(minLength: 0)
             HStack(spacing: 2) {
                 ForEach(0..<16, id: \.self) { index in
@@ -835,7 +835,7 @@ private struct ThemeTile: View {
                 Button(action: open) { CardPreview(card: card).frame(height: previewHeight) }
                     .buttonStyle(.plain).accessibilityLabel("Details for " + card.name)
                 if active {
-                    Label("In use", systemImage: "checkmark").font(.system(size: 10.5, weight: .semibold))
+                    Label("In use", systemImage: "checkmark").bananaTypography(.badge, size: 10.5)
                         .padding(.horizontal, 8).padding(.vertical, 4)
                         .foregroundStyle(Color.black.opacity(0.85)).background(Color.accentColor, in: Capsule())
                         .padding(8)
@@ -855,15 +855,15 @@ private struct ThemeTile: View {
                 active || selected ? Color.accentColor.opacity(selected ? 1 : 0.7) : .white.opacity(0.08), lineWidth: active || selected ? 2 : 1))
             if card.kind == .prompt {
                 HStack(spacing: 6) {
-                    Text(card.name).font(.system(size: 12.5, weight: .semibold)).lineLimit(1)
+                    Text(card.name).bananaTypography(.headline, size: 12.5).lineLimit(1)
                     Spacer(minLength: 8)
-                    if card.likes > 0 { Text("♥ \(card.likes)").font(.caption2).foregroundStyle(.secondary) }
+                    if card.likes > 0 { Text("♥ \(card.likes)").bananaTypography(.micro).foregroundStyle(.secondary) }
                 }
             } else {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(card.name).font(.system(size: 12.5, weight: .semibold)).lineLimit(1)
+                    Text(card.name).bananaTypography(.headline, size: 12.5).lineLimit(1)
                     Spacer(minLength: 4)
-                    if card.likes > 0 { Text("♥ \(card.likes)").font(.caption2).foregroundStyle(.secondary) }
+                    if card.likes > 0 { Text("♥ \(card.likes)").bananaTypography(.micro).foregroundStyle(.secondary) }
                 }
                 HStack(spacing: 5) { promptBadges }
             }
@@ -880,7 +880,7 @@ private struct ThemeTile: View {
     }
 
     private func badge(_ text: String, warning: Bool = false) -> some View {
-        Text(text).font(.system(size: 10.5, weight: .medium)).lineLimit(1)
+        Text(text).bananaTypography(.caption, size: 10.5).lineLimit(1)
             .padding(.horizontal, 6).padding(.vertical, 2)
             .foregroundStyle(warning ? Color.orange : .secondary)
             .background((warning ? Color.orange : Color.white).opacity(0.1), in: RoundedRectangle(cornerRadius: 4))
@@ -910,12 +910,12 @@ private struct ThemeInspector: View {
                 }
                 CardPreview(card: card, large: true).frame(height: card.kind == .prompt ? 76 : 170).clipShape(RoundedRectangle(cornerRadius: 10))
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(card.name).font(.system(size: 20, weight: .bold))
-                    if let summary = card.summary { Text(summary).font(.callout).foregroundStyle(.secondary) }
+                    Text(card.name).bananaTypography(.sectionTitle)
+                    if let summary = card.summary { Text(summary).bananaTypography(.secondary).foregroundStyle(.secondary) }
                 }
                 actions
                 ForEach(card.bundle.map(ThemeStore.warnings(for:)) ?? [], id: \.self) { warning in
-                    Label(warning, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange).font(.callout)
+                    Label(warning, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange).bananaTypography(.secondary)
                 }
                 VStack(alignment: .leading, spacing: 8) {
                     info("Changes", includes)
@@ -926,15 +926,15 @@ private struct ThemeInspector: View {
                 }
                 if !pairs.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("Goes well with").font(.system(size: 13, weight: .semibold))
+                        Text("Goes well with").bananaTypography(.headline)
                         ForEach(pairs) { other in
                             Button { open(other) } label: {
                                 HStack(spacing: 10) {
                                     MiniPreview(card: other).frame(width: 52, height: 36)
                                     VStack(alignment: .leading, spacing: 2) {
-                                        Text(other.name).font(.callout).lineLimit(1)
+                                        Text(other.name).bananaTypography(.secondary).lineLimit(1)
                                         Text(other.kindTitle + (other.kind == .scheme ? "" : " · " + (other.promptTitle ?? "")))
-                                            .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                            .bananaTypography(.caption).foregroundStyle(.secondary).lineLimit(1)
                                     }
                                     Spacer(minLength: 0)
                                     Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
@@ -951,7 +951,7 @@ private struct ThemeInspector: View {
 
     @ViewBuilder private var actions: some View {
         if active {
-            Label("In use", systemImage: "checkmark.circle.fill").foregroundStyle(Color.accentColor).font(.callout.weight(.medium))
+            Label("In use", systemImage: "checkmark.circle.fill").foregroundStyle(Color.accentColor).bananaTypography(.body, size: 13)
         } else {
             HStack(spacing: 8) {
                 Button(action: use) {
@@ -978,7 +978,7 @@ private struct ThemeInspector: View {
                 if installed && !active && card.kind != .prompt {
                     Button("Remove", role: .destructive, action: remove)
                 }
-            }.buttonStyle(.borderless).font(.callout)
+            }.buttonStyle(.borderless).bananaTypography(.secondary)
         }
     }
 

@@ -53,8 +53,8 @@ struct APIKeyEditor: View {
             HStack(spacing: 14) {
                 APIKeyMark(size: 44)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(record == nil ? "Add API key" : "Edit API key").font(.system(size: 21, weight: .semibold))
-                    Text("Stored securely in macOS Keychain.").font(.callout).foregroundStyle(.secondary)
+                    Text(record == nil ? "Add API key" : "Edit API key").bananaTypography(.sectionTitle)
+                    Text("Stored securely in macOS Keychain.").bananaTypography(.secondary).foregroundStyle(.secondary)
                 }
                 Spacer()
             }.padding(.horizontal, 24).padding(.vertical, 18)
@@ -99,7 +99,7 @@ struct APIKeyEditor: View {
                                 .help("Choose a .p8 private key")
                         }
                         Text(record == nil ? "Paste a key, or choose or drop a .p8 file." : "Leave empty to keep the saved key. Enter a new value or choose a .p8 file to replace it.")
-                            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                            .bananaTypography(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                         if isPrivateKey {
                             HStack(alignment: .top, spacing: 14) {
                                 field("Key ID · Optional") {
@@ -116,7 +116,7 @@ struct APIKeyEditor: View {
                         .overlay(RoundedRectangle(cornerRadius: SurfaceRadius.tile)
                             .strokeBorder(Color.accentColor, lineWidth: 2).opacity(dropping ? 1 : 0))
                 }
-                if let failure { Text(failure).font(.callout).foregroundStyle(.red).textSelection(.enabled) }
+                if let failure { Text(failure).bananaTypography(.secondary).foregroundStyle(.red).textSelection(.enabled) }
             }.padding(24).disabled(saving)
             Divider()
             HStack {
@@ -140,7 +140,7 @@ struct APIKeyEditor: View {
 
     private func field<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 7) {
-            Text(title).font(.system(size: 12, weight: .medium))
+            Text(title).bananaTypography(.caption)
             content().textFieldStyle(.roundedBorder).controlSize(.large)
         }
     }
@@ -252,7 +252,7 @@ struct APIKeyDetail: View {
                         }
                     }
                 }.disabled(busy)
-                if copied { Text("Copied. Clipboard clears in 60 seconds while the app is open.").font(.caption).foregroundStyle(.secondary) }
+                if copied { Text("Copied. Clipboard clears in 60 seconds while the app is open.").bananaTypography(.caption).foregroundStyle(.secondary) }
             }
             if let details = record.privateKey {
                 if !details.keyID.isEmpty { detail("Key ID", details.keyID) }
@@ -267,9 +267,9 @@ struct APIKeyDetail: View {
                         .help("Open in browser").accessibilityLabel("Open API related link: " + link.absoluteString)
                 }
             }
-            if let failure { Text(failure).font(.callout).foregroundStyle(.red).textSelection(.enabled) }
+            if let failure { Text(failure).bananaTypography(.secondary).foregroundStyle(.red).textSelection(.enabled) }
             Label("Saved in macOS Keychain", systemImage: "lock.shield")
-                .font(.callout).foregroundStyle(.secondary)
+                .bananaTypography(.secondary).foregroundStyle(.secondary)
         }
         .onAppear { visible = true }
         .onDisappear { visible = false; revealed = nil; copied = false }

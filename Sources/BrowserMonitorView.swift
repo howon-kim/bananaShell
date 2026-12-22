@@ -46,7 +46,7 @@ struct BrowserMonitorView: View {
                         .buttonStyle(.borderedProminent).disabled(!monitor.canStart || range == nil)
                 }
             }.lineLimit(1)
-            status.font(.callout)
+            status.bananaTypography(.secondary)
             MonitorPage(view: monitor.webView)
                 .frame(maxWidth: .infinity, minHeight: 200, maxHeight: .infinity)
                 .clipShape(RoundedRectangle(cornerRadius: 6))
@@ -103,12 +103,12 @@ struct BrowserMonitorView: View {
                                 .buttonStyle(.plain).accessibilityLabel("Remove " + component.label)
                         }
                     }
-                    .font(.caption).padding(.horizontal, 9).padding(.vertical, 5)
+                    .bananaTypography(.caption).padding(.horizontal, 9).padding(.vertical, 5)
                     .background(Color.primary.opacity(0.07), in: Capsule())
                     .help(component.label)
                 }
                 if !monitor.watching && monitor.components.count > 1 {
-                    Button("Clear all", action: monitor.clearComponents).buttonStyle(.plain).font(.caption).foregroundStyle(.secondary)
+                    Button("Clear all", action: monitor.clearComponents).buttonStyle(.plain).bananaTypography(.caption).foregroundStyle(.secondary)
                 }
             }
         }
@@ -121,7 +121,7 @@ struct BrowserMonitorView: View {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Text(event.date, format: .dateTime.hour().minute().second()).monospacedDigit().foregroundStyle(.secondary)
                         Text(verbatim: event.text).foregroundStyle(event.alert ? Color.orange : .primary).textSelection(.enabled)
-                    }.font(.caption)
+                    }.bananaTypography(.caption)
                 }
             }.frame(maxWidth: .infinity, alignment: .leading).padding(8)
         }

@@ -69,12 +69,12 @@ struct ExtensionPreview: View {
                         Button { advanced.toggle() } label: {
                             Label(advanced ? "Reset" : demo.action, systemImage: advanced ? "arrow.counterclockwise" : "play.fill")
                         }
-                        .buttonStyle(.borderless).font(.caption.weight(.medium))
+                        .buttonStyle(.borderless).bananaTypography(.caption)
                     }
                     .padding(.horizontal, 10).frame(height: 28)
                     .background(Color.white.opacity(0.05))
                     Text(advanced ? demo.after : demo.before)
-                        .font(.system(size: 12, design: .monospaced))
+                        .font(TabTypography.path(size: 12))
                         .frame(maxWidth: .infinity, minHeight: 54, alignment: .topLeading)
                         .padding(12)
                         .animation(.easeOut(duration: 0.15), value: advanced)
@@ -82,11 +82,11 @@ struct ExtensionPreview: View {
                 .background(Color.black.opacity(0.35), in: RoundedRectangle(cornerRadius: 10))
                 .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.white.opacity(0.08)))
                 .clipShape(RoundedRectangle(cornerRadius: 10))
-                Text(demo.explanation).font(.callout).fixedSize(horizontal: false, vertical: true)
+                Text(demo.explanation).bananaTypography(.secondary).fixedSize(horizontal: false, vertical: true)
             } else if let formula {
                 ExtensionReadmePreview(formula: formula)
             } else {
-                Text("Usage information is unavailable for this installed copy.").font(.callout).foregroundStyle(.secondary)
+                Text("Usage information is unavailable for this installed copy.").bananaTypography(.secondary).foregroundStyle(.secondary)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -103,16 +103,16 @@ private struct ExtensionReadmePreview: View {
             if loading {
                 ProgressView("Loading usage notes…").controlSize(.small)
             } else if let excerpt {
-                Text(verbatim: excerpt).font(.callout).textSelection(.enabled)
+                Text(verbatim: excerpt).bananaTypography(.secondary).textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading).padding(12)
                     .background(Color.white.opacity(0.035), in: RoundedRectangle(cornerRadius: 10))
                     .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.white.opacity(0.08)))
             } else {
-                Text(formula.desc ?? "See the project README for usage examples.").font(.callout)
+                Text(formula.desc ?? "See the project README for usage examples.").bananaTypography(.secondary)
             }
             if let project = formula.homepage {
                 Link("Read the full README", destination: URL(string: "#readme", relativeTo: project)?.absoluteURL ?? project)
-                    .font(.callout)
+                    .bananaTypography(.secondary)
             }
         }
         .task(id: formula.urls.stable.url) {

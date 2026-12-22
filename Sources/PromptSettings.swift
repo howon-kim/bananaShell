@@ -288,7 +288,7 @@ struct PromptSettings: View {
                 mark(section, size: 34)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(section.rawValue).lineLimit(1)
-                    Text(section.subtitle).font(.caption2.monospaced()).foregroundStyle(.secondary).lineLimit(1)
+                    Text(section.subtitle).bananaTypography(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer(minLength: 0)
             }
@@ -299,8 +299,8 @@ struct PromptSettings: View {
         HStack(alignment: .top, spacing: 14) {
             mark(section, size: 56)
             VStack(alignment: .leading, spacing: 4) {
-                Text(section.rawValue).font(.title2.bold())
-                Text(section.subtitle).font(.caption.monospaced()).foregroundStyle(.secondary)
+                Text(section.rawValue).bananaTypography(.sectionTitle)
+                Text(section.subtitle).bananaTypography(.caption).foregroundStyle(.secondary)
             }
             Spacer(minLength: 0)
         }
@@ -319,7 +319,7 @@ struct PromptSettings: View {
             SettingsLabel("Show alerts in")
             alertChoices
             Text("Claude completions and automation questions appear in one place.")
-                .font(.caption).foregroundStyle(.secondary)
+                .bananaTypography(.caption).foregroundStyle(.secondary)
         case .shortcuts:
             ShortcutSettings()
         case .experimental:
@@ -351,7 +351,7 @@ struct PromptSettings: View {
             }
         }
         Text("This feature is still being tested and can pick the wrong terminal, most often the one above or below. Calibrating again usually helps, especially after you change how you sit or move to another display.")
-            .font(.caption).foregroundStyle(.secondary)
+            .bananaTypography(.caption).foregroundStyle(.secondary)
     }
 
     private var alertChoices: some View {
@@ -364,9 +364,9 @@ struct PromptSettings: View {
                             .font(.system(size: 18)).frame(width: 26)
                             .foregroundStyle(selected ? Color.accentColor : .secondary)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(item.title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                            Text(item.title).bananaTypography(.headline).lineLimit(1)
                             Text(item == .notch ? "Cards at the top of the screen" : "macOS banners and alerts")
-                                .font(.caption).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.85)
+                                .bananaTypography(.caption).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.85)
                         }
                         Spacer(minLength: 0)
                         Image(systemName: selected ? "checkmark.circle.fill" : "circle")
@@ -389,7 +389,7 @@ struct PromptSettings: View {
 struct SettingsLabel: View {
     let text: String
     init(_ text: String) { self.text = text }
-    var body: some View { Text(text).font(.callout.weight(.semibold)).foregroundStyle(.secondary) }
+    var body: some View { Text(text).bananaTypography(.headline, size: 13).foregroundStyle(.secondary) }
 }
 
 /// Rows of settings on one rounded surface.
@@ -417,8 +417,8 @@ struct SettingsRow<Accessory: View>: View {
     var body: some View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(.callout)
-                if let detail { Text(detail).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+                Text(title).bananaTypography(.secondary)
+                if let detail { Text(detail).bananaTypography(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
             }
             Spacer(minLength: 12)
             accessory
@@ -447,7 +447,7 @@ struct PromptOptionsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("Prompt options").font(.system(size: 13, weight: .semibold)).padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 4)
+            Text("Prompt options").bananaTypography(.headline).padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 4)
             SettingsRow(title: "Custom prompt", detail: "Off uses your shell's own prompt.") {
                 Toggle("Custom prompt", isOn: Binding(get: { enabled }, set: { $0 ? turnOn() : (enabled = false) }))
                     .labelsHidden().toggleStyle(.switch).controlSize(.small)
@@ -456,7 +456,7 @@ struct PromptOptionsView: View {
                 if library == .builtin {
                     Divider().padding(.leading, 16)
                     VStack(alignment: .leading, spacing: 10) {
-                        Text("Accent color").font(.callout)
+                        Text("Accent color").bananaTypography(.secondary)
                         colorControls
                     }.padding(.horizontal, 16).padding(.vertical, 12)
                     Divider().padding(.leading, 16)
@@ -509,7 +509,7 @@ struct PromptOptionsView: View {
                 hexDraft = customAccent
             }), supportsOpacity: false).labelsHidden()
             TextField("#RRGGBB", text: $hexDraft)
-                .font(.system(size: 12, design: .monospaced)).textFieldStyle(.roundedBorder).frame(width: 88)
+                .font(TabTypography.path(size: 12)).textFieldStyle(.roundedBorder).frame(width: 88)
                 .accessibilityLabel("Accent hex color")
                 // Only a typed color differs from the stored one; syncing from customAccent does not.
                 .onChange(of: hexDraft) { if let rgb = RGB($0), rgb.hex != customAccent { store.releaseScheme(); customAccent = rgb.hex } }
@@ -550,6 +550,9 @@ struct ThemedRoot<Content: View>: View {
     var body: some View {
         let accent = color
         content.accentColor(accent).tint(accent)
+            // Text without a font of its own reads as body. Only the font: kerning set
+            // here would also tighten monospaced code and paths below.
+            .font(.bananaRole(.body))
     }
 }
 
@@ -564,7 +567,7 @@ private enum InterfaceAccent {
 
 extension View {
     func settingsSectionTitle() -> some View {
-        self.font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
+        self.bananaTypography(.badge, size: 12).foregroundStyle(.secondary)
     }
 
     func settingsSurface(selected: Bool = false, accent: Color = Color.accentColor) -> some View {
@@ -777,12 +780,12 @@ private struct ShortcutSettings: View {
                     Text("Create").frame(width: keyWidth)
                     Text("Select").frame(width: keyWidth)
                 }
-                .font(.caption).foregroundStyle(.secondary).padding(.horizontal, 16).padding(.vertical, 8)
+                .bananaTypography(.caption).foregroundStyle(.secondary).padding(.horizontal, 16).padding(.vertical, 8)
                 ForEach(ShortcutScope.allCases, id: \.self) { scope in
                     Divider()
                     HStack {
                         Image(systemName: scope.icon).foregroundStyle(Color.accentColor).frame(width: 20)
-                        Text(scope.rawValue).font(.callout)
+                        Text(scope.rawValue).bananaTypography(.secondary)
                         Spacer(minLength: 4)
                         let name = scope.rawValue
                         keycap(creation.modifier(name).symbol + creation.key(name).uppercased(), Target(scope: scope, column: .create))
@@ -795,8 +798,8 @@ private struct ShortcutSettings: View {
                 HStack {
                     Image(systemName: "rectangle.topthird.inset.filled").foregroundStyle(Color.accentColor).frame(width: 20)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Notch terminal").font(.callout)
-                        Text("Works from any app.").font(.caption).foregroundStyle(.secondary)
+                        Text("Notch terminal").bananaTypography(.secondary)
+                        Text("Works from any app.").bananaTypography(.caption).foregroundStyle(.secondary)
                     }
                     Spacer(minLength: 4)
                     keycap(notch.current.display, Target(scope: .terminal, column: .notch), width: keyWidth * 2 + 8)
@@ -807,7 +810,7 @@ private struct ShortcutSettings: View {
                 Text(message ?? (recording == nil ? "Click a keycap, then press your shortcut." : recording?.column == .notch
                     ? "Press a key with ⌘, ⌥ or ⌃ (⇧ optional). Esc cancels."
                     : "Press ⌘, ⌥ or ⌃ with " + (recording?.column == .create ? "a letter." : "a number. Shared modifiers swap rows.") + " Esc cancels."))
-                    .font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16).padding(.vertical, 12)
+                    .bananaTypography(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16).padding(.vertical, 12)
             }
         }
         .onDisappear { stop() }
@@ -820,7 +823,7 @@ private struct ShortcutSettings: View {
             if active { stop() } else { start(target) }
         } label: {
             Text(verbatim: active ? "Press keys…" : value)
-                .font(TabTypography.suite(size: 12, relativeTo: .callout))
+                .bananaTypography(.badge, size: 12)
                 .foregroundStyle(active ? Color.accentColor : Color.primary)
                 .frame(width: width ?? keyWidth, height: 26, alignment: .center)
                 .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: SurfaceRadius.control))

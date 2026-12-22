@@ -49,12 +49,12 @@ struct MarketplaceTab: View {
             HStack(spacing: 5) {
                 Label(title, systemImage: icon)
                 if let badge, badge > 0 {
-                    Text("\(badge)").font(.system(size: 10.5, weight: .bold)).monospacedDigit()
+                    Text("\(badge)").bananaTypography(.badge, size: 10.5).monospacedDigit()
                         .padding(.horizontal, 5).frame(minWidth: 16, minHeight: 16)
                         .background((selected ? Color.black : Color.accentColor).opacity(selected ? 0.18 : 0.3), in: Capsule())
                 }
             }
-            .font(.system(size: 12.5, weight: .medium))
+            .bananaTypography(.caption, size: 12.5)
             .padding(.horizontal, 11).frame(height: 28)
             .foregroundStyle(selected ? Color.black.opacity(0.85) : .primary)
             .background(selected ? Color.accentColor : .clear, in: Capsule())
@@ -89,7 +89,7 @@ struct MarketplaceSearchField: View {
                     .buttonStyle(.plain).accessibilityLabel("Clear search")
             }
         }
-        .font(.callout).padding(.horizontal, 10)
+        .bananaTypography(.secondary).padding(.horizontal, 10)
         .frame(width: MarketplaceMetrics.searchWidth, height: 30)
         .background(Color.white.opacity(0.05), in: Capsule())
     }
@@ -104,8 +104,8 @@ struct MarketplaceShelfHeader<Trailing: View>: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.system(size: 16, weight: .semibold))
-                if let subtitle { Text(subtitle).font(.caption).foregroundStyle(.secondary) }
+                Text(title).bananaTypography(.cardTitle)
+                if let subtitle { Text(subtitle).bananaTypography(.caption).foregroundStyle(.secondary) }
             }
             Spacer()
             trailing()
@@ -132,7 +132,7 @@ struct MarketplaceEyebrow: View {
     let text: String
     init(_ text: String) { self.text = text }
     var body: some View {
-        Text(text.uppercased()).font(.system(size: 10.5, weight: .semibold)).tracking(0.8).foregroundStyle(.secondary)
+        Text(text.uppercased()).bananaTypography(.badge, size: 10.5).tracking(0.8).foregroundStyle(.secondary)
     }
 }
 
@@ -146,7 +146,7 @@ struct MarketplaceInfoRow: View {
         HStack(alignment: .firstTextBaseline) {
             Text(title).foregroundStyle(.secondary).frame(width: 72, alignment: .leading)
             Text(value).textSelection(.enabled).lineLimit(3).truncationMode(.middle)
-        }.font(.callout)
+        }.bananaTypography(.secondary)
     }
 }
 

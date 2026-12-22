@@ -9,6 +9,7 @@ private final class SelectionWindow: NSWindow, TerminalSelectionWindow {
         selected.contains { $0 === terminal } ? selected.filter { $0 !== terminal } : []
     }
     func terminalClicked(_ terminal: ComposingProcessTerminalView) {}
+    func clearTerminalSelection() { selected = [] }
 }
 
 @main
@@ -38,10 +39,10 @@ struct TerminalSelectionChecks {
         precondition(contents() == ["한a", "한a", ""], "Typing must reach every selected terminal: \(contents())")
 
         // Keys go through the window, as real ones do.
-        func press(_ terminal: ComposingProcessTerminalView, _ characters: String, plain: String? = nil, code: UInt16, _ flags: NSEvent.ModifierFlags = []) {
+        func press(_ terminal: ComposingProcessTerminalView, _ characters: String, plain: String? = nil, code: UInt16, _ flags: NSEvent.ModifierFlags = [], held: Bool = false) {
             window.makeFirstResponder(terminal)
             window.sendEvent(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: window.windowNumber,
-                                              context: nil, characters: characters, charactersIgnoringModifiers: plain ?? characters, isARepeat: false, keyCode: code)!)
+                                              context: nil, characters: characters, charactersIgnoringModifiers: plain ?? characters, isARepeat: held, keyCode: code)!)
             wait(0.2)
         }
         var expected = "한a"
@@ -55,7 +56,6 @@ struct TerminalSelectionChecks {
         press(terminals[0], "\t", code: 48); check("\t", "Tab")
         press(terminals[0], "\u{3}", plain: "c", code: 8, .control); check("\u{3}", "Control-C")
         press(terminals[0], "\u{f700}", code: 126, [.function, .numericPad]); check("\u{1b}[A", "Up")
-        press(terminals[0], "\u{1b}", code: 53); check("\u{1b}", "Escape")
 
         // Composition shows only where it is typed; the finished syllable goes to all.
         terminals[0].setMarkedText("ㅎ", selectedRange: NSRange(location: 1, length: 0), replacementRange: none)
@@ -85,7 +85,16 @@ struct TerminalSelectionChecks {
         terminals[2].insertText("x", replacementRange: none)
         wait(0.3)
         precondition(contents()[2] == "x" && contents()[1] == expected, "Typing outside the selection stays there: \(contents())")
+
+        // Escape ends the selection without reaching any program, even when held.
+        let before = contents()
+        press(terminals[0], "\u{1b}", code: 53)
+        precondition(window.selected.isEmpty, "Escape must end the selection")
+        press(terminals[0], "\u{1b}", code: 53, held: true)
+        precondition(contents() == before, "The Escape that ends the selection must not be typed: \(contents())")
+        press(terminals[0], "\u{1b}", code: 53)
+        precondition(contents() == [before[0] + "\u{1b}", before[1], before[2]], "The next Escape goes to its own terminal: \(contents())")
         terminals.forEach { $0.terminate() }
-        print("Terminal selection checks passed: text, keys and paste reach the selection; replies and other terminals stay apart.")
+        print("Terminal selection checks passed: text, keys and paste reach the selection; Escape ends it; replies and other terminals stay apart.")
     }
 }

@@ -631,13 +631,13 @@ struct GazeCalibrationScreen: View {
         let advice = toward ? "Turn your head slightly toward it" : "Sit as you do at the terminal"
         return VStack(spacing: 8) {
             Text(title)
-                .font(TabTypography.suite(size: 22, weight: .semibold))
+                .bananaTypography(.sectionTitle, size: 22)
                 .foregroundStyle(ink)
             HStack(spacing: 6) {
                 if hint != nil { Image(systemName: "exclamationmark.circle.fill").accessibilityHidden(true) }
                 Text(hint ?? "\(advice) and hold still for \(Int(GazeHold.duration)) seconds.")
             }
-            .font(TabTypography.suite(size: 14, weight: .medium))
+            .bananaTypography(.body)
             .foregroundStyle(hint == nil ? quiet : Color(red: 0.70, green: 0.32, blue: 0.02))
         }
         .multilineTextAlignment(.center)
@@ -664,7 +664,7 @@ struct GazeCalibrationScreen: View {
                 Text("Cancel").foregroundStyle(ink)
                 Text("esc").foregroundStyle(quiet)
             }
-            .font(TabTypography.suite(size: 13, weight: .medium))
+            .bananaTypography(.body, size: 13)
             .padding(.horizontal, 14).frame(height: 32)
             .background(Color(white: 0.955), in: Capsule())
             .contentShape(Capsule())
@@ -680,8 +680,8 @@ struct GazeCalibrationScreen: View {
                 .frame(width: 84, height: 84).background(ink, in: Circle())
                 .accessibilityHidden(true)
             VStack(spacing: 6) {
-                Text("Calibrated").font(TabTypography.suite(size: 22, weight: .semibold)).foregroundStyle(ink)
-                Text("Look at a terminal to focus it.").font(TabTypography.suite(size: 14, weight: .medium)).foregroundStyle(quiet)
+                Text("Calibrated").bananaTypography(.sectionTitle, size: 22).foregroundStyle(ink)
+                Text("Look at a terminal to focus it.").bananaTypography(.body).foregroundStyle(quiet)
             }
         }
     }

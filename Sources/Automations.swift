@@ -556,7 +556,7 @@ struct AutomationPanel: View {
                     }
                     .fixedSize()
                 }.padding(.trailing, inset ? 0 : 20)
-                if let error { Text(error).font(.callout).foregroundStyle(.orange).textSelection(.enabled).padding(.trailing, 20) }
+                if let error { Text(error).bananaTypography(.secondary).foregroundStyle(.orange).textSelection(.enabled).padding(.trailing, 20) }
                 if empty && !adding {
                     emptyState("No automations yet", message: "Choose Add Automation to record a shell, a browser path, or a monitor.", icon: "clock.arrow.circlepath")
                 } else {
@@ -696,7 +696,7 @@ struct AutomationPanel: View {
                         if running.contains(job.label) {
                             Circle().fill(waiting.contains(job.label) ? Color.orange : Color.green).frame(width: 5, height: 5)
                         }
-                        Text(job.schedule).font(.caption2.monospaced()).foregroundStyle(.secondary).lineLimit(1)
+                        Text(job.schedule).bananaTypography(.caption).foregroundStyle(.secondary).lineLimit(1)
                     }
                 }
                 Spacer(minLength: 0)
@@ -726,12 +726,12 @@ struct AutomationPanel: View {
         HStack(alignment: .top, spacing: 14) {
             mark(job, size: 56)
             VStack(alignment: .leading, spacing: 4) {
-                Text(verbatim: job.name).font(.title2.bold()).fixedSize(horizontal: false, vertical: true)
-                Text(job.schedule).font(.caption.monospaced()).foregroundStyle(.secondary)
+                Text(verbatim: job.name).bananaTypography(.sectionTitle).fixedSize(horizontal: false, vertical: true)
+                Text(job.schedule).bananaTypography(.caption).foregroundStyle(.secondary)
                 if active {
                     Label(waiting.contains(job.label) ? "Waiting for input" : "Running",
                           systemImage: waiting.contains(job.label) ? "bubble.left" : "waveform")
-                        .font(.caption).foregroundStyle(waiting.contains(job.label) ? .orange : .green)
+                        .bananaTypography(.caption).foregroundStyle(waiting.contains(job.label) ? .orange : .green)
                 }
             }.frame(maxWidth: .infinity, alignment: .leading)
             AutomationHeaderActions(running: active, name: job.name,
@@ -753,12 +753,12 @@ struct AutomationPanel: View {
             if let tape = job.browser {
                 copyField("Address", tape.startURL.absoluteString, icon: "globe")
                 if !tape.isMonitor || !tape.steps.isEmpty {
-                    Text("\(tape.steps.count) recorded steps").font(.callout).foregroundStyle(.secondary)
+                    Text("\(tape.steps.count) recorded steps").bananaTypography(.secondary).foregroundStyle(.secondary)
                 }
                 if tape.isMonitor {
-                    Text("Checks every " + tape.watchIntervalTitle).font(.callout).foregroundStyle(.secondary)
+                    Text("Checks every " + tape.watchIntervalTitle).bananaTypography(.secondary).foregroundStyle(.secondary)
                     ForEach(tape.watches.indices, id: \.self) { index in
-                        Text(verbatim: tape.watches[index].label).font(.callout).foregroundStyle(.secondary)
+                        Text(verbatim: tape.watches[index].label).bananaTypography(.secondary).foregroundStyle(.secondary)
                     }
                 }
             } else {
@@ -784,7 +784,7 @@ struct AutomationPanel: View {
             HStack(alignment: .top, spacing: 12) {
                 Image(systemName: icon).font(.system(size: 13)).foregroundStyle(.secondary)
                     .frame(width: 18, height: 20).accessibilityHidden(true)
-                Text(verbatim: value).font(.system(size: 12, design: .monospaced)).textSelection(.enabled)
+                Text(verbatim: value).font(TabTypography.path(size: 12)).textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 PanelActionButton(symbol: copied == value ? "checkmark" : "doc.on.doc",
@@ -810,7 +810,7 @@ struct AutomationPanel: View {
     private func emptyState(_ title: String, message: String, icon: String) -> some View {
         VStack(spacing: 12) {
             Image(systemName: icon).font(.largeTitle).foregroundStyle(.secondary)
-            Text(title).font(.headline)
+            Text(title).bananaTypography(.headline)
             Text(message).foregroundStyle(.secondary).multilineTextAlignment(.center)
         }.padding(20).frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -856,7 +856,7 @@ private struct MonitorRow: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(verbatim: monitor.title).lineLimit(1)
                     Text(monitor.watching ? "Watching \(monitor.components.count)" : "Not started")
-                        .font(.caption2.monospaced()).foregroundStyle(.secondary).lineLimit(1)
+                        .bananaTypography(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer(minLength: 0)
             }.help(monitor.title)
@@ -1028,7 +1028,7 @@ private struct JobEditor: View {
                     if let editorMessage, !editorMessage.isEmpty {
                         HStack(alignment: .top, spacing: 9) {
                             Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.red).accessibilityHidden(true)
-                            Text(editorMessage).font(.callout).fixedSize(horizontal: false, vertical: true)
+                            Text(editorMessage).bananaTypography(.secondary).fixedSize(horizontal: false, vertical: true)
                             Spacer(minLength: 0)
                         }.padding(12).frame(maxWidth: .infinity, alignment: .leading)
                          .background(Color.red.opacity(0.09), in: RoundedRectangle(cornerRadius: 8))
@@ -1073,7 +1073,7 @@ private struct JobEditor: View {
                     watchRangeFields
                 }
                 Text("The monitor starts as soon as it is saved and keeps refreshing until you stop it.")
-                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    .bananaTypography(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             } else {
             HStack(spacing: 8) {
                 EditorChoice("Daily", symbol: "calendar", selected: !hourly) { hourly = false }
@@ -1087,47 +1087,47 @@ private struct JobEditor: View {
                 ScheduleNumber(title: "Minute", value: $minute, range: 0...59)
             }.settingsSurface()
             Text("Uses your Mac’s local time. Runs while you’re logged in, even when bananaShell is closed.")
-                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                .bananaTypography(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
         }
     }
 
     @ViewBuilder private var commandFields: some View {
         if let tape = shownTape {
-            Text(verbatim: tape.startURL.absoluteString).font(.system(size: 12, design: .monospaced))
+            Text(verbatim: tape.startURL.absoluteString).font(TabTypography.path(size: 12))
                 .lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
             if monitor {
-                Text("\(tape.watches.count) components").font(.callout).foregroundStyle(.secondary)
+                Text("\(tape.watches.count) components").bananaTypography(.secondary).foregroundStyle(.secondary)
             }
-            Text("Recorded steps: \(tape.steps.count)").font(.callout).foregroundStyle(.secondary)
+            Text("Recorded steps: \(tape.steps.count)").bananaTypography(.secondary).foregroundStyle(.secondary)
             ScrollView {
                 VStack(alignment: .leading, spacing: 6) {
                     ForEach(tape.steps.indices, id: \.self) { index in
-                        Text(verbatim: tape.steps[index].summary).font(.caption.monospaced())
+                        Text(verbatim: tape.steps[index].summary).bananaTypography(.caption)
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }.frame(maxHeight: 160)
             if existing != nil { replaceButton { browserSession.reset(); browserLive = true } }
         } else if recording {
-            Text("Recorded commands: \(recorder.tape.commands.count)").font(.callout).foregroundStyle(.secondary)
+            Text("Recorded commands: \(recorder.tape.commands.count)").bananaTypography(.secondary).foregroundStyle(.secondary)
             ScrollView {
                 VStack(alignment: .leading, spacing: 6) {
                     ForEach(recorder.tape.commands.indices, id: \.self) { i in
                         let cmd = recorder.tape.commands[i]
-                        Text(verbatim: cmd.text).font(.body.monospaced())
+                        Text(verbatim: cmd.text).font(TabTypography.path(size: 13))
                         ForEach(cmd.replies.indices, id: \.self) { j in
                             let r = cmd.replies[j]
-                            Text(verbatim: "  " + String(decoding: r.before, as: UTF8.self) + " → " + String(reflecting: String(decoding: r.keys, as: UTF8.self)) + " → " + String(decoding: r.after, as: UTF8.self)).font(.caption.monospaced())
+                            Text(verbatim: "  " + String(decoding: r.before, as: UTF8.self) + " → " + String(reflecting: String(decoding: r.keys, as: UTF8.self)) + " → " + String(decoding: r.after, as: UTF8.self)).font(TabTypography.path(size: 10))
                         }
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }.frame(maxHeight: 160)
         } else if existing?.policy != nil {
-            Text(verbatim: command).font(.system(size: 12, design: .monospaced))
+            Text(verbatim: command).font(TabTypography.path(size: 12))
                 .lineLimit(3).frame(maxWidth: .infinity, alignment: .leading)
             replaceButton { recording = true }
         } else {
-            editorField("Shell command") { TextField("Command", text: $command).font(.body.monospaced()) }
+            editorField("Shell command") { TextField("Command", text: $command).font(TabTypography.path(size: 13)) }
         }
         if !browserJob {
             editorField("Working directory") {
@@ -1143,7 +1143,7 @@ private struct JobEditor: View {
     private func replaceButton(_ action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Label(monitor ? "Replace setup…" : "Replace recording…", systemImage: "arrow.triangle.2.circlepath")
-                .font(.callout.weight(.medium))
+                .bananaTypography(.body, size: 13)
                 .padding(.horizontal, 12).frame(height: 30)
         }.buttonStyle(HoverButtonStyle(cornerRadius: SurfaceRadius.tile)).settingsSurface()
             .disabled(replaceLocked)
@@ -1153,12 +1153,12 @@ private struct JobEditor: View {
     private var liveRecording: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("● Recording · Run your commands in this terminal.").foregroundStyle(.orange)
-            Text("Commands and follow-up keystrokes are recorded. Do not enter passwords or tokens. Type exit at the shell prompt when finished.").font(.callout)
+            Text("Commands and follow-up keystrokes are recorded. Do not enter passwords or tokens. Type exit at the shell prompt when finished.").bananaTypography(.secondary)
             RecordingConsole(session: recorder)
                 .frame(maxWidth: .infinity, minHeight: 320, maxHeight: inline ? .infinity : nil)
             if let prompt = recorder.prompt {
                 HStack {
-                    Text(verbatim: prompt.question).font(.callout).textSelection(.enabled)
+                    Text(verbatim: prompt.question).bananaTypography(.secondary).textSelection(.enabled)
                     Spacer()
                     ForEach(Array(prompt.options.enumerated()), id: \.offset) { _, token in
                         Button(InputTape.Prompt.label(token)) { recorder.choose(token) }
@@ -1174,7 +1174,7 @@ private struct JobEditor: View {
         VStack(alignment: .leading, spacing: 10) {
             Text("● Recording · Use the page below.").foregroundStyle(.orange)
             Text("Clicks, typing, and address changes are recorded. A password stays in this window’s cookies and is not stored. Click Finish when you are done.")
-                .font(.callout)
+                .bananaTypography(.secondary)
             HStack(spacing: 8) {
                 TextField("https://", text: $browserSession.address)
                     .textFieldStyle(.roundedBorder)
@@ -1186,16 +1186,16 @@ private struct JobEditor: View {
                 .frame(maxWidth: .infinity, minHeight: 240, maxHeight: inline ? .infinity : nil)
                 .background(Color.white)
                 .clipShape(RoundedRectangle(cornerRadius: 6))
-            Text("Recorded steps: \(browserSession.stepCount)").font(.callout).foregroundStyle(.secondary)
+            Text("Recorded steps: \(browserSession.stepCount)").bananaTypography(.secondary).foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity, maxHeight: inline ? .infinity : nil, alignment: .topLeading)
     }
 
     private var liveMonitor: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Set up the monitor").font(.headline)
+            Text("Set up the monitor").bananaTypography(.headline)
             Text("The path to the page is remembered, including typing. Passwords stay in this window’s cookies and are not stored. After the page is open, add each component.")
-                .font(.callout)
+                .bananaTypography(.secondary)
             HStack(spacing: 8) {
                 TextField("https://", text: $browserSession.address)
                     .textFieldStyle(.roundedBorder)
@@ -1208,7 +1208,7 @@ private struct JobEditor: View {
                 .frame(maxWidth: .infinity, minHeight: 240, maxHeight: inline ? .infinity : nil)
                 .background(Color.white)
                 .clipShape(RoundedRectangle(cornerRadius: 6))
-            Text("Recorded steps: \(browserSession.stepCount)").font(.callout).foregroundStyle(.secondary)
+            Text("Recorded steps: \(browserSession.stepCount)").bananaTypography(.secondary).foregroundStyle(.secondary)
             HStack(spacing: 8) {
                 Text("Refresh every")
                 watchRangeFields.textFieldStyle(.roundedBorder)
@@ -1225,20 +1225,20 @@ private struct JobEditor: View {
             }
             .disabled(!browserLive || browserSession.finished)
             Text(browserSession.pickingWatch ? "Click the component to watch." : "\(shownWatches.count) selected")
-                .font(.caption).foregroundStyle(.secondary)
+                .bananaTypography(.caption).foregroundStyle(.secondary)
         }
         ForEach(shownWatches.indices, id: \.self) { index in
             HStack {
-                Text(verbatim: shownWatches[index].label).font(.caption).lineLimit(1)
+                Text(verbatim: shownWatches[index].label).bananaTypography(.caption).lineLimit(1)
                 Spacer()
                 if browserLive && !browserSession.finished {
                     Button("Remove") { browserSession.removeWatch(at: index) }
-                        .font(.caption)
+                        .bananaTypography(.caption)
                 }
             }
         }
         Text("After this monitor is saved, it follows the remembered path once, then only reloads that page after a random wait in the refresh range. Selected components stay outlined in the browser. The first reading of each component is the baseline. A later change asks you to open the page. Stop ends the watch.")
-            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            .bananaTypography(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
     }
 
     private func submit() {
@@ -1325,7 +1325,7 @@ private struct EditorChoice: View {
                 Image(systemName: symbol)
                     .foregroundStyle(selected ? Color.accentColor : .secondary)
                     .accessibilityHidden(true)
-                Text(title).font(.system(size: 12, weight: .semibold))
+                Text(title).bananaTypography(.badge, size: 12)
             }.frame(maxWidth: .infinity, minHeight: 32)
             .contentShape(Rectangle())
         }
@@ -1350,14 +1350,14 @@ private struct ScheduleNumber: View {
 
     var body: some View {
         HStack(spacing: 4) {
-            Text(title).font(.callout)
+            Text(title).bananaTypography(.secondary)
             Spacer()
             if Self.parse(value, in: range) == nil {
-                Text("\(range.lowerBound)–\(range.upperBound)").font(.caption2).foregroundStyle(.orange)
+                Text("\(range.lowerBound)–\(range.upperBound)").bananaTypography(.micro).foregroundStyle(.orange)
             }
             step(-1)
             TextField("00", text: $value)
-                .font(.system(size: 15, weight: .medium, design: .monospaced))
+                .font(.bananaRole(.headline)).monospacedDigit()
                 .textFieldStyle(.roundedBorder).multilineTextAlignment(.center)
                 .frame(width: 38).focused($focused)
                 .accessibilityLabel(title)
@@ -1393,9 +1393,9 @@ private struct AutomationRun: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
                 Circle().fill(active ? Color.green : Color.secondary).frame(width: 6, height: 6)
-                Text(job.browser == nil ? (active ? "Live terminal" : "Terminal output") : (active ? "Live run" : "Run log")).font(.caption.weight(.medium))
+                Text(job.browser == nil ? (active ? "Live terminal" : "Terminal output") : (active ? "Live run" : "Run log")).bananaTypography(.caption)
                 if active && job.policy != nil {
-                    Text("· Click and type to send input").font(.caption).foregroundStyle(.secondary)
+                    Text("· Click and type to send input").bananaTypography(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
                 Text(job.browser?.startURL.absoluteString ?? (job.directory as NSString).abbreviatingWithTildeInPath)
@@ -1419,7 +1419,7 @@ private struct AutomationRun: View {
                         .frame(width: 24, height: 24).background(.orange.opacity(0.12), in: Circle()).accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 8) {
                     Text(verbatim: InputTape.Prompt(pending.question)?.question ?? pending.question)
-                        .font(.callout.weight(.semibold)).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                        .bananaTypography(.headline, size: 13).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                     HStack {
                         ForEach(pending.options, id: \.self) { option in
                             Button {
@@ -1689,7 +1689,7 @@ private struct AutomationHeaderActions: View {
                 HStack(spacing: 6) {
                     Image(systemName: running ? "stop.fill" : "play.fill")
                         .font(.system(size: 10, weight: .semibold))
-                    Text(running ? "Stop" : "Run now").font(.callout.weight(.semibold))
+                    Text(running ? "Stop" : "Run now").bananaTypography(.headline, size: 13)
                 }
                 .foregroundStyle(running ? Color.primary : Color.accentColor)
                 .frame(width: 88, height: 30)

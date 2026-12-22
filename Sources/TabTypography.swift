@@ -1,36 +1,50 @@
 import SwiftUI
 
+/// The tab bars' text, as banana-design roles at the sizes a tab has room for.
 enum TabTypography {
-    static func suite(size: CGFloat, weight: SuiteFont.Weight = .bold, relativeTo style: Font.TextStyle = .body) -> Font {
-        SuiteFont.font(size: size, weight: weight)
+    struct Style {
+        let role: BananaTextRole
+        let size: CGFloat
+        /// A weight of the tab's own, when the role's does not fit.
+        var weight: BananaTypeface.Weight? = nil
+        var font: Font { weight.map { BananaTypeface.font(size: size, weight: $0) } ?? .bananaRole(role, size: size) }
+        var kerning: CGFloat { role.kerning(size: size) }
+
+        /// Tab names: medium at rest, semibold when the tab is selected.
+        static func title(selected: Bool) -> Style { Style(role: selected ? .headline : .caption, size: 12.5) }
+        /// The selected group's name, bold so the current group reads first.
+        static let selectedGroup = Style(role: .headline, size: 12.5, weight: .bold)
+        /// Shortcut hints inside tabs.
+        static let shortcut = Style(role: .caption, size: 11)
+        /// Counts inside tabs.
+        static let badge = Style(role: .badge, size: 10.5)
+        /// The position number before a group name.
+        static let position = Style(role: .micro, size: 10)
+        /// Usage and status beside a terminal's title.
+        static let detail = Style(role: .caption, size: 11)
     }
 
+    /// Paths and other code, in the terminal's font.
     static func path(size: CGFloat) -> Font { Font(terminalFont(size: size)) }
-
-    /// Tab bar text: Medium at rest, SemiBold when the tab is selected.
-    static let tabTitle = suite(size: 12.5, weight: .medium)
-    static let tabTitleSelected = suite(size: 12.5, weight: .semibold)
-    static func tabTitle(selected: Bool) -> Font { selected ? tabTitleSelected : tabTitle }
-    /// Shortcut hints and count badges inside tabs.
-    static let tabShortcut = suite(size: 11, weight: .medium)
-    static let tabBadge = suite(size: 10.5, weight: .medium)
-    /// The inline position number before a group name.
-    static let tabPosition = suite(size: 10, weight: .medium)
-
-    /// Page title sizes, shared by Settings, Keys, Automations, Themes and Extensions.
-    static let pageTitle = suite(size: 26, weight: .bold, relativeTo: .title)
-    static let pageSubtitle = suite(size: NSFont.preferredFont(forTextStyle: .callout).pointSize, weight: .regular, relativeTo: .callout)
 }
 
-/// A page's title and subtitle, set in SUITE.
+extension Text {
+    func tabTypography(_ style: TabTypography.Style) -> Text { font(style.font).kerning(style.kerning) }
+}
+
+extension View {
+    func tabTypography(_ style: TabTypography.Style) -> some View { font(style.font).kerning(style.kerning) }
+}
+
+/// A page's title and subtitle, shared by Settings, Keys, Automations, Themes and Extensions.
 struct PageTitle: View {
     let title: String
     let subtitle: String
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text(title).font(TabTypography.pageTitle).kerning(-0.6)
-            Text(subtitle).font(TabTypography.pageSubtitle).foregroundStyle(.secondary)
+            Text(title).bananaTypography(.pageTitle)
+            Text(subtitle).bananaTypography(.subtitle).foregroundStyle(.secondary)
         }
     }
 }

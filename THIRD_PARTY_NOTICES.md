@@ -9,7 +9,8 @@ The following bundled components keep their own licenses, included next to the f
 | [Zstandard](https://github.com/facebook/zstd) (decoder) | `Vendor/BananaZstd` | BSD-3-Clause | `Vendor/BananaZstd/LICENSE`, `Sources/PromptSupport/zstd-LICENSE.txt` |
 | [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) | `Sources/Fonts` | SIL OFL 1.1 | `Sources/Fonts/JetBrainsMono-OFL.txt` |
 | [Nerd Fonts](https://github.com/ryanoasis/nerd-fonts) patches | `Sources/Fonts` | MIT / various | `Sources/Fonts/NerdFonts-LICENSE.txt` |
-| [SUITE](https://github.com/sun-typeface/SUITE) | `Sources/Fonts` | SIL OFL 1.1 | `Sources/Fonts/SUITE-LICENSE.txt` |
+| [Plus Jakarta Sans](https://github.com/tokotype/PlusJakartaSans) (Latin glyphs of BananaSans) | `Sources/Fonts` | SIL OFL 1.1 | `Sources/Fonts/PlusJakartaSans-OFL.txt` |
+| [SUITE](https://github.com/sun-typeface/SUITE) (other glyphs of BananaSans) | `Sources/Fonts` | SIL OFL 1.1 | `Sources/Fonts/SUITE-LICENSE.txt` |
 | [Oh My Posh themes](https://github.com/JanDeDobbeleer/oh-my-posh) | `Sources/PromptSupport/Oh My Posh` | MIT | `Sources/PromptSupport/Oh My Posh/COPYING` |
 | [Starship presets](https://starship.rs/presets/) | `Sources/PromptSupport/Starship` | ISC | `Sources/PromptSupport/Starship/LICENSE` |
 | [iTerm2-Color-Schemes](https://github.com/mbadolato/iTerm2-Color-Schemes) (permissively licensed schemes only) | `Sources/PromptSupport/Catalog/themes` | MIT collection; each scheme's own licence is in its file | `Sources/PromptSupport/Catalog/LICENSE.txt` |

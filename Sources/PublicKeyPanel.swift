@@ -41,7 +41,7 @@ struct KeyDates: View {
             Text("Added: " + (added?.formatted(date: .abbreviated, time: .shortened) ?? "Unknown"))
             Text("Last accessed: " + (accessed > 0 ? Date(timeIntervalSince1970: accessed).formatted(date: .abbreviated, time: .shortened) : "Not recorded"))
                 .help("Last access in bananaShell")
-        }.font(.caption).foregroundStyle(.secondary)
+        }.bananaTypography(.caption).foregroundStyle(.secondary)
     }
 }
 
@@ -56,8 +56,8 @@ struct KeyDetailHeader: View {
         VStack(alignment: .leading, spacing: 16) {
             mark.frame(width: 56, height: 56)
             VStack(alignment: .leading, spacing: 4) {
-                Text(verbatim: title).font(.title2.bold())
-                Text(verbatim: subtitle).font(.caption.monospaced()).foregroundStyle(.secondary)
+                Text(verbatim: title).bananaTypography(.sectionTitle)
+                Text(verbatim: subtitle).bananaTypography(.caption).foregroundStyle(.secondary)
                 KeyDates(added: added, historyID: historyID).id(historyID).padding(.top, 3)
             }
         }.frame(maxWidth: .infinity, alignment: .leading)
@@ -80,7 +80,7 @@ struct KeyValueCard<Actions: View>: View {
                     Text(verbatim: value)
                 }
             }
-                .font(.system(size: 12, design: .monospaced))
+                .font(TabTypography.path(size: 12))
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled).privacySensitive(secret)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -99,8 +99,8 @@ struct KeyDestinationLabel: View {
         HStack(spacing: 12) {
             Image(systemName: symbol).foregroundStyle(Color.accentColor)
             VStack(alignment: .leading, spacing: 4) {
-                Text(verbatim: title).font(.callout.weight(.medium))
-                Text(verbatim: subtitle).font(path ? TabTypography.path(size: 11) : .caption).foregroundStyle(.secondary)
+                Text(verbatim: title).bananaTypography(.body, size: 13)
+                Text(verbatim: subtitle).font(path ? TabTypography.path(size: 11) : .bananaRole(.caption)).foregroundStyle(.secondary)
                     .lineLimit(2).truncationMode(.middle)
             }.frame(maxWidth: .infinity, alignment: .leading)
             Image(systemName: "arrow.up.right").font(.caption).foregroundStyle(.secondary)
@@ -173,7 +173,7 @@ private struct GenerateSSHKeySheet: View {
         } actions: {
             if generating {
                 ProgressView().controlSize(.small)
-                Text("Creating \(algorithm.label) key…").font(.callout).foregroundStyle(.secondary)
+                Text("Creating \(algorithm.label) key…").bananaTypography(.secondary).foregroundStyle(.secondary)
             }
             Spacer()
             Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
@@ -196,8 +196,8 @@ private struct GenerateSSHKeySheet: View {
             if algorithm == .ed25519 {
                 VStack(spacing: 10) {
                     KeyLengthLock(pins: 4, selected: true).scaleEffect(1.25).frame(height: 64)
-                    Text("256 bits").font(.system(size: 19, weight: .medium, design: .monospaced))
-                    Text("Fixed by Ed25519").font(.caption).foregroundStyle(.secondary)
+                    Text("256 bits").bananaTypography(.sectionTitle, size: 19).monospacedDigit()
+                    Text("Fixed by Ed25519").bananaTypography(.caption).foregroundStyle(.secondary)
                 }.frame(maxWidth: .infinity).frame(height: 186)
             } else {
                 VStack(spacing: 6) {
@@ -206,9 +206,9 @@ private struct GenerateSSHKeySheet: View {
                             HStack(spacing: 8) {
                                 KeyLengthLock(pins: 4 + index * 2, selected: bitCount == bits)
                                 VStack(alignment: .leading, spacing: 3) {
-                                    Text("\(String(bits)) bits").font(.system(size: 14, weight: .medium, design: .monospaced))
+                                    Text("\(String(bits)) bits").bananaTypography(.body).monospacedDigit()
                                     Text(bits == algorithm.defaultBitCount ? "Default" : (index == 0 ? "Smaller key" : (index == algorithm.bitCounts.count - 1 ? "Larger key" : "Mid-size key")))
-                                        .font(.system(size: 11)).foregroundStyle(.secondary)
+                                        .bananaTypography(.caption, size: 11).foregroundStyle(.secondary)
                                 }
                                 Spacer(minLength: 0)
                                 Image(systemName: bitCount == bits ? "checkmark.circle.fill" : "circle")
@@ -225,7 +225,7 @@ private struct GenerateSSHKeySheet: View {
                 }
             }
             Text("Compare lengths within one key type. Bit counts use different scales across key types.")
-                .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                .bananaTypography(.caption, size: 11).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -233,7 +233,7 @@ private struct GenerateSSHKeySheet: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top, spacing: 12) {
                 editorField("File name") {
-                    TextField(algorithm.filename, text: $filename).font(.system(size: 13, design: .monospaced))
+                    TextField(algorithm.filename, text: $filename).font(TabTypography.path(size: 13))
                         .accessibilityLabel("File name").focused($focusedField, equals: .filename)
                 }
                 editorField("Comment", optional: true) {
@@ -268,7 +268,7 @@ private struct GenerateSSHKeySheet: View {
                     .accessibilityLabel("Confirm passphrase").focused($focusedField, equals: .confirmation)
             }
             Text("Protects the private key file. Leave empty to save without a passphrase.")
-                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                .bananaTypography(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -388,14 +388,14 @@ struct PublicKeyPanel: View {
                     } label: { Label("Add Key", systemImage: "plus") }
                         .fixedSize()
                 }
-                if !notice.isEmpty { Text(notice).font(.callout).foregroundStyle(.orange) }
-                if !apiNotice.isEmpty { Text(apiNotice).font(.callout).foregroundStyle(.orange) }
+                if !notice.isEmpty { Text(notice).bananaTypography(.secondary).foregroundStyle(.orange) }
+                if !apiNotice.isEmpty { Text(apiNotice).bananaTypography(.secondary).foregroundStyle(.orange) }
                 if keys.isEmpty && apiKeys.isEmpty && apiLoading {
                     ProgressView("Loading keys…").frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if keys.isEmpty && apiKeys.isEmpty {
                     VStack(spacing: 12) {
                         Image(systemName: "key").font(.largeTitle).foregroundStyle(.secondary)
-                        Text("No keys yet").font(.headline)
+                        Text("No keys yet").bananaTypography(.headline)
                         Text("Choose Add Key to add an SSH or API key.").foregroundStyle(.secondary)
                     }.frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
@@ -467,7 +467,7 @@ struct PublicKeyPanel: View {
                 KeyMark(recordID: key.id).frame(width: 34, height: 34)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(verbatim: key.name).lineLimit(1)
-                    Text(key.service.isEmpty ? key.kind : key.service).font(.caption2.monospaced()).foregroundStyle(.secondary).lineLimit(1)
+                    Text(key.service.isEmpty ? key.kind : key.service).bananaTypography(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer(minLength: 0)
             }
@@ -500,7 +500,7 @@ struct PublicKeyPanel: View {
                     KeyMark(key: key).frame(width: 34, height: 34)
                     VStack(alignment: .leading, spacing: 3) {
                         Text(verbatim: name(key)).lineLimit(1)
-                        Text(key.algorithm).font(.caption2.monospaced()).foregroundStyle(.secondary)
+                        Text(key.algorithm).bananaTypography(.caption).foregroundStyle(.secondary)
                     }
                 }
             } action: {

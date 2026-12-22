@@ -16,20 +16,20 @@ struct ActivityGridChecks {
         }
         let viewport = CGSize(width: 1000, height: 700)
         let dual = ActivityTileLayout(viewport: viewport, grid: .dual)
-        precondition(dual.cardSize.width == 487 && dual.cardSize.height == 680)
+        precondition(dual.cardSize.width == 486 && dual.cardSize.height == 680)
         let six = ActivityTileLayout(viewport: viewport, grid: .six)
-        precondition(abs(six.cardSize.width - 968.0 / 3) < 0.001 && six.cardSize.height == 337)
-        precondition(dual.terminalSize.width == 479 && dual.terminalSize.height == 648)
+        precondition(abs(six.cardSize.width - 964.0 / 3) < 0.001 && six.cardSize.height == 336)
+        precondition(dual.terminalSize.width == 470 && dual.terminalSize.height == 638)
         for grid in ActivityGrid.presets {
             let layout = ActivityTileLayout(viewport: viewport, grid: grid)
             let columns = grid.lineForm!.lines[0], rows = grid.lineForm!.lines.count
-            precondition(abs(layout.cardSize.width * CGFloat(columns) + 6 * CGFloat(columns - 1) + 20 - 1000) < 0.001)
-            precondition(abs(layout.cardSize.height * CGFloat(rows) + 6 * CGFloat(rows - 1) + 20 - 700) < 0.001)
+            precondition(abs(layout.cardSize.width * CGFloat(columns) + ActivityTileLayout.gap * CGFloat(columns - 1) + 20 - 1000) < 0.001)
+            precondition(abs(layout.cardSize.height * CGFloat(rows) + ActivityTileLayout.gap * CGFloat(rows - 1) + 20 - 700) < 0.001)
             // Fixed layouts still fill row by row and encode as their old saved values.
             precondition(layout.frames.count == grid.capacity && layout.contentSize == viewport)
             precondition(layout.frames.enumerated().allSatisfy { i, frame in
-                abs(frame.minX - (10 + CGFloat(i % columns) * (layout.cardSize.width + 6))) < 0.001
-                    && abs(frame.minY - (10 + CGFloat(i / columns) * (layout.cardSize.height + 6))) < 0.001 })
+                abs(frame.minX - (10 + CGFloat(i % columns) * (layout.cardSize.width + ActivityTileLayout.gap))) < 0.001
+                    && abs(frame.minY - (10 + CGFloat(i / columns) * (layout.cardSize.height + ActivityTileLayout.gap))) < 0.001 })
             let saved = try JSONEncoder().encode(grid)
             let reread = try JSONDecoder().decode(ActivityGrid.self, from: saved)
             precondition(reread == grid)
@@ -265,22 +265,25 @@ struct ActivityGridChecks {
         precondition(stack.lineForm!.axis == .columns && stack.lineForm!.lines == [1, 5])
         let stackLayout = ActivityTileLayout(viewport: viewport, grid: stack)
         let tall = stackLayout.frames[0], small = Array(stackLayout.frames.dropFirst())
-        precondition(tall.height == 680 && abs(tall.width - 487) < 0.001 && tall.minX == 10)
-        precondition(small.allSatisfy { abs($0.minX - 503) < 0.001 && abs($0.width - 487) < 0.001 })
-        precondition(abs(small[0].height - (680 - 24) / 5) < 0.001)
-        precondition(zip(small, small.dropFirst()).allSatisfy { abs($1.minY - $0.maxY - 6) < 0.001 })
+        let g = ActivityTileLayout.gap
+        let halfW = (980 - g) / 2
+        precondition(tall.height == 680 && abs(tall.width - halfW) < 0.001 && tall.minX == 10)
+        precondition(small.allSatisfy { abs($0.minX - (10 + halfW + g)) < 0.001 && abs($0.width - halfW) < 0.001 })
+        precondition(abs(small[0].height - (680 - 4 * g) / 5) < 0.001)
+        precondition(zip(small, small.dropFirst()).allSatisfy { abs($1.minY - $0.maxY - g) < 0.001 })
         // One gap between the columns, four inside the stack.
         let columnGap = stackLayout.dividers.first { $0.path.isEmpty }!
-        precondition(stackLayout.dividers.count == 5 && abs(columnGap.frame.minX - 497) < 0.001)
+        precondition(stackLayout.dividers.count == 5 && abs(columnGap.frame.minX - (10 + halfW)) < 0.001)
         // Dragging a gap resizes its two sides, never below a usable card.
         let wider = stackLayout.resized(columnGap, by: 194)
         let widerLayout = ActivityTileLayout(viewport: viewport, grid: wider)
-        precondition(abs(widerLayout.frames[0].width - 681) < 0.01 && abs(widerLayout.frames[1].width - 293) < 0.01)
+        precondition(abs(widerLayout.frames[0].width - (halfW + 194)) < 0.01 && abs(widerLayout.frames[1].width - (halfW - 194)) < 0.01)
         let squeezed = stackLayout.resized(columnGap, by: 5000)
         precondition(abs(ActivityTileLayout(viewport: viewport, grid: squeezed).frames[1].width - 120) < 0.01)
         let rowGap = stackLayout.dividers.first { $0.path == [1] && $0.index == 0 }!
         let taller = ActivityTileLayout(viewport: viewport, grid: stackLayout.resized(rowGap, by: 40))
-        precondition(abs(taller.frames[1].height - (656.0 / 5 + 40)) < 0.01 && abs(taller.frames[2].height - (656.0 / 5 - 40)) < 0.01)
+        let stackUnitH = (680.0 - 4 * g) / 5
+        precondition(abs(taller.frames[1].height - (stackUnitH + 40)) < 0.01 && abs(taller.frames[2].height - (stackUnitH - 40)) < 0.01)
         precondition(ActivityTileLayout(viewport: viewport, grid: wider).evened(ActivityTileLayout(viewport: viewport, grid: wider).dividers[0]) == stack)
         precondition(wider.hasCustomSizes && wider.evened == stack && ActivityGrid(.columns, [1, 5], weights: [2, 2]) == stack)
         // The column gaps of a grid's rows line up into one line, top to bottom,
@@ -291,7 +294,7 @@ struct ActivityGridChecks {
         let columnLine = quadLines.first { $0.direction == .horizontal }!
         precondition(columnLine.dividers.count == 2 && columnLine.frame.minY == 10 && columnLine.frame.maxY == 690)
         let shifted = ActivityTileLayout(viewport: viewport, grid: quadLayout.resized(columnLine, by: 100))
-        precondition(abs(shifted.frames[0].width - 587) < 0.01 && abs(shifted.frames[2].width - 587) < 0.01)
+        precondition(abs(shifted.frames[0].width - (halfW + 100)) < 0.01 && abs(shifted.frames[2].width - (halfW + 100)) < 0.01)
         precondition(shifted.dividerLines.count == 2)
         // The whole line stops where its tightest part must.
         let pinned = ActivityTileLayout(viewport: viewport, grid: quadLayout.resized(columnLine, by: 5000))
@@ -324,9 +327,10 @@ struct ActivityGridChecks {
         precondition(uneven.dividerLines.count == uneven.dividers.count)
         // Rows fill left to right; a crowded column scrolls instead of shrinking cards away.
         let rows = ActivityTileLayout(viewport: viewport, grid: ActivityGrid(.rows, [1, 3]))
-        precondition(rows.frames[0].width == 980 && abs(rows.frames[1].minY - 353) < 0.001)
+        precondition(rows.frames[0].width == 980 && abs(rows.frames[1].minY - (10 + (680 - g) / 2 + g)) < 0.001)
         let crowded = ActivityTileLayout(viewport: viewport, grid: ActivityGrid(.columns, [8]))
-        precondition(crowded.frames.allSatisfy { $0.height == 82 } && crowded.contentSize.height == 8 * 82 + 7 * 6 + 20)
+        let minH = ActivityTileLayout.minimumCard.height
+        precondition(crowded.frames.allSatisfy { $0.height == minH } && crowded.contentSize.height == 8 * minH + 7 * g + 20)
         // Counts and line numbers stay in range; one terminal is always the single layout,
         // and a stack of single terminals reads the same as rows or a column.
         precondition(ActivityGrid(.columns, [1]) == .single && ActivityGrid(.columns, []) == .single)
@@ -367,8 +371,8 @@ struct ActivityGridChecks {
         precondition(dropping.current.visibleGrid.capacity == 4)
         precondition(after[1] == before[1] && after[0]!.width == before[0]!.width && after[3]!.width == before[0]!.width)
         precondition(after[0]!.minY == before[0]!.minY && after[3]!.minX == before[0]!.minX && after[3]!.minY > after[0]!.maxY)
-        precondition(abs(after[0]!.height + after[3]!.height + 6 - before[0]!.height) < 0.01)
-        precondition(after[2]!.width == before[0]!.width * 2 + 6)
+        precondition(abs(after[0]!.height + after[3]!.height + g - before[0]!.height) < 0.01)
+        precondition(after[2]!.width == before[0]!.width * 2 + g)
         // To the right of a card in a stack: only that card halves sideways.
         dropping = board(ActivityGrid(.columns, [1, 3]), 4)
         let stackBefore = frames(dropping)
@@ -392,7 +396,7 @@ struct ActivityGridChecks {
         precondition(dropping.drop(0, onto: 3, zone: .bottom))
         after = frames(dropping)
         precondition(dropping.current.visibleSlots.map { $0 } == [1, 2, 3, 0])
-        precondition([2, 3, 0].allSatisfy { abs(after[$0]!.height - (680.0 - 12) / 3) < 0.01 } && after[1]!.height == 680)
+        precondition([2, 3, 0].allSatisfy { abs(after[$0]!.height - (680.0 - 2 * g) / 3) < 0.01 } && after[1]!.height == 680)
         // From one terminal, edges build layouts; emptied splits close up.
         dropping = board(ActivityGrid(.rows, [2]), 2)
         precondition(dropping.drop(1, onto: 0, zone: .bottom))
@@ -417,7 +421,7 @@ struct ActivityGridChecks {
         precondition(dropping.drop(2, onto: 1, zone: .bottom))
         after = frames(dropping)
         precondition(dropping.current.visibleGrid.capacity == 3 && dropping.current.visibleSlots.map { $0 } == [0, 1, 2])
-        precondition(after[0]!.height == 680 && abs(after[1]!.height + after[2]!.height + 6 - 680) < 0.01)
+        precondition(after[0]!.height == 680 && abs(after[1]!.height + after[2]!.height + g - 680) < 0.01)
         // A terminal from another window splits the target like one from this group.
         dropping = board(.dual, 2)
         precondition(dropping.accepts(onto: 1, zone: .bottom) && !dropping.accepts(onto: 99, zone: .bottom))

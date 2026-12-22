@@ -15,6 +15,20 @@ enum ClaudeLimits {
         }.joined(separator: " · ")
     }
 
+    /// Compact single-line usage for tight terminal pane headers ("5h 89% · 7d 69%");
+    /// full reset times stay in tooltips via `summary(_:)`.
+    static func compactSummary(_ rows: [String]) -> String {
+        rows.compactMap { row in
+            guard let separator = row.range(of: ": ") else { return nil }
+            let label = String(row[..<separator.lowerBound])
+            let period = label == "5-hour" ? "5h" : label == "Weekly" ? "7d" : label
+            let detail = row[separator.upperBound...]
+            let parts = detail.components(separatedBy: " · ")
+            let remaining = parts.first { $0.hasSuffix("% left") }.map { String($0.dropLast(" left".count)) }
+            return period + " " + (remaining ?? "—")
+        }.joined(separator: " · ")
+    }
+
     /// A snapshot file's usage windows by name.
     typealias Snapshot = [String: Any]
 

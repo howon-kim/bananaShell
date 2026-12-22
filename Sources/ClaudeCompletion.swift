@@ -713,10 +713,10 @@ private enum CompletionIslandMetrics {
     /// Single-line height of a bundled font, so card heights are known before
     /// layout and the panel never resizes (flickers) after it appears.
     @MainActor
-    static func lineHeight(_ size: CGFloat, _ weight: SuiteFont.Weight) -> CGFloat {
+    static func lineHeight(_ size: CGFloat, _ weight: BananaTypeface.Weight) -> CGFloat {
         let key = "\(weight.rawValue)-\(size)"
         if let cached = lineHeights[key] { return cached }
-        let height = ceil(NSLayoutManager().defaultLineHeight(for: SuiteFont.nsFont(size: size, weight: weight)))
+        let height = ceil(NSLayoutManager().defaultLineHeight(for: BananaTypeface.nsFont(size: size, weight: weight)))
         lineHeights[key] = height
         return height
     }
@@ -771,7 +771,7 @@ private struct IslandStatusBadge: View {
                 .fill(dotColor)
                 .frame(width: 5.5, height: 5.5)
             Text(verbatim: text)
-                .font(SuiteFont.font(size: 10.5, weight: .semibold))
+                .font(BananaTypeface.font(size: 10.5, weight: .semibold))
                 .foregroundStyle(textColor)
                 .lineLimit(1)
         }
@@ -974,14 +974,14 @@ private struct CompletionIslandView: View {
             if !geometry.hasNotch {
                 IslandLogo(header: entry.header, origin: entry.origin, size: 15)
                 Text(verbatim: entry.title)
-                    .font(SuiteFont.font(size: 12, weight: .semibold))
+                    .font(BananaTypeface.font(size: 12, weight: .semibold))
                     .foregroundStyle(.white)
                     .lineLimit(1)
             }
             Spacer(minLength: 0)
             if several {
                 Text(verbatim: String(entries.count))
-                    .font(SuiteFont.font(size: 11, weight: .bold))
+                    .font(BananaTypeface.font(size: 11, weight: .bold))
                     .monospacedDigit()
                     .foregroundStyle(Color.black.opacity(0.86))
                     .padding(.horizontal, 5)
@@ -1047,7 +1047,7 @@ private struct CompletionIslandView: View {
                         Image(systemName: "terminal")
                             .font(.system(size: 13.5, weight: .semibold))
                         Text("Open Terminal")
-                            .font(SuiteFont.font(size: 12, weight: .semibold))
+                            .font(BananaTypeface.font(size: 12, weight: .semibold))
                             .lineLimit(1)
                     }
                 }
@@ -1058,7 +1058,7 @@ private struct CompletionIslandView: View {
                 ForEach(Array(choices.enumerated()), id: \.offset) { index, choice in
                     Button { answer(index) } label: {
                         Text(verbatim: choice)
-                            .font(SuiteFont.font(size: 12, weight: .semibold))
+                            .font(BananaTypeface.font(size: 12, weight: .semibold))
                             .lineLimit(1)
                     }
                     .buttonStyle(IslandFooterButtonStyle(role: index == 0 ? .accent(accent) : .secondary, fullWidth: true))
@@ -1103,7 +1103,7 @@ private struct CompletionAlertIslandCard: View {
                 HStack(spacing: 6) {
                     IslandLogo(header: entry.header, origin: entry.origin, size: 13)
                     Text(verbatim: entry.header.name)
-                        .font(SuiteFont.font(size: 11.5, weight: .semibold))
+                        .font(BananaTypeface.font(size: 11.5, weight: .semibold))
                         .foregroundStyle(.white.opacity(0.62))
                     Spacer(minLength: 8)
                     IslandStatusBadge(text: entry.header.badge,
@@ -1117,7 +1117,7 @@ private struct CompletionAlertIslandCard: View {
             // Title + structured metadata, with the group's color bar scoped to this header block.
             VStack(alignment: .leading, spacing: M.titleToMetaSpacing) {
                 Text(verbatim: entry.title)
-                    .font(SuiteFont.font(size: 15, weight: .bold))
+                    .font(BananaTypeface.font(size: 15, weight: .bold))
                     .foregroundStyle(.white)
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -1137,7 +1137,7 @@ private struct CompletionAlertIslandCard: View {
                 }
             }
             Text(verbatim: entry.summary ?? "Check the terminal for the result")
-                .font(SuiteFont.font(size: 12.5, weight: .medium))
+                .font(BananaTypeface.font(size: 12.5, weight: .medium))
                 .foregroundStyle(.white.opacity(0.78))
                 .lineSpacing(M.summaryLineSpacing)
                 .lineLimit(entry.summary == nil ? 1 : hasMeta ? M.summaryLineLimit : M.summaryLineLimit + 1)
@@ -1166,7 +1166,7 @@ private struct CompletionAlertIslandCard: View {
                         .frame(width: 6, height: 6)
                         .accessibilityHidden(true)
                     Text(verbatim: group)
-                        .font(SuiteFont.font(size: 11, weight: .semibold))
+                        .font(BananaTypeface.font(size: 11, weight: .semibold))
                         .foregroundStyle(.white.opacity(0.84))
                         .lineLimit(1)
                         .truncationMode(.tail)
@@ -1174,7 +1174,7 @@ private struct CompletionAlertIslandCard: View {
             }
             if let project {
                 Text(verbatim: group == nil ? project : "· " + project)
-                    .font(SuiteFont.font(size: 11, weight: .medium))
+                    .font(BananaTypeface.font(size: 11, weight: .medium))
                     .foregroundStyle(.white.opacity(0.48))
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -1185,7 +1185,7 @@ private struct CompletionAlertIslandCard: View {
                         .font(.system(size: 9, weight: .semibold))
                         .accessibilityHidden(true)
                     Text(verbatim: branch)
-                        .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                        .font(.system(size: 10.5, weight: .medium, design: .monospaced)) // typography: system — a branch name; standalone checks compile this file without the terminal font
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
@@ -1233,7 +1233,7 @@ private struct CompletionPageDots: View {
                 }
             } else {
                 Text(verbatim: "\(presentation.selected + 1) / \(count)")
-                    .font(SuiteFont.font(size: 12, weight: .semibold))
+                    .font(BananaTypeface.font(size: 12, weight: .semibold))
                     .monospacedDigit()
                     .foregroundStyle(.white.opacity(0.7))
                     .accessibilityLabel("\(presentation.selected + 1) of \(count)")

@@ -355,7 +355,7 @@ private struct NotchTerminalHeader: View {
                         }
                     } else if let current {
                         if let icon = current.icon { ProgramLogo(name: icon, size: 13).foregroundStyle(.white.opacity(0.55)) }
-                        Text(verbatim: current.title).font(TabTypography.tabTitleSelected).foregroundStyle(.white.opacity(0.55))
+                        Text(verbatim: current.title).tabTypography(.title(selected: true)).foregroundStyle(.white.opacity(0.55))
                             .lineLimit(1).fixedSize().padding(.trailing, 2)
                         terminals(current)
                     }
@@ -395,9 +395,9 @@ private struct NotchTerminalHeader: View {
             HStack(spacing: 5) {
                 if let icon, ProgramLogos.image(named: icon) != nil { ProgramLogo(name: icon, size: 12) }
                 else if bold { Image(systemName: "folder").font(.system(size: 10)) }
-                Text(verbatim: title).font(TabTypography.tabTitle(selected: selected || bold)).lineLimit(1)
+                Text(verbatim: title).tabTypography(.title(selected: selected || bold)).lineLimit(1)
                 if let shortcut {
-                    Text(verbatim: shortcut).font(TabTypography.tabShortcut).foregroundStyle(.white.opacity(0.45))
+                    Text(verbatim: shortcut).tabTypography(.shortcut).foregroundStyle(.white.opacity(0.45))
                 }
             }
             .foregroundStyle(.white.opacity(dimmed ? 0.35 : selected ? 1 : 0.7))

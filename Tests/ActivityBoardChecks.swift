@@ -1,4 +1,4 @@
-// Run with: swiftc -disable-sandbox -parse-as-library Sources/ActivityBoards.swift Sources/TabTypography.swift Sources/Sidebars.swift Tests/ActivityBoardChecks.swift -o /tmp/banana-activity-board-checks && /tmp/banana-activity-board-checks
+// Run with: swiftc -disable-sandbox -parse-as-library Sources/ActivityBoards.swift Sources/BananaTypography.swift Sources/TabTypography.swift Sources/Sidebars.swift Tests/ActivityBoardChecks.swift -o /tmp/banana-activity-board-checks && /tmp/banana-activity-board-checks
 // Standalone Activity UI harness; these stubs replace the app entry point.
 import AppKit
 import SwiftUI

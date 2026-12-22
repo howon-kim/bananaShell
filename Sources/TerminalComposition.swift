@@ -78,6 +78,7 @@ class ComposingTerminalView: TerminalView {
     /// The other selected terminals, when `terminal` is selected too.
     func selectionPeers(of terminal: ComposingProcessTerminalView) -> [ComposingProcessTerminalView]
     func terminalClicked(_ terminal: ComposingProcessTerminalView)
+    func clearTerminalSelection()
 }
 
 final class ComposingProcessTerminalView: LocalProcessTerminalView {
@@ -106,6 +107,26 @@ final class ComposingProcessTerminalView: LocalProcessTerminalView {
     private static var repeating = false
     /// Whether AppKit turned the key being handled into text or a command.
     private var interpretedKey = false
+    /// Whether the Escape key being held ended the selection.
+    private var escapeEndedSelection = false
+
+    /// Escape ends the selection instead of reaching the programs. Its key repeats
+    /// are dropped too, so holding it doesn't interrupt the terminal left focused.
+    private func endsSelection(_ event: NSEvent) -> Bool {
+        guard event.keyCode == 53,
+              event.modifierFlags.isDisjoint(with: [.command, .control, .option, .shift]) else {
+            escapeEndedSelection = false
+            return false
+        }
+        if event.isARepeat { return escapeEndedSelection }
+        escapeEndedSelection = false
+        // While composing, Escape belongs to the input method.
+        guard !hasMarkedText(), let window = window as? TerminalSelectionWindow,
+              !window.selectionPeers(of: self).isEmpty else { return false }
+        window.clearTerminalSelection()
+        escapeEndedSelection = true
+        return true
+    }
 
     private func repeatInSelection(_ action: (ComposingProcessTerminalView) -> Void) {
         guard !Self.repeating, let window = window as? TerminalSelectionWindow else { return }
@@ -127,6 +148,7 @@ final class ComposingProcessTerminalView: LocalProcessTerminalView {
         let baseCommand = unsafeBitCast(method_getImplementation(commandMethod), to: Command.self)
 
         let onKeyDown: @convention(block) (ComposingProcessTerminalView, NSEvent) -> Void = { terminal, event in
+            if !ComposingProcessTerminalView.repeating, terminal.endsSelection(event) { return }
             let composing = terminal.hasMarkedText()
             terminal.interpretedKey = false
             terminal.returnToLiveScreen(for: event)
@@ -157,7 +179,7 @@ final class ComposingProcessTerminalView: LocalProcessTerminalView {
         if flags.contains(.command) { return false }
         if flags.contains(.control) { return true }
         if composing { return false }
-        // Return, Tab, Delete, Escape and keypad Enter.
+        // Return, Tab, Delete, Escape (one that did not end the selection) and keypad Enter.
         return !flags.isDisjoint(with: [.option, .function, .numericPad]) || [36, 48, 51, 53, 76].contains(event.keyCode)
     }
 

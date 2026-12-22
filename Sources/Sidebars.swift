@@ -127,11 +127,28 @@ struct TabActivity: Identifiable, Equatable {
     }
 
     func titleLabel(selected: Bool) -> Text {
-        Text(verbatim: label).font(titlePath == nil ? TabTypography.tabTitle(selected: selected) : TabTypography.path(size: 12))
+        Text(verbatim: label)
+            .font(titlePath == nil ? TabTypography.Style.title(selected: selected).font : TabTypography.path(size: 12))
+            .kerning(titlePath == nil ? TabTypography.Style.title(selected: selected).kerning : 0)
     }
     let busy: Bool
     let limits: [String]
     var resources: ProcessResources? = nil
+    var branch: String? = nil
+
+    /// Leaf folder name when it adds context beyond both the tab's title and its group's name.
+    func distinctFolder(inGroup groupTitle: String?) -> String? {
+        var clean = directory
+        if clean.hasPrefix("Started in: ") { clean.removeFirst("Started in: ".count) }
+        guard !clean.isEmpty else { return nil }
+        let leaf = clean == "/" ? "/" : clean.split(separator: "/").last.map(String.init) ?? clean
+        if clean.caseInsensitiveCompare(label) == .orderedSame
+            || clean.caseInsensitiveCompare(displayName) == .orderedSame
+            || leaf.caseInsensitiveCompare(label) == .orderedSame { return nil }
+        if let groupTitle, !groupTitle.isEmpty,
+           leaf.caseInsensitiveCompare(groupTitle) == .orderedSame { return nil }
+        return leaf
+    }
 
     /// Resource use for the card header: while a task runs, or when background work is busy.
     /// Everything known about the terminal, for a tooltip.
@@ -213,7 +230,7 @@ enum GridTabKind {
 private struct TabShortcutLabel: View {
     let keys: String
     var body: some View {
-        Text(verbatim: keys).font(TabTypography.tabShortcut)
+        Text(verbatim: keys).tabTypography(.shortcut)
             .foregroundStyle(.secondary).fixedSize()
     }
 }
@@ -404,9 +421,8 @@ enum SurfaceRadius {
         return 10
     }()
 
-    /// Terminal cards sit `ActivityTileLayout.outerInset` inside the window, so their
-    /// corners follow the window's: its radius less that inset.
-    @MainActor static var terminalCard: CGFloat { max(4, window - ActivityTileLayout.outerInset) }
+    /// Floating spatial terminal cards use a generous continuous radius (14 on macOS 26+, 10 before).
+    @MainActor static var terminalCard: CGFloat { max(10, min(14, window - 2)) }
 }
 
 private enum TabMotion {
@@ -451,10 +467,10 @@ private final class TabDragPreview {
         let originalFrame = source.window?.convertToScreen(source.convert(source.bounds, to: nil)) ?? .zero
         let face = HStack(spacing: 7) {
             Image(systemName: icon).font(.system(size: 13, weight: .medium)).foregroundStyle(sessionAccent)
-            Text(verbatim: title).font(TabTypography.tabTitleSelected).lineLimit(1).truncationMode(.tail)
+            Text(verbatim: title).tabTypography(.title(selected: true)).lineLimit(1).truncationMode(.tail)
                 .frame(maxWidth: 180, alignment: .leading)
             if count > 1 {
-                Text(verbatim: String(count)).font(TabTypography.tabBadge)
+                Text(verbatim: String(count)).tabTypography(.badge)
                     .monospacedDigit().padding(.horizontal, 5).padding(.vertical, 2)
                     .background(.white.opacity(0.10), in: Capsule())
             }
@@ -511,8 +527,8 @@ private struct CapsuleTray: ViewModifier {
     func body(content: Content) -> some View {
         content
             .padding(WorkspaceTabMetrics.trayPadding)
-            .background(Color.primary.opacity(0.055), in: Capsule())
-            .overlay(Capsule().strokeBorder(Color.primary.opacity(0.09), lineWidth: 1).allowsHitTesting(false))
+            .background(Color.primary.opacity(0.075), in: Capsule())
+            .overlay(Capsule().strokeBorder(Color.primary.opacity(0.12), lineWidth: 1).allowsHitTesting(false))
             .clipShape(Capsule())
     }
 }
@@ -533,12 +549,12 @@ private struct TabFace: ViewModifier {
     @State private var hovered = false
 
     func body(content: Content) -> some View {
-        let fill = selected ? 0.135 : hovered && isEnabled ? 0.075 : 0
+        let fill = selected ? 0.145 : hovered && isEnabled ? 0.085 : 0
         return content
-            .foregroundStyle(selected ? Color.primary : Color.primary.opacity(hovered && isEnabled ? 0.85 : 0.58))
+            .foregroundStyle(selected ? Color.primary : Color.primary.opacity(hovered && isEnabled ? 0.94 : 0.72))
             .background(Color.primary.opacity(fill), in: Capsule())
-            .overlay(Capsule().strokeBorder(Color.primary.opacity(selected ? 0.15 : 0), lineWidth: 1).allowsHitTesting(false))
-            .shadow(color: selected ? Color.black.opacity(0.22) : .clear, radius: 1.5, y: 1)
+            .overlay(Capsule().strokeBorder(Color.primary.opacity(selected ? 0.17 : 0), lineWidth: 1).allowsHitTesting(false))
+            .shadow(color: selected ? Color.black.opacity(0.24) : .clear, radius: 1.5, y: 1)
             .contentShape(Capsule())
             .onHover { hovered = $0 }
             .animation(TabMotion.hover, value: hovered)
@@ -633,9 +649,9 @@ struct FavoriteTabs: View {
     private func tabBadge(_ icon: String, title: String?, selected: Bool) -> some View {
         HStack(spacing: 5) {
             if icon == AutomationToolbarIcon.symbol { AutomationToolbarIcon() } else { Image(systemName: icon) }
-            if let title { Text(verbatim: title).font(TabTypography.tabTitle(selected: selected)).lineLimit(1) }
+            if let title { Text(verbatim: title).tabTypography(.title(selected: selected)).lineLimit(1) }
         }
-        .font(.system(size: 12.5, weight: .medium))
+        .font(TabTypography.Style.title(selected: false).font)
         .padding(.horizontal, title == nil ? 0 : 10)
         .frame(minWidth: 28, maxWidth: title == nil ? 28 : 148)
         .frame(height: WorkspaceTabMetrics.height)
@@ -714,7 +730,7 @@ struct FavoriteTabs: View {
                     state.activityBoards.setPage(page)
                 } label: {
                     TabActionBox(selected: current && inSelectedGroup, width: 19) {
-                        Text(verbatim: String(page + 1)).font(TabTypography.tabBadge).monospacedDigit()
+                        Text(verbatim: String(page + 1)).tabTypography(.badge).monospacedDigit()
                             .foregroundStyle(current && inSelectedGroup ? Color.white : current ? .primary : .secondary)
                     }
                 }
@@ -745,15 +761,18 @@ struct FavoriteTabs: View {
                             let showsPages = !board.isAllSingle && board.pageCount > 1
                             HStack(spacing: 0) {
                                 HStack(spacing: 6) {
-                                    Text(verbatim: String(index + 1)).font(TabTypography.tabPosition).monospacedDigit()
-                                        .foregroundStyle(selected ? sessionAccent : Color.primary.opacity(0.38))
+                                    if selected {
+                                        Circle().fill(sessionAccent).frame(width: 6, height: 6).accessibilityHidden(true)
+                                    }
+                                    Text(verbatim: String(index + 1)).tabTypography(.position).monospacedDigit()
+                                        .foregroundStyle(selected ? sessionAccent : Color.primary.opacity(0.42))
                                         .fixedSize()
                                         .accessibilityLabel("Group \(index + 1)")
                                     if let icon = board.icon { ProgramLogo(name: icon, size: 13) }
-                                    Text(verbatim: board.title).font(TabTypography.tabTitle(selected: selected)).lineLimit(1)
+                                    Text(verbatim: board.title).tabTypography(selected ? .selectedGroup : .title(selected: false)).lineLimit(1)
                                     if alerts > 0 {
                                         Text(verbatim: alerts > 99 ? "99+" : String(alerts))
-                                            .font(TabTypography.tabBadge).monospacedDigit().foregroundStyle(.white)
+                                            .tabTypography(.badge).monospacedDigit().foregroundStyle(.white)
                                             .padding(.horizontal, 5).frame(minWidth: 15, minHeight: 15)
                                             .background(Color.red, in: Capsule())
                                             .fixedSize().layoutPriority(1)
@@ -1449,7 +1468,7 @@ private struct CardDropPreview: View {
                 .overlay(RoundedRectangle(cornerRadius: SurfaceRadius.terminalCard, style: .continuous).strokeBorder(sessionAccent, lineWidth: 2))
                 .overlay {
                     if edge == .center {
-                        Label("Swap", systemImage: "arrow.left.arrow.right").font(.callout.weight(.semibold))
+                        Label("Swap", systemImage: "arrow.left.arrow.right").bananaTypography(.headline, size: 13)
                             .padding(.horizontal, 10).padding(.vertical, 5)
                             .background(.black.opacity(0.55), in: Capsule())
                     }
@@ -1542,13 +1561,13 @@ private struct GroupLayoutChooser: View {
 
     var body: some View {
         VStack(spacing: 14) {
-            Text("Choose a layout").font(.headline)
+            Text("Choose a layout").bananaTypography(.headline)
             HStack(spacing: 8) {
                 ForEach(ActivityGrid.presets, id: \.self) { grid in
                     Button { open(grid) } label: {
                         VStack(spacing: 8) {
                             GridLayoutIcon(grid: grid).frame(width: 34, height: 34).foregroundStyle(.secondary)
-                            Text(verbatim: grid.title).font(.caption).lineLimit(1).minimumScaleFactor(0.7)
+                            Text(verbatim: grid.title).bananaTypography(.caption).lineLimit(1).minimumScaleFactor(0.7)
                         }
                         // The tiles narrow to fit the smallest window.
                         .frame(minWidth: 60, maxWidth: 88).frame(height: 84)
@@ -1601,7 +1620,7 @@ struct EditBoardSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Edit Group").font(.headline)
+            Text("Edit Group").bananaTypography(.headline)
             TextField("Group name", text: $name).focused($focused)
             HStack(spacing: 6) {
                 Text("Icon")
@@ -1740,7 +1759,7 @@ private struct TerminalTabStrip: View {
         return HStack(spacing: 0) {
             HStack(spacing: 6) {
                     Circle().fill(active ? sessionAccent : Color.primary.opacity(0.32)).frame(width: 5, height: 5)
-                    Text("Page \(page + 1)").font(TabTypography.tabTitle(selected: active)).monospacedDigit()
+                    Text("Page \(page + 1)").tabTypography(.title(selected: active)).monospacedDigit()
                     if held.holds(navigationKeys.modifier(.page)), let shortcut = GridTabKind.page.shortcut(at: page) {
                         TabShortcutLabel(keys: shortcut).opacity(0.7)
                     }
@@ -1808,14 +1827,14 @@ private struct TerminalTabStrip: View {
         return HStack(spacing: 0) {
             HStack(spacing: 6) {
                     tab.icon(fallback: "terminal.fill", size: 15)
-                        .font(.system(size: 11.5))
+                        .font(.system(size: 11.5)) // typography: system — sizes the SF Symbol fallback of a program logo
                         .foregroundStyle(selected ? sessionAccent : Color.secondary)
                         .accessibilityHidden(true)
                     tab.titleLabel(selected: selected)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     if let resources = tab.resources, resources.isHot {
                         Text(verbatim: resources.cpuLabel)
-                            .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                            .bananaTypography(.badge, size: 10).monospacedDigit()
                             .foregroundStyle(.orange)
                             .accessibilityLabel("CPU " + resources.cpuLabel)
                     }
@@ -1961,6 +1980,7 @@ private struct TerminalTabStrip: View {
 struct ActivityPanel: View {
     @ObservedObject private var drag = WorkspaceTabDrag.shared
     @ObservedObject private var navigationKeys = NavigationKeys.shared
+    @ObservedObject private var themes = ThemeStore.shared
     @ObservedObject var state: WorkspaceState
     let terminalView: (Int) -> NSView?
     let close: (Int) -> Void
@@ -1972,6 +1992,20 @@ struct ActivityPanel: View {
     var receiveCard: (WorkspaceDragPayload, Int, Int, ActivityDropZone) -> Bool = { _, _, _, _ in false }
 
     private var board: ActivityBoard { state.activityBoards.current }
+
+    /// Each floating tile shares its group's exact terminal theme color, removing any gray bezel clash.
+    private var tileSurfaceColor: NSColor {
+        if let scheme = themes.scheme(for: board.colorScheme) { return scheme.backgroundColor }
+        if board.colorScheme == TerminalTheme.defaultScheme {
+            return PromptSetup.background(forShell: ProcessInfo.processInfo.environment["SHELL"] ?? "/bin/zsh")
+        }
+        return state.tabColor
+    }
+
+    private static func isLightColor(_ color: NSColor) -> Bool {
+        guard let rgb = color.usingColorSpace(.sRGB) else { return false }
+        return 0.299 * rgb.redComponent + 0.587 * rgb.greenComponent + 0.114 * rgb.blueComponent > 0.62
+    }
 
     private func blur() {
         state.activityTerminal = nil
@@ -2017,8 +2051,9 @@ struct ActivityPanel: View {
                             ForEach(Array(board.visibleSlots.enumerated()), id: \.element) { index, slot in
                                 if let tab = state.tab(slot: slot), layout.frames.indices.contains(index) {
                                     let frame = layout.frames[index]
-                                    card(tab, size: frame.size).frame(width: frame.width, height: frame.height).clipped()
+                                    card(tab, size: frame.size).frame(width: frame.width, height: frame.height)
                                         .offset(x: frame.minX, y: frame.minY)
+                                        .zIndex(state.activityTerminal == tab.id ? 1 : 0)
                                 }
                             }
                             ForEach(Array(layout.dividerLines.enumerated()), id: \.offset) { _, line in
@@ -2034,6 +2069,7 @@ struct ActivityPanel: View {
                 }
             }
         }
+        .background(Self.isLightColor(tileSurfaceColor) ? Color.black.opacity(0.05) : Color.black.opacity(0.24))
         .onReceive(state.focusActivityTerminal) { id in
             guard state.selected == .activity, let tab = state.tab(id: id) else { return }
             toggleFocus(tab)
@@ -2041,84 +2077,206 @@ struct ActivityPanel: View {
     }
 
     @ViewBuilder
-    private func cardTitle(_ tab: TabActivity, width: CGFloat) -> some View {
-        let label = TerminalTitleLabel(state: state, tab: tab, width: width)
+    private func cardTitle(_ tab: TabActivity, width: CGFloat, focused: Bool, picked: Bool, lightSurface: Bool) -> some View {
+        let label = TerminalTitleLabel(state: state, tab: tab, width: width, focused: focused, picked: picked,
+                                       lightSurface: lightSurface, spatialPill: true, showsShortcut: false,
+                                       groupTitle: board.title)
 
-            label.overlay {
-                WorkspaceItemDragArea(title: tab.name, payload: WorkspaceDragPayload(
-                    sourceWindow: state.id, sourceGroup: board.id, slots: [tab.shortcutSlot], isPage: false),
-                    doubleSelect: board.visibleGrid == .single ? nil : { expand(tab.id) },
-                    commandSelect: { toggleSelection(tab) }) { focus(tab) }
-                    .accessibilityHidden(true)
-            }
-            .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(.isButton)
-            .accessibilityAction { focus(tab) }
-            .accessibilityAction(named: Text("Expand terminal")) { expand(tab.id) }
-            .accessibilityAction(named: Text("Toggle selection")) { toggleSelection(tab) }
-            .help(tab.details)
-            .modifier(TabDragSource(lifted: drag.payload?.sourceWindow == state.id &&
-                drag.payload?.isPage == false && drag.payload?.slots.contains(tab.shortcutSlot) == true))
+        label.overlay {
+            WorkspaceItemDragArea(title: tab.name, payload: WorkspaceDragPayload(
+                sourceWindow: state.id, sourceGroup: board.id, slots: [tab.shortcutSlot], isPage: false),
+                doubleSelect: board.visibleGrid == .single ? nil : { expand(tab.id) },
+                commandSelect: { toggleSelection(tab) }) { focus(tab) }
+                .accessibilityHidden(true)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { focus(tab) }
+        .accessibilityAction(named: Text("Expand terminal")) { expand(tab.id) }
+        .accessibilityAction(named: Text("Toggle selection")) { toggleSelection(tab) }
+        .help(tab.details)
+        .modifier(TabDragSource(lifted: drag.payload?.sourceWindow == state.id &&
+            drag.payload?.isPage == false && drag.payload?.slots.contains(tab.shortcutSlot) == true))
     }
 
     private func card(_ tab: TabActivity, size: CGSize) -> some View {
-        let width = size.width
+        let surface = tileSurfaceColor
+        let lightSurface = Self.isLightColor(surface)
         let focused = state.activityTerminal == tab.id
         let picked = state.selectedTerminals.contains(tab.id)
-        return VStack(spacing: 0) {
-            HStack(spacing: 4) {
-                cardTitle(tab, width: width)
-                Button { expand(tab.id) } label: {
-                    TabActionIcon(symbol: "arrow.up.left.and.arrow.down.right", width: 20, height: 22, font: .caption)
-                }.buttonStyle(.plain).help("Expand terminal").accessibilityLabel("Expand " + tab.name)
-                Button { close(tab.id) } label: {
-                    TabActionIcon(width: 20, height: 22, font: .caption)
-                }.buttonStyle(.plain).help("Close terminal").accessibilityLabel("Close " + tab.name)
-            }.padding(.horizontal, 6).frame(height: ActivityTileLayout.header)
-             .background(picked ? sessionAccent.opacity(0.28) : .white.opacity(0.055))
-             .modifier(ControlHover(cornerRadius: 0))
-             .contextMenu {
-                 Button("Select All Terminals on Page") {
-                     state.selectTerminals(board.visibleSlots.compactMap { state.tab(slot: $0)?.id })
-                     focus(tab)
-                 }.disabled(board.visibleSlots.count < 2)
-                 Button("Clear Selection") { state.clearSelection() }.disabled(state.selectedTerminals.isEmpty)
-                 Divider()
-                 ForEach(state.activityBoards.boards.filter { $0.id != board.id }) { target in
-                     Button("Move to " + target.title) {
-                         if focused { blur() }
-                         state.activityBoards.move(tab.shortcutSlot, to: target.id)
-                     }
-                 }
-             }
+        let dimInactive = board.visibleSlots.count > 1 && state.activityTerminal != nil && !focused && !picked
+        return ActivityTileCard(
+            surface: Color(nsColor: surface),
+            lightSurface: lightSurface,
+            focused: focused,
+            picked: picked,
+            dimInactive: dimInactive,
+            shortcut: state.terminalShortcutIndex(for: tab.shortcutSlot).flatMap {
+                ShellTabShortcuts.keys.indices.contains($0)
+                    ? navigationKeys.modifier(.terminal).symbol + ShellTabShortcuts.keys[$0]
+                    : nil
+            },
+            showsShortcut: size.width >= 150,
+            titleView: { cardTitle(tab, width: size.width, focused: focused, picked: picked, lightSurface: lightSurface) },
+            expandAction: { expand(tab.id) },
+            closeAction: { close(tab.id) },
+            tabName: tab.name,
+            contextMenuContent: {
+                Button("Select All Terminals on Page") {
+                    state.selectTerminals(board.visibleSlots.compactMap { state.tab(slot: $0)?.id })
+                    focus(tab)
+                }.disabled(board.visibleSlots.count < 2)
+                Button("Clear Selection") { state.clearSelection() }.disabled(state.selectedTerminals.isEmpty)
+                Divider()
+                ForEach(state.activityBoards.boards.filter { $0.id != board.id }) { target in
+                    Button("Move to " + target.title) {
+                        if focused { blur() }
+                        state.activityBoards.move(tab.shortcutSlot, to: target.id)
+                    }
+                }
+            },
+            terminalContent: {
+                if state.selected == .activity, let terminal = terminalView(tab.id) {
+                    ActivityTerminal(terminal: terminal, size: ActivityTileLayout.terminalSize(for: size), isVisible: {
+                        state.selected == .activity && state.activityBoards.current.visibleSlots.contains(tab.shortcutSlot)
+                    }, wantsFocus: {
+                        state.selected == .activity && state.activityTerminal == tab.id
+                    }).padding([.horizontal, .bottom], ActivityTileLayout.inset)
+                } else {
+                    Spacer(minLength: 0)
+                }
+            },
+            dropOverlay: {
+                let target = WorkspaceTabDrag.Target.card(state.id, board.id, tab.shortcutSlot)
+                ZStack {
+                    CardDropArea(target: target) { payload, edge in
+                        guard let slot = payload.slots.first else { return false }
+                        guard payload.sourceWindow == state.id else {
+                            return receiveCard(payload, board.id, tab.shortcutSlot, edge.zone)
+                        }
+                        return withAnimation(TabMotion.settle) {
+                            state.activityBoards.drop(slot, onto: tab.shortcutSlot, zone: edge.zone)
+                        }
+                    }
+                    if drag.target == target, let edge = drag.cardEdge { CardDropPreview(edge: edge) }
+                }
+                .allowsHitTesting(false)
+            }
+        )
+    }
+}
 
-            if state.selected == .activity, let terminal = terminalView(tab.id) {
-                ActivityTerminal(terminal: terminal, size: ActivityTileLayout.terminalSize(for: size), isVisible: {
-                    state.selected == .activity && state.activityBoards.current.visibleSlots.contains(tab.shortcutSlot)
-                }, wantsFocus: {
-                    state.selected == .activity && state.activityTerminal == tab.id
-                }).padding([.horizontal, .bottom], ActivityTileLayout.inset)
-            } else { Spacer() }
-        }.background(Color(nsColor: state.tabColor))
-         .clipShape(RoundedRectangle(cornerRadius: SurfaceRadius.terminalCard, style: .continuous))
-         .overlay(RoundedRectangle(cornerRadius: SurfaceRadius.terminalCard, style: .continuous)
-             .strokeBorder(focused || picked ? sessionAccent : .white.opacity(0.14), lineWidth: picked ? 2 : 1).allowsHitTesting(false))
-         .overlay {
-             let target = WorkspaceTabDrag.Target.card(state.id, board.id, tab.shortcutSlot)
-             ZStack {
-                 CardDropArea(target: target) { payload, edge in
-                     guard let slot = payload.slots.first else { return false }
-                     guard payload.sourceWindow == state.id else {
-                         return receiveCard(payload, board.id, tab.shortcutSlot, edge.zone)
-                     }
-                     return withAnimation(TabMotion.settle) {
-                         state.activityBoards.drop(slot, onto: tab.shortcutSlot, zone: edge.zone)
-                     }
-                 }
-                 if drag.target == target, let edge = drag.cardEdge { CardDropPreview(edge: edge) }
-             }
-             .allowsHitTesting(false)
-         }
+/// Floating spatial terminal tile: theme-matched background, translucent top pill header,
+/// hover-revealed window controls, specular top highlight, and soft accent focus halo.
+private struct ActivityTileCard<Title: View, MenuContent: View, TerminalContent: View, DropOverlay: View>: View {
+    let surface: Color
+    let lightSurface: Bool
+    let focused: Bool
+    let picked: Bool
+    let dimInactive: Bool
+    let shortcut: String?
+    let showsShortcut: Bool
+    @ViewBuilder let titleView: () -> Title
+    let expandAction: () -> Void
+    let closeAction: () -> Void
+    let tabName: String
+    @ViewBuilder let contextMenuContent: () -> MenuContent
+    @ViewBuilder let terminalContent: () -> TerminalContent
+    @ViewBuilder let dropOverlay: () -> DropOverlay
+
+    @State private var isHovered = false
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
+
+    private var ink: Color { lightSurface ? Color.black : Color.white }
+    private var showsActions: Bool { isHovered || voiceOverEnabled }
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: SurfaceRadius.terminalCard, style: .continuous)
+        let borderColor: Color = picked ? sessionAccent
+            : focused ? sessionAccent.opacity(0.86)
+            : ink.opacity(isHovered ? 0.18 : 0.10)
+        return VStack(spacing: 0) {
+            HStack(spacing: 6) {
+                titleView()
+                ZStack(alignment: .trailing) {
+                    if showsShortcut, let shortcut {
+                        Text(verbatim: shortcut)
+                            .tabTypography(.shortcut)
+                            .foregroundStyle(focused ? sessionAccent : ink.opacity(0.48))
+                            .fixedSize()
+                            .opacity(showsActions ? 0 : 1)
+                    }
+                    HStack(spacing: 2) {
+                        Button(action: expandAction) {
+                            TabActionIcon(symbol: "arrow.up.left.and.arrow.down.right", width: 20, height: 22, font: .caption)
+                                .foregroundStyle(ink.opacity(0.68))
+                        }
+                        .buttonStyle(.plain)
+                        .help("Expand terminal")
+                        .accessibilityLabel("Expand " + tabName)
+                        Button(action: closeAction) {
+                            TabActionIcon(width: 20, height: 22, font: .caption)
+                                .foregroundStyle(ink.opacity(0.68))
+                        }
+                        .buttonStyle(.plain)
+                        .help("Close terminal")
+                        .accessibilityLabel("Close " + tabName)
+                    }
+                    .opacity(showsActions ? 1 : 0)
+                    .allowsHitTesting(showsActions)
+                }
+                .animation(TabMotion.hover, value: showsActions)
+            }
+            .padding(.horizontal, 10)
+            .frame(height: ActivityTileLayout.header)
+            .background {
+                LinearGradient(
+                    colors: [
+                        picked ? sessionAccent.opacity(0.24)
+                            : ink.opacity(lightSurface ? (focused ? 0.04 : 0.025) : (focused ? 0.05 : 0.025)),
+                        Color.clear
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            }
+            .contextMenu { contextMenuContent() }
+
+            terminalContent()
+        }
+        .background(surface)
+        .overlay {
+            if dimInactive {
+                Color.black.opacity(lightSurface ? 0.03 : 0.09)
+                    .allowsHitTesting(false)
+            }
+        }
+        .clipShape(shape)
+        // Subtle specular top rim gives the floating tile spatial depth.
+        .overlay {
+            shape.strokeBorder(
+                LinearGradient(
+                    colors: [
+                        ink.opacity(lightSurface ? 0.06 : (focused ? 0.16 : 0.07)),
+                        Color.clear
+                    ],
+                    startPoint: .top,
+                    endPoint: .center
+                ),
+                lineWidth: 1
+            )
+            .allowsHitTesting(false)
+        }
+        .overlay {
+            shape.strokeBorder(borderColor, lineWidth: picked ? 2 : (focused ? 1.5 : 1))
+                .allowsHitTesting(false)
+        }
+        .overlay { dropOverlay() }
+        .shadow(color: focused || picked ? sessionAccent.opacity(lightSurface ? 0.20 : 0.30) : .black.opacity(lightSurface ? 0.08 : 0.22),
+                radius: focused || picked ? 7 : 4, y: 1)
+        .onHover { isHovered = $0 }
+        .animation(TabMotion.hover, value: focused)
+        .animation(TabMotion.hover, value: isHovered)
     }
 }
 
@@ -2158,43 +2316,130 @@ private struct LayoutDivider: View {
     }
 }
 
-/// A terminal's icon, title, directory, usage and shortcut, as its card and
+/// A terminal's icon, title, branch, directory, usage and shortcut, as its card and
 /// the maximized terminal show them.
 struct TerminalTitleLabel: View {
     @ObservedObject private var navigationKeys = NavigationKeys.shared
     @ObservedObject var state: WorkspaceState
     let tab: TabActivity
     let width: CGFloat
+    var focused: Bool = true
+    var picked: Bool = false
+    var lightSurface: Bool = false
+    var spatialPill: Bool = false
+    var showsShortcut: Bool = true
+    var groupTitle: String? = nil
+
+    private var ink: Color { lightSurface ? Color.black : Color.white }
+
+    private var iconTint: Color {
+        if tab.programIcon == "claude" {
+            return Color(nsColor: CompletionOrigin.claudeTint).opacity(focused ? 1 : 0.78)
+        }
+        if tab.programIcon == "openai" || tab.programIcon == "grok" {
+            return ink.opacity(focused ? 0.92 : 0.62)
+        }
+        return focused || tab.busy ? sessionAccent : ink.opacity(0.55)
+    }
 
     var body: some View {
         let shortcutIndex = state.terminalShortcutIndex(for: tab.shortcutSlot)
-        let usage = ([ClaudeLimits.summary(tab.limits)] + [tab.resourceSummary].compactMap { $0 })
+        let compactUsage = ([ClaudeLimits.compactSummary(tab.limits)] + [tab.resourceSummary].compactMap { $0 })
             .filter { !$0.isEmpty }.joined(separator: " · ")
-        HStack(spacing: 5) {
-            if width >= 170 {
-                tab.icon(fallback: "terminal", size: 14)
-                    .foregroundStyle(tab.busy ? sessionAccent : .secondary)
+        let fullUsage = ([ClaudeLimits.summary(tab.limits)] + [tab.resourceSummary].compactMap { $0 })
+            .filter { !$0.isEmpty }.joined(separator: " · ")
+        let folder = tab.distinctFolder(inGroup: groupTitle)
+        HStack(spacing: 6) {
+            if spatialPill {
+                HStack(spacing: 5) {
+                    if width >= 170 {
+                        tab.icon(fallback: "terminal", size: 12)
+                            .foregroundStyle(iconTint)
+                    }
+                    tab.fittingTitle(selected: focused)
+                        .foregroundStyle(focused ? ink.opacity(0.95) : ink.opacity(0.60))
+                        .lineLimit(1)
+                    if tab.busy && tab.programIcon == nil {
+                        Circle()
+                            .fill(Color(red: 0.188, green: 0.820, blue: 0.345))
+                            .frame(width: 5, height: 5)
+                            .accessibilityHidden(true)
+                    }
+                }
+                .padding(.horizontal, 8)
+                .frame(height: 21)
+                .background {
+                    Capsule(style: .continuous)
+                        .fill(picked ? sessionAccent.opacity(0.28)
+                              : focused ? sessionAccent.opacity(lightSurface ? 0.15 : 0.22)
+                              : ink.opacity(lightSurface ? 0.055 : 0.065))
+                        .overlay {
+                            Capsule(style: .continuous)
+                                .strokeBorder(focused || picked ? sessionAccent.opacity(0.45) : ink.opacity(0.10), lineWidth: 0.5)
+                        }
+                }
+                .layoutPriority(0.6)
+            } else {
+                if width >= 170 {
+                    tab.icon(fallback: "terminal", size: 14)
+                        .foregroundStyle(tab.busy ? sessionAccent : .secondary)
+                }
+                tab.fittingTitle(selected: true).lineLimit(1).layoutPriority(0.5)
             }
-            tab.fittingTitle(selected: true).lineLimit(1).layoutPriority(0.5)
+
             if state.selectedTerminals.count > 1, state.selectedTerminals.contains(tab.id) {
                 Label("\(state.selectedTerminals.count)", systemImage: "keyboard")
-                    .font(.caption.weight(.semibold)).monospacedDigit().foregroundStyle(sessionAccent)
+                    .bananaTypography(.badge).monospacedDigit().foregroundStyle(sessionAccent)
                     .fixedSize().layoutPriority(1)
                     .accessibilityLabel("Typing in \(state.selectedTerminals.count) terminals")
             }
-            if width >= 390 {
-                Text(verbatim: tab.directory).font(TabTypography.path(size: NSFont.preferredFont(forTextStyle: .caption1).pointSize)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+
+            if width >= 270, let branch = tab.branch, !branch.isEmpty {
+                HStack(spacing: 3) {
+                    Image(systemName: "arrow.triangle.branch")
+                        .font(.system(size: 8.5, weight: .semibold))
+                        .accessibilityHidden(true)
+                    Text(verbatim: branch)
+                        .font(TabTypography.path(size: 10.5))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                .foregroundStyle(ink.opacity(focused ? 0.68 : 0.48))
+                .padding(.horizontal, 6)
+                .frame(height: 19)
+                .background(ink.opacity(lightSurface ? 0.055 : 0.065), in: Capsule(style: .continuous))
+                .layoutPriority(0.4)
             }
-            Spacer(minLength: 0)
-            if width >= 170 && !usage.isEmpty {
-                Text(verbatim: usage)
-                    .font(TabTypography.suite(size: NSFont.preferredFont(forTextStyle: .caption1).pointSize, relativeTo: .caption))
-                    .foregroundStyle(.secondary).lineLimit(1).layoutPriority(1).help(usage)
-            } else if width >= 390 && !tab.status.isEmpty {
-                Text(verbatim: tab.status).font(TabTypography.suite(size: NSFont.preferredFont(forTextStyle: .caption1).pointSize, relativeTo: .caption)).foregroundStyle(.secondary).lineLimit(1)
+
+            if width >= 340, let folder {
+                HStack(spacing: 3.5) {
+                    Image(systemName: "folder")
+                        .font(.system(size: 9.5, weight: .medium))
+                        .foregroundStyle(ink.opacity(focused ? 0.48 : 0.38))
+                        .accessibilityHidden(true)
+                    Text(verbatim: folder)
+                        .font(TabTypography.path(size: 11))
+                        .foregroundStyle(ink.opacity(focused ? 0.62 : 0.50))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
             }
-            if width >= 150, let shortcutIndex, ShellTabShortcuts.keys.indices.contains(shortcutIndex) {
-                TabShortcutLabel(keys: navigationKeys.modifier(.terminal).symbol + ShellTabShortcuts.keys[shortcutIndex])
+
+            Spacer(minLength: 4)
+
+            if width >= 180 && !compactUsage.isEmpty {
+                Text(verbatim: compactUsage)
+                    .tabTypography(.detail)
+                    .foregroundStyle(ink.opacity(0.54)).lineLimit(1).layoutPriority(0.8).help(fullUsage)
+            } else if width >= 400 && !tab.status.isEmpty {
+                Text(verbatim: tab.status).tabTypography(.detail).foregroundStyle(ink.opacity(0.5)).lineLimit(1)
+            }
+
+            if showsShortcut, width >= 150, let shortcutIndex, ShellTabShortcuts.keys.indices.contains(shortcutIndex) {
+                Text(verbatim: navigationKeys.modifier(.terminal).symbol + ShellTabShortcuts.keys[shortcutIndex])
+                    .tabTypography(.shortcut)
+                    .foregroundStyle(focused ? sessionAccent : ink.opacity(0.48))
+                    .fixedSize()
             }
         }.frame(height: ActivityTileLayout.header).contentShape(Rectangle())
     }
@@ -2208,11 +2453,19 @@ struct MaximizedTerminalHeader: View {
     let restore: (Int) -> Void
     let close: (Int) -> Void
 
+    private var lightSurface: Bool {
+        guard let rgb = state.tabColor.usingColorSpace(.sRGB) else { return false }
+        return 0.299 * rgb.redComponent + 0.587 * rgb.greenComponent + 0.114 * rgb.blueComponent > 0.62
+    }
+
     var body: some View {
         if case .shell(let id) = state.selected, let tab = state.tab(id: id) {
+            let ink: Color = lightSurface ? .black : .white
             GeometryReader { geometry in
                 HStack(spacing: 4) {
-                    TerminalTitleLabel(state: state, tab: tab, width: geometry.size.width)
+                    TerminalTitleLabel(state: state, tab: tab, width: geometry.size.width, focused: true,
+                                       lightSurface: lightSurface, spatialPill: true,
+                                       groupTitle: state.activityBoards.current.title)
                         .onTapGesture(count: 2) { restore(id) }
                         // Alongside the double-click, so a single click focuses without waiting for it.
                         .simultaneousGesture(TapGesture().onEnded { focus(id) })
@@ -2222,13 +2475,17 @@ struct MaximizedTerminalHeader: View {
                         .accessibilityAction(named: Text("Restore terminal")) { restore(id) }
                     Button { restore(id) } label: {
                         TabActionIcon(symbol: "arrow.down.right.and.arrow.up.left", width: 20, height: 22, font: .caption)
+                            .foregroundStyle(ink.opacity(0.65))
                     }.buttonStyle(.plain).help("Restore to grid").accessibilityLabel("Restore " + tab.name)
                     Button { close(id) } label: {
                         TabActionIcon(width: 20, height: 22, font: .caption)
+                            .foregroundStyle(ink.opacity(0.65))
                     }.buttonStyle(.plain).help("Close terminal").accessibilityLabel("Close " + tab.name)
-                }.padding(.horizontal, 6).frame(height: ActivityTileLayout.header)
-                 .background(.white.opacity(0.055))
-                 .modifier(ControlHover(cornerRadius: 0))
+                }.padding(.horizontal, 10).frame(height: ActivityTileLayout.header)
+                 .background(ink.opacity(lightSurface ? 0.03 : 0.04))
+                 .overlay(alignment: .bottom) {
+                     Rectangle().fill(ink.opacity(0.08)).frame(height: 0.5).allowsHitTesting(false)
+                 }
             }
         }
     }

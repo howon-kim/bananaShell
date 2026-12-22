@@ -24,7 +24,7 @@ checks=(
   "BrowserRunHostChecks|Sources/BrowserAutomation.swift|"
   "BrowserMonitorChecks|Sources/BrowserAutomation.swift Sources/BrowserMonitor.swift|"
   "ActivityGridChecks|Sources/ActivityBoards.swift|"
-  "ClaudeCompletionChecks|Sources/ClaudeCompletion.swift Sources/SuiteFont.swift|"
+  "ClaudeCompletionChecks|Sources/ClaudeCompletion.swift Sources/BananaTypography.swift|"
   "ClaudeLimitsChecks|Sources/ClaudeLimits.swift|"
   "PersistentPaneChecks|Sources/PersistentTerminal.swift|"
   "TerminalStatusPollerChecks|Sources/PersistentTerminal.swift|"
@@ -78,7 +78,7 @@ for entry in "${checks[@]}"; do
   fi
 done
 
-for check in claude_completion_checks.py agent_completion_checks.py cursor_usage_checks.py xcode_quick_build_checks.py; do
+for check in claude_completion_checks.py agent_completion_checks.py cursor_usage_checks.py xcode_quick_build_checks.py typography_checks.py; do
   echo "::group::$check"
   if python3 "Tests/$check"; then
     echo "::endgroup::"

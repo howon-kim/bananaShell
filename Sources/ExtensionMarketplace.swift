@@ -204,7 +204,7 @@ struct ExtensionMarketplaceView: View {
     private func banner(_ text: String, symbol: String, tint: Color) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             Image(systemName: symbol).foregroundStyle(tint)
-            Text(text).font(.callout).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+            Text(text).bananaTypography(.secondary).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 14).padding(.vertical, 10)
@@ -263,7 +263,7 @@ struct ExtensionMarketplaceView: View {
     private func shelf(_ title: String, subtitle: String, count: Int, items: [ExtensionItem]) -> some View {
         VStack(alignment: .leading, spacing: MarketplaceMetrics.shelfHeaderSpacing) {
             MarketplaceShelfHeader(title: title, subtitle: subtitle) {
-                Text("\(count)").font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                Text("\(count)").bananaTypography(.caption).foregroundStyle(.secondary).monospacedDigit()
             }
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 270), spacing: MarketplaceMetrics.gridColumnSpacing)],
                       spacing: MarketplaceMetrics.gridRowSpacing) {
@@ -351,12 +351,12 @@ struct ExtensionMarketplaceView: View {
                 HStack(spacing: 12) {
                     ExtensionIcon(symbol: item.symbol, installed: installed, size: 52)
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(item.name).font(.system(size: 20, weight: .bold)).lineLimit(2)
-                        Text(item.identifier).font(.system(size: 11.5, design: .monospaced)).foregroundStyle(.secondary)
+                        Text(item.name).bananaTypography(.sectionTitle).lineLimit(2)
+                        Text(item.identifier).font(TabTypography.path(size: 11.5)).foregroundStyle(.secondary)
                             .textSelection(.enabled)
                     }
                 }
-                Text(summary(item)).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Text(summary(item)).bananaTypography(.secondary).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 inspectorActions(item)
                 if case .plugin(let plugin) = item {
                     ExtensionPreview(plugin: plugin, formula: catalog.formulae[plugin]).id(plugin)
@@ -372,8 +372,8 @@ struct ExtensionMarketplaceView: View {
     private func enabledRow<Control: View>(_ detail: String, @ViewBuilder control: () -> Control) -> some View {
         HStack {
             VStack(alignment: .leading, spacing: 2) {
-                Text("Enabled").font(.callout.weight(.medium))
-                Text(detail).font(.caption).foregroundStyle(.secondary)
+                Text("Enabled").bananaTypography(.body, size: 13)
+                Text(detail).bananaTypography(.caption).foregroundStyle(.secondary)
             }
             Spacer()
             control()
@@ -440,7 +440,7 @@ struct ExtensionMarketplaceView: View {
                             .accessibilityLabel("Remove " + plugin.id)
                     }
                 }
-                .buttonStyle(.borderless).font(.callout)
+                .buttonStyle(.borderless).bananaTypography(.secondary)
             }
         }
     }
@@ -496,8 +496,8 @@ private struct ExtensionCard<Accessory: View>: View {
             HStack(alignment: .top, spacing: 12) {
                 ExtensionIcon(symbol: item.symbol, installed: installed)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(item.name).font(.system(size: 13.5, weight: .semibold)).lineLimit(1)
-                    Text(item.identifier).font(.system(size: 10.5, design: .monospaced)).foregroundStyle(.secondary).lineLimit(1)
+                    Text(item.name).bananaTypography(.headline, size: 13.5).lineLimit(1)
+                    Text(item.identifier).font(TabTypography.path(size: 10.5)).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer(minLength: 4)
                 if installed {
@@ -505,7 +505,7 @@ private struct ExtensionCard<Accessory: View>: View {
                         .accessibilityLabel("Installed")
                 }
             }
-            Text(summary).font(.callout).foregroundStyle(.secondary).lineLimit(2)
+            Text(summary).bananaTypography(.secondary).foregroundStyle(.secondary).lineLimit(2)
                 .frame(maxWidth: .infinity, minHeight: 34, alignment: .topLeading)
             HStack(spacing: 5) {
                 ForEach(meta, id: \.self) { badge($0) }
@@ -527,7 +527,7 @@ private struct ExtensionCard<Accessory: View>: View {
     }
 
     private func badge(_ text: String) -> some View {
-        Text(text).font(.system(size: 10.5, weight: .medium)).lineLimit(1)
+        Text(text).bananaTypography(.caption, size: 10.5).lineLimit(1)
             .padding(.horizontal, 6).padding(.vertical, 2)
             .foregroundStyle(.secondary)
             .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 4))

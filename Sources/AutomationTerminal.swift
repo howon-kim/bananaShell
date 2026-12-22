@@ -427,7 +427,7 @@ struct AutomationConsole: View {
         ZStack(alignment: .topLeading) {
             Surface(host: session.host)
             if let failure = session.failure {
-                Text(failure).font(.caption).foregroundStyle(.red).padding(10)
+                Text(failure).bananaTypography(.caption).foregroundStyle(.red).padding(10)
             }
         }
         .onAppear { session.start(active: active) }

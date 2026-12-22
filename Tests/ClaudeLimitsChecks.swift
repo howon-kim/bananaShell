@@ -16,6 +16,7 @@ import Foundation
         let live = snapshot((95, 1_003_600), (72, 1_090_000))
         let fresh = "5h 5% left (resets in 1h) · 7d 28% left (resets in 1d 1h)"
         precondition(rows(live) == fresh)
+        precondition(ClaudeLimits.compactSummary(ClaudeLimits.rows(live, now: now)) == "5h 5% · 7d 28%")
         // An idle terminal, with an expired or missing 5-hour window, catches up.
         precondition(rows(snapshot(nil, (36, 1_090_000)), live) == fresh)
         precondition(rows(snapshot((99, 990_000), (40, 1_090_030)), live) == fresh)
