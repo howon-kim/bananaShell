@@ -1492,12 +1492,9 @@ struct TerminalToolbar: View {
 
     var body: some View {
         if state.selected.showsTerminals {
-            // Shares the exact titlebar surface with no color split; a subtle hairline separates content below.
+            // Shares the exact titlebar and canvas surface with no seam.
             terminalRow.buttonStyle(HoverButtonStyle())
                 .background(Color(nsColor: state.tabColor))
-                .overlay(alignment: .bottom) {
-                    Rectangle().fill(Color.primary.opacity(0.08)).frame(height: 1).allowsHitTesting(false)
-                }
                 .onHover { state.hoveringTerminalBar = $0 }
                 .onChange(of: drag.payload != nil || drag.groupPayload != nil) { state.draggingWorkspaceItem = $0 }
         }
@@ -1721,47 +1718,10 @@ private struct TerminalTabStrip: View {
 
     private func pageTab(_ page: Int, board: ActivityBoard, pageSlots: [Int], totalPages: Int, anchor: Int, sourcePage: Int?, expanded: Bool) -> some View {
         let active = page == board.page
-        let terminalCount = pageSlots.count
-        let countLabel = "\(terminalCount) " + (terminalCount == 1 ? "terminal" : "terminals")
         let item = Anchor.page(group: board.id, slot: anchor)
         return HStack(spacing: 0) {
-            HStack(spacing: 6) {
-                    Circle().fill(active ? sessionAccent : Color.primary.opacity(0.32)).frame(width: 5, height: 5)
-                    Text("Page \(page + 1)").tabTypography(.title(selected: active)).monospacedDigit()
-                    if held.holds(navigationKeys.modifier(.page)), let shortcut = GridTabKind.page.shortcut(at: page) {
-                        TabShortcutLabel(keys: shortcut).opacity(0.7)
-                    }
-                }
-                .fixedSize().padding(.leading, 10).padding(.trailing, 3).frame(height: 22)
-                .contentShape(Capsule())
-            .overlay {
-                WorkspaceItemDragArea(title: "Page \(page + 1)", payload: WorkspaceDragPayload(
-                    sourceWindow: state.id, sourceGroup: board.id, slots: pageSlots, isPage: true),
-                    dropTarget: .page(state.id, board.id, page), receive: { receivePage($0, board.id, page) }) {
-                    if state.navigate(.page, to: .index(page)) { select(.activity) }
-                }.accessibilityHidden(true)
-            }
-            .focused($focus, equals: .title(item))
-            .accessibilityElement(children: .ignore)
-            .help("Page \(page + 1) of \(totalPages) · " + countLabel + GridTabKind.page.hint(at: page)
-                  + " · Drag to reorder, move to another window, or outside to open in a new window")
-            .accessibilityLabel("Page \(page + 1) of \(totalPages)")
-            .accessibilityAddTraits(.isButton)
-            .accessibilityAction { if state.navigate(.page, to: .index(page)) { select(.activity) } }
-            .accessibilityValue(countLabel)
-            .accessibilityAddTraits(active ? .isSelected : [])
-
-            Button {
-                let ids = pageSlots.compactMap { state.tab(slot: $0)?.id }
-                if !ids.isEmpty { pendingClosure = PageClosure(number: page + 1, sessionIDs: ids) }
-            } label: {
-                PageCloseIcon().opacity(revealsClose(item) ? 1 : 0)
-            }.buttonStyle(.plain)
-            .focused($focus, equals: .close(item))
-            .allowsHitTesting(revealsClose(item))
-            .help("Close page and its terminals")
-            .accessibilityLabel("Close page \(page + 1)")
-            .padding(.trailing, 4)
+            pageTitle(page, board: board, pageSlots: pageSlots, totalPages: totalPages, item: item)
+            pageCloseButton(page, pageSlots: pageSlots, item: item)
         }
         .foregroundStyle(active ? Color.primary : Color.primary.opacity(0.58))
         .background(Color.primary.opacity(active ? 0.075 : 0.035), in: Capsule())
@@ -1770,6 +1730,52 @@ private struct TerminalTabStrip: View {
         .frame(height: BrowserTabMetrics.height)
         .background { IslandButtonHoverTracker { track(item, inside: $0) } }
         .modifier(TabDragSource(lifted: drag.payload?.isPage == true && sourcePage == page))
+    }
+
+    // Separate from `pageTab`: older Swift compilers can't type-check them as one expression.
+    private func pageTitle(_ page: Int, board: ActivityBoard, pageSlots: [Int], totalPages: Int, item: Anchor) -> some View {
+        let active = page == board.page
+        let countLabel = "\(pageSlots.count) " + (pageSlots.count == 1 ? "terminal" : "terminals")
+        let shortcutHint: String = GridTabKind.page.hint(at: page)
+        let help: String = "Page \(page + 1) of \(totalPages) · \(countLabel)\(shortcutHint) · Drag to reorder, move to another window, or outside to open in a new window"
+        return HStack(spacing: 6) {
+                Circle().fill(active ? sessionAccent : Color.primary.opacity(0.32)).frame(width: 5, height: 5)
+                Text("Page \(page + 1)").tabTypography(.title(selected: active)).monospacedDigit()
+                if held.holds(navigationKeys.modifier(.page)), let shortcut = GridTabKind.page.shortcut(at: page) {
+                    TabShortcutLabel(keys: shortcut).opacity(0.7)
+                }
+            }
+            .fixedSize().padding(.leading, 10).padding(.trailing, 3).frame(height: 22)
+            .contentShape(Capsule())
+        .overlay {
+            WorkspaceItemDragArea(title: "Page \(page + 1)", payload: WorkspaceDragPayload(
+                sourceWindow: state.id, sourceGroup: board.id, slots: pageSlots, isPage: true),
+                dropTarget: .page(state.id, board.id, page), receive: { receivePage($0, board.id, page) }) {
+                if state.navigate(.page, to: .index(page)) { select(.activity) }
+            }.accessibilityHidden(true)
+        }
+        .focused($focus, equals: .title(item))
+        .accessibilityElement(children: .ignore)
+        .help(help)
+        .accessibilityLabel("Page \(page + 1) of \(totalPages)")
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { if state.navigate(.page, to: .index(page)) { select(.activity) } }
+        .accessibilityValue(countLabel)
+        .accessibilityAddTraits(active ? .isSelected : [])
+    }
+
+    private func pageCloseButton(_ page: Int, pageSlots: [Int], item: Anchor) -> some View {
+        Button {
+            let ids = pageSlots.compactMap { state.tab(slot: $0)?.id }
+            if !ids.isEmpty { pendingClosure = PageClosure(number: page + 1, sessionIDs: ids) }
+        } label: {
+            PageCloseIcon().opacity(revealsClose(item) ? 1 : 0)
+        }.buttonStyle(.plain)
+        .focused($focus, equals: .close(item))
+        .allowsHitTesting(revealsClose(item))
+        .help("Close page and its terminals")
+        .accessibilityLabel("Close page \(page + 1)")
+        .padding(.trailing, 4)
     }
 
     private func isSelected(_ tab: TabActivity, in board: ActivityBoard) -> Bool {
@@ -2037,7 +2043,6 @@ struct ActivityPanel: View {
                 }
             }
         }
-        .background(Self.isLightColor(tileSurfaceColor) ? Color.black.opacity(0.05) : Color.black.opacity(0.24))
         .onReceive(state.focusActivityTerminal) { id in
             guard state.selected == .activity, let tab = state.tab(id: id) else { return }
             toggleFocus(tab)
