@@ -30,6 +30,7 @@
 		2127A8BF4C3B6182BBF8C9C7 /* zstddeclib.c in Sources */ = {isa = PBXBuildFile; fileRef = E63B005B42066DFBBE476F0E /* zstddeclib.c */; };
 		220A6D859F5F1E3017AB4716 /* SwiftTerm in Frameworks */ = {isa = PBXBuildFile; productRef = 983AB667F0631675E6D10BD9 /* SwiftTerm */; };
 		3A813B2A6C185EA49D9F7F52 /* PublicKeyPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 978032F271F33C53C1AE7338 /* PublicKeyPanel.swift */; };
+		42E8AA8DED88DAE24E0D99E7 /* SSHKeys.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5972CBC25E967DACA8F2E206 /* SSHKeys.swift */; };
 		3FEB266AD2CD2453846D7F17 /* PromptEngineInstallView.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED373E5809C43E3292B76993 /* PromptEngineInstallView.swift */; };
 		43E62FC64A1A74E7E89C68AB /* Sidebars.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE8ED11AD06251BB51237C85 /* Sidebars.swift */; };
 		05615B75288A4F95B9CD350A /* PersistentTerminal.swift in Sources */ = {isa = PBXBuildFile; fileRef = C61958DC714B4D21AB78C51E /* PersistentTerminal.swift */; };
@@ -94,6 +95,7 @@
 		7C96696E973D980EC2CA93DE /* TerminalSlots.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalSlots.swift; sourceTree = "<group>"; };
 		821C9B4585A30278DCBF7F39 /* Recording.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Recording.swift; sourceTree = "<group>"; };
 		978032F271F33C53C1AE7338 /* PublicKeyPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PublicKeyPanel.swift; sourceTree = "<group>"; };
+		5972CBC25E967DACA8F2E206 /* SSHKeys.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHKeys.swift; sourceTree = "<group>"; };
 		AE8ED11AD06251BB51237C85 /* Sidebars.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sidebars.swift; sourceTree = "<group>"; };
 		BE5C50900D630551A77B7FD5 /* JetBrainsMonoNLNerdFontMono-Regular.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "JetBrainsMonoNLNerdFontMono-Regular.ttf"; sourceTree = "<group>"; };
 		C9605F97674906E9AB74D446 /* AutomationTerminal.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutomationTerminal.swift; sourceTree = "<group>"; };
@@ -143,6 +145,7 @@
 				ED373E5809C43E3292B76993 /* PromptEngineInstallView.swift */,
 				38F64639269C038AD14090E7 /* PromptSettings.swift */,
 				978032F271F33C53C1AE7338 /* PublicKeyPanel.swift */,
+				5972CBC25E967DACA8F2E206 /* SSHKeys.swift */,
 				821C9B4585A30278DCBF7F39 /* Recording.swift */,
 				AE8ED11AD06251BB51237C85 /* Sidebars.swift */,
 				AB0911070000000000000101 /* SuiteFont.swift */,
@@ -309,6 +312,7 @@
 				3FEB266AD2CD2453846D7F17 /* PromptEngineInstallView.swift in Sources */,
 				B3E98AABB868491E61E16BC8 /* PromptSettings.swift in Sources */,
 				3A813B2A6C185EA49D9F7F52 /* PublicKeyPanel.swift in Sources */,
+				42E8AA8DED88DAE24E0D99E7 /* SSHKeys.swift in Sources */,
 				81D00AF45D55EF0F79BA2B78 /* Recording.swift in Sources */,
 				43E62FC64A1A74E7E89C68AB /* Sidebars.swift in Sources */,
 				AB0911070000000000000102 /* SuiteFont.swift in Sources */,
