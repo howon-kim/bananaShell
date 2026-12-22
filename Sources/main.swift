@@ -618,8 +618,7 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
                                           group: group.map { boards[$0].title },
                                           branch: CompletionOrigin.branch(in: session.directory),
                                           accent: group.map { CompletionOrigin.groupAccents[$0 % CompletionOrigin.groupAccents.count] })
-            notch.show(title: title, summary: event.summary, source: event.sender, terminal: event.pane, origin: origin,
-                       screen: window.screen) { [weak owner] in
+            notch.show(title: title, summary: event.summary, source: event.sender, terminal: event.pane, origin: origin) { [weak owner] in
                 // It may have moved to another window since.
                 owner?.openTerminal(id)
             }
@@ -1458,7 +1457,7 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
         confirmations.presentQuestion = { [weak self] question in
             guard let self else { return }
             self.completions.showQuestion(id: question.id, automation: question.name, question: question.question,
-                options: question.options, screen: self.activeWindow?.nsWindow.screen,
+                options: question.options,
                 open: { [weak self] in self?.confirmations.open(jobLabel: question.jobLabel) },
                 answer: { [weak self] index in
                     self?.confirmations.respond(jobLabel: question.jobLabel, nonce: question.nonce, index: index)
@@ -1473,7 +1472,6 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
                 let card = "monitor." + id.uuidString
                 self.completions.retract(id: card)
                 self.completions.showQuestion(id: card, automation: monitor.title, question: message, options: ["Open", "Stop"],
-                    screen: self.activeWindow?.nsWindow.screen,
                     open: { [weak self] in self?.confirmations.openAutomation?(id) },
                     answer: { [weak self, weak monitor] index in
                         if index == 0 { self?.confirmations.openAutomation?(id) }

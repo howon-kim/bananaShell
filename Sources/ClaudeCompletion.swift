@@ -201,11 +201,99 @@ struct CompletionOrigin {
 // ToolsIslandController.swift. This island starts as a small pill around the
 // notch and opens into a card on hover; several completions share one card.
 // ObservableObject preserves macOS 13 support.
+//
+// Every display shows the same alerts, each on its own island. Opening, answering
+// or closing one on any display takes it off the others; each display's countdown
+// runs on its own.
 @MainActor final class ClaudeCompletionNotch {
+    private struct Question {
+        let id: String, automation: String, question: String, options: [String]
+        let open: () -> Void, answer: (Int) -> Void
+    }
+    private var displays: [CGDirectDisplayID: CompletionDisplayNotch] = [:]
+    /// Unanswered questions, for displays connected while they wait.
+    private var questions: [Question] = []
+    private var screenObserver: NSObjectProtocol?
+
+    private static func displayID(_ screen: NSScreen) -> CGDirectDisplayID? {
+        (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
+    }
+
+    /// One island per connected display, made or dropped as displays come and go.
+    private func currentDisplays() -> [CompletionDisplayNotch] {
+        if screenObserver == nil {
+            screenObserver = NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
+                object: nil, queue: .main) { [weak self] _ in Task { @MainActor in self?.screensChanged() } }
+        }
+        let ids = NSScreen.screens.compactMap(Self.displayID)
+        for (id, display) in displays where !ids.contains(id) {
+            display.stop()
+            displays[id] = nil
+        }
+        for id in ids where displays[id] == nil {
+            let display = CompletionDisplayNotch(displayID: id)
+            display.resolved = { [weak self, weak display] keys in
+                guard let self else { return }
+                self.questions.removeAll { keys.contains(CompletionDisplayNotch.questionKey($0.id)) }
+                for other in self.displays.values where other !== display { other.withdraw(keys) }
+            }
+            displays[id] = display
+        }
+        return ids.compactMap { displays[$0] }
+    }
+
+    func show(title: String, summary: String? = nil, source: ClaudeCompletion.Source = .claude, terminal: UUID? = nil,
+              origin: CompletionOrigin = CompletionOrigin(), open: @escaping () -> Void) {
+        let key = terminal?.uuidString ?? UUID().uuidString
+        for display in currentDisplays() {
+            display.show(key: key, title: title, summary: summary, source: source, terminal: terminal, origin: origin, open: open)
+        }
+    }
+
+    /// An automation waiting for an answer; it stays on every display until answered or withdrawn.
+    func showQuestion(id: String, automation: String, question: String, options: [String],
+                      open: @escaping () -> Void, answer: @escaping (Int) -> Void) {
+        guard !options.isEmpty, !questions.contains(where: { $0.id == id }) else { return }
+        let entry = Question(id: id, automation: automation, question: question, options: options, open: open, answer: answer)
+        questions.append(entry)
+        for display in currentDisplays() { present(entry, on: display) }
+    }
+
+    private func present(_ question: Question, on display: CompletionDisplayNotch) {
+        display.showQuestion(id: question.id, automation: question.automation, question: question.question,
+                             options: question.options, open: question.open, answer: question.answer)
+    }
+
+    /// Withdraw an alert that no longer applies, e.g. a question answered elsewhere.
+    func retract(id: String) {
+        questions.removeAll { $0.id == id }
+        for display in displays.values { display.retract(id: id) }
+    }
+
+    /// Display changes rebuild each island; unanswered questions survive, brief
+    /// cards do not, and a newly connected display shows the questions still waiting.
+    private func screensChanged() {
+        let existing = Set(displays.keys)
+        for display in displays.values { display.screensChanged() }
+        for display in currentDisplays() where !existing.contains(display.displayID) {
+            for question in questions { present(question, on: display) }
+        }
+    }
+
+    func stop() {
+        for display in displays.values { display.stop() }
+        displays = [:]
+        questions = []
+        if let screenObserver { NotificationCenter.default.removeObserver(screenObserver) }
+        screenObserver = nil
+    }
+}
+
+/// The alert island on one display.
+@MainActor private final class CompletionDisplayNotch {
     private struct Alert {
-        /// Stays the same when a terminal's newer reply replaces its earlier one.
-        var key: UUID { terminal ?? token }
-        private let token = UUID()
+        /// The same on every display, and when a terminal's newer reply replaces its earlier one.
+        let key: String
         /// Set for alerts that can be withdrawn, such as automation questions.
         var id: String? = nil
         /// The terminal a completion belongs to; a newer one replaces it.
@@ -214,7 +302,6 @@ struct CompletionOrigin {
         let summary: String?
         let header: IslandHeader
         var origin = CompletionOrigin()
-        let screen: NSScreen
         /// Answer buttons; a card with choices stays until answered, closed or withdrawn.
         var choices: [String] = []
         var answer: (Int) -> Void = { _ in }
@@ -228,22 +315,31 @@ struct CompletionOrigin {
     private var current: Alert? { shown.first }
     private var panel: CompletionIslandPanel?
     private var hideTask: Task<Void, Never>?
-    private var screenObserver: NSObjectProtocol?
+    let displayID: CGDirectDisplayID
+    /// Told the keys of alerts the user opened, answered or closed here.
+    var resolved: ([String]) -> Void = { _ in }
+
+    init(displayID: CGDirectDisplayID) { self.displayID = displayID }
+
+    static func questionKey(_ id: String) -> String { "question." + id }
+
+    private var screen: NSScreen? {
+        NSScreen.screens.first { ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == displayID }
+    }
 
     /// How long completions stay; hovering pauses the countdown.
     private static let hideDelay: TimeInterval = 20
     /// Time left after the pointer leaves, at least.
     private static let resumeMinimum: TimeInterval = 4
 
-    func show(title: String, summary: String? = nil, source: ClaudeCompletion.Source = .claude, terminal: UUID? = nil,
-              origin: CompletionOrigin = CompletionOrigin(), screen: NSScreen?, open: @escaping () -> Void) {
-        guard let screen = screen ?? NSScreen.main ?? NSScreen.screens.first else { return }
+    func show(key: String, title: String, summary: String?, source: ClaudeCompletion.Source, terminal: UUID?,
+              origin: CompletionOrigin, open: @escaping () -> Void) {
         let summary = summary?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let alert = Alert(terminal: terminal, title: title, summary: summary?.isEmpty == false ? summary : nil,
-                          header: IslandHeader(source), origin: origin, screen: screen, open: open)
+        let alert = Alert(key: key, terminal: terminal, title: title, summary: summary?.isEmpty == false ? summary : nil,
+                          header: IslandHeader(source), origin: origin, open: open)
         // One entry per terminal: its latest reply replaces the earlier one.
         if let terminal { queue.removeAll { $0.terminal == terminal } }
-        if let panel, let current, !current.persistent, current.screen == screen {
+        if let panel, let current, !current.persistent {
             // Show the newest; dots and swipes reach the others. An open card
             // keeps its page, so a click never lands on one that just arrived.
             let reading = panel.presentation.isExpanded && shown.indices.contains(panel.presentation.selected)
@@ -264,11 +360,10 @@ struct CompletionOrigin {
 
     /// An automation waiting for an answer. It jumps ahead of completion cards,
     /// interrupting one on screen (which returns afterwards), and stays visible.
-    func showQuestion(id: String, automation: String, question: String, options: [String], screen: NSScreen?,
+    func showQuestion(id: String, automation: String, question: String, options: [String],
                       open: @escaping () -> Void, answer: @escaping (Int) -> Void) {
-        guard !options.isEmpty, current?.id != id, !queue.contains(where: { $0.id == id }),
-              let screen = screen ?? NSScreen.main ?? NSScreen.screens.first else { return }
-        let alert = Alert(id: id, title: automation, summary: question, header: .automation, screen: screen,
+        guard !options.isEmpty, current?.id != id, !queue.contains(where: { $0.id == id }) else { return }
+        let alert = Alert(key: Self.questionKey(id), id: id, title: automation, summary: question, header: .automation,
                           choices: options, answer: answer, open: open)
         queue.insert(alert, at: queue.firstIndex(where: { !$0.persistent }) ?? queue.endIndex)
         guard let current else { return presentNext() }
@@ -284,8 +379,19 @@ struct CompletionOrigin {
         if current?.id == id { dismiss() }
     }
 
+    /// Takes alerts handled on another display off this one.
+    func withdraw(_ keys: [String]) {
+        queue.removeAll { keys.contains($0.key) }
+        guard shown.contains(where: { keys.contains($0.key) }) else { return }
+        shown.removeAll { keys.contains($0.key) }
+        if shown.isEmpty { dismiss() } else if let panel {
+            panel.presentation.reset(count: shown.count, selected: min(panel.presentation.selected, shown.count - 1))
+            layout(panel)
+        }
+    }
+
     /// Display changes rebuild the panel; unanswered questions survive, brief cards do not.
-    private func screensChanged() {
+    func screensChanged() {
         hideTask?.cancel()
         panel?.collapseTask?.cancel()
         panel?.orderOut(nil)
@@ -302,8 +408,6 @@ struct CompletionOrigin {
         panel = nil
         shown = []
         queue.removeAll()
-        if let screenObserver { NotificationCenter.default.removeObserver(screenObserver) }
-        screenObserver = nil
     }
 
     private func presentNext() {
@@ -311,8 +415,8 @@ struct CompletionOrigin {
         let first = queue.removeFirst()
         var alerts = [first]
         if !first.persistent {
-            // Completions waiting for the same display share one card.
-            while let index = queue.firstIndex(where: { !$0.persistent && $0.screen == first.screen }) {
+            // Completions waiting share one card.
+            while let index = queue.firstIndex(where: { !$0.persistent }) {
                 alerts.append(queue.remove(at: index))
             }
         }
@@ -325,18 +429,13 @@ struct CompletionOrigin {
         self.panel = panel
         panel.orderFrontRegardless()
         if !first.persistent { runCountdown(Self.hideDelay) }
-        if screenObserver == nil {
-            screenObserver = NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
-                object: nil, queue: .main) { [weak self] _ in Task { @MainActor in self?.screensChanged() } }
-        }
     }
 
     /// Sizes the pill and the card for the alerts on screen and installs their
     /// view. Also used when a completion joins the card already showing.
     @discardableResult
     private func layout(_ panel: CompletionIslandPanel) -> Bool {
-        guard let alert = shown.first,
-              let screen = NSScreen.screens.first(where: { $0 == alert.screen }) ?? NSScreen.main else { return false }
+        guard let alert = shown.first, let screen else { return false }
         typealias M = CompletionIslandMetrics
         let several = shown.count > 1
         panel.title = several ? alert.header.name + " · \(shown.count) terminals" : alert.header.announcement
@@ -365,10 +464,22 @@ struct CompletionOrigin {
             activate: { [weak self, weak panel] in
                 // The second click of a double-click would open the next terminal's card.
                 guard let self, NSApp.currentEvent.map({ $0.type != .leftMouseUp || $0.clickCount < 2 }) ?? true else { return }
-                if several, let panel { self.openListed(panel.presentation.selected) } else { self.dismiss(); alert.open() }
+                if several, let panel { self.openListed(panel.presentation.selected) } else {
+                    self.resolved([alert.key])
+                    self.dismiss()
+                    alert.open()
+                }
             },
-            answer: { [weak self] index in self?.dismiss(); alert.answer(index) },
-            close: { [weak self] in self?.dismiss() },
+            answer: { [weak self] index in
+                self?.resolved([alert.key])
+                self?.dismiss()
+                alert.answer(index)
+            },
+            close: { [weak self] in
+                guard let self else { return }
+                self.resolved(self.shown.map(\.key))
+                self.dismiss()
+            },
             expansionChanged: { [weak self, weak panel] expanded, animated in
                 guard let self, let panel else { return }
                 self.requestExpansion(expanded, for: panel, animated: animated)
@@ -389,6 +500,7 @@ struct CompletionOrigin {
     private func openListed(_ index: Int) {
         guard shown.indices.contains(index) else { return }
         let alert = shown.remove(at: index)
+        resolved([alert.key])
         if shown.isEmpty { dismiss() } else if let panel {
             panel.presentation.reset(count: shown.count, selected: min(panel.presentation.selected, shown.count - 1))
             layout(panel)
