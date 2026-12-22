@@ -65,7 +65,7 @@ import Foundation
         let diffOrigin = CompletionOrigin(project: "bananaShell", group: "Core", branch: "feat/island")
         precondition(diffOrigin.distinctProject == "bananaShell" && diffOrigin.meta == "Core · bananaShell · feat/island")
         precondition(!CompletionOrigin().hasMeta && CompletionOrigin().meta == nil)
-        precondition(IslandHeader(.claude).badge == "Done" && IslandHeader.automation.badge == "Input")
+        precondition(IslandHeader(.claude).badge == "Done")
 
         print("Completion checks passed: routing, Grok sessions, the Grok hook file, stale/future/malformed filtering, exactly-once consumption, atomic writes.")
     }

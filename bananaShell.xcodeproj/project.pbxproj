@@ -20,12 +20,8 @@
 		AA51E7A0C4B24D6E9F3A0C01 /* MarketplaceLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA51E7A0C4B24D6E9F3A0C02 /* MarketplaceLayout.swift */; };
 		DF0C60684E1746EA8B91A301 /* ThemeMarketplaceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF0C60684E1746EA8B91A302 /* ThemeMarketplaceView.swift */; };
 		DF0C60684E1746EA8B91A201 /* ThemeMarketplace.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF0C60684E1746EA8B91A202 /* ThemeMarketplace.swift */; };
-		0AE0843D85AC9841316E08C0 /* Automations.swift in Sources */ = {isa = PBXBuildFile; fileRef = ECE664BF9F18F9852BBE4D10 /* Automations.swift */; };
-		B4E0A11A7C0B4E6F8A1D0002 /* BrowserAutomation.swift in Sources */ = {isa = PBXBuildFile; fileRef = B4E0A11A7C0B4E6F8A1D0001 /* BrowserAutomation.swift */; };
-		B4E0A11A7C0B4E6F8A1D0022 /* BrowserMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = B4E0A11A7C0B4E6F8A1D0021 /* BrowserMonitor.swift */; };
-		B4E0A11A7C0B4E6F8A1D0032 /* BrowserMonitorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B4E0A11A7C0B4E6F8A1D0031 /* BrowserMonitorView.swift */; };
+		0AE0843D85AC9841316E08C0 /* AlertNotifications.swift in Sources */ = {isa = PBXBuildFile; fileRef = ECE664BF9F18F9852BBE4D10 /* AlertNotifications.swift */; };
 		0E73186253C549F6DD219C50 /* JetBrainsMonoNLNerdFontMono-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = BE5C50900D630551A77B7FD5 /* JetBrainsMonoNLNerdFontMono-Regular.ttf */; };
-		140C2D1076EEC2898E325207 /* AutomationTerminal.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9605F97674906E9AB74D446 /* AutomationTerminal.swift */; };
 		2127A8BF4C3B6182BBF8C9C7 /* zstddeclib.c in Sources */ = {isa = PBXBuildFile; fileRef = E63B005B42066DFBBE476F0E /* zstddeclib.c */; };
 		220A6D859F5F1E3017AB4716 /* SwiftTerm in Frameworks */ = {isa = PBXBuildFile; productRef = 983AB667F0631675E6D10BD9 /* SwiftTerm */; };
 		3A813B2A6C185EA49D9F7F52 /* PublicKeyPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 978032F271F33C53C1AE7338 /* PublicKeyPanel.swift */; };
@@ -40,7 +36,6 @@
 		61F60F9A8C0033C2F7E592A6 /* ProcessResources.swift in Sources */ = {isa = PBXBuildFile; fileRef = 76C0E71DC607FE04FBC22DDD /* ProcessResources.swift */; };
 		79EBA8E6905D0DBDDA2ACA77 /* PromptEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4221D406FAEE4F43722BB335 /* PromptEngine.swift */; };
 		7C9EC9D927E777A1F350E895 /* PromptSupport in Resources */ = {isa = PBXBuildFile; fileRef = 16A7FB76B928F481D7FA7F29 /* PromptSupport */; };
-		81D00AF45D55EF0F79BA2B78 /* Recording.swift in Sources */ = {isa = PBXBuildFile; fileRef = 821C9B4585A30278DCBF7F39 /* Recording.swift */; };
 		A9B2E723B4A6B29819DAD5D1 /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = 455628FE21F4768C4459036D /* main.swift */; };
 		AEC6C164DD8142CD6E0DC4D9 /* TabTypography.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4FCE98FE2F3CC84A404A932C /* TabTypography.swift */; };
 		AB0911070000000000000102 /* BananaTypography.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0911070000000000000101 /* BananaTypography.swift */; };
@@ -105,20 +100,15 @@
 		729977006F3C423FAE99BD73 /* NerdFonts-LICENSE.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "NerdFonts-LICENSE.txt"; sourceTree = "<group>"; };
 		7C492121D2D16F4A756AD521 /* AppIcon.icon */ = {isa = PBXFileReference; lastKnownFileType = wrapper.icon; path = AppIcon.icon; sourceTree = "<group>"; };
 		7C96696E973D980EC2CA93DE /* TerminalSlots.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalSlots.swift; sourceTree = "<group>"; };
-		821C9B4585A30278DCBF7F39 /* Recording.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Recording.swift; sourceTree = "<group>"; };
 		978032F271F33C53C1AE7338 /* PublicKeyPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PublicKeyPanel.swift; sourceTree = "<group>"; };
 		5972CBC25E967DACA8F2E206 /* SSHKeys.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHKeys.swift; sourceTree = "<group>"; };
 		AE8ED11AD06251BB51237C85 /* Sidebars.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sidebars.swift; sourceTree = "<group>"; };
 		BE5C50900D630551A77B7FD5 /* JetBrainsMonoNLNerdFontMono-Regular.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "JetBrainsMonoNLNerdFontMono-Regular.ttf"; sourceTree = "<group>"; };
-		C9605F97674906E9AB74D446 /* AutomationTerminal.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutomationTerminal.swift; sourceTree = "<group>"; };
 		CF87135E3F244AE0B5D9A30F /* bananaShell.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = bananaShell.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		E49340778ACEC3935BCD678A /* ActivityBoards.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActivityBoards.swift; sourceTree = "<group>"; };
 		E63B005B42066DFBBE476F0E /* zstddeclib.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = zstddeclib.c; sourceTree = "<group>"; };
 		E72F68D9931DF67039DF2E5B /* JetBrainsMono-OFL.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "JetBrainsMono-OFL.txt"; sourceTree = "<group>"; };
-		B4E0A11A7C0B4E6F8A1D0001 /* BrowserAutomation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserAutomation.swift; sourceTree = "<group>"; };
-		B4E0A11A7C0B4E6F8A1D0021 /* BrowserMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserMonitor.swift; sourceTree = "<group>"; };
-		B4E0A11A7C0B4E6F8A1D0031 /* BrowserMonitorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserMonitorView.swift; sourceTree = "<group>"; };
-		ECE664BF9F18F9852BBE4D10 /* Automations.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Automations.swift; sourceTree = "<group>"; };
+		ECE664BF9F18F9852BBE4D10 /* AlertNotifications.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlertNotifications.swift; sourceTree = "<group>"; };
 		ED373E5809C43E3292B76993 /* PromptEngineInstallView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PromptEngineInstallView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -141,11 +131,7 @@
 				E49340778ACEC3935BCD678A /* ActivityBoards.swift */,
 				58C775BAD170D3D10D19DEE0 /* APIKeyStore.swift */,
 				48B518189677AFA0F950D119 /* APIKeyViews.swift */,
-				B4E0A11A7C0B4E6F8A1D0001 /* BrowserAutomation.swift */,
-				B4E0A11A7C0B4E6F8A1D0021 /* BrowserMonitor.swift */,
-				B4E0A11A7C0B4E6F8A1D0031 /* BrowserMonitorView.swift */,
-				ECE664BF9F18F9852BBE4D10 /* Automations.swift */,
-				C9605F97674906E9AB74D446 /* AutomationTerminal.swift */,
+				ECE664BF9F18F9852BBE4D10 /* AlertNotifications.swift */,
 				C61958DC714B4D21AB78C51E /* PersistentTerminal.swift */,
 				67C254BB454C5E746AE9F1B0 /* EditorSheet.swift */,
 				6524AED0E9D606DF8BDE5EA5 /* ForegroundProgram.swift */,
@@ -158,7 +144,6 @@
 				38F64639269C038AD14090E7 /* PromptSettings.swift */,
 				978032F271F33C53C1AE7338 /* PublicKeyPanel.swift */,
 				5972CBC25E967DACA8F2E206 /* SSHKeys.swift */,
-				821C9B4585A30278DCBF7F39 /* Recording.swift */,
 				AE8ED11AD06251BB51237C85 /* Sidebars.swift */,
 				AB0911070000000000000101 /* BananaTypography.swift */,
 				4FCE98FE2F3CC84A404A932C /* TabTypography.swift */,
@@ -321,11 +306,7 @@
 				EE267B0B4E83AF4FB79A349E /* APIKeyStore.swift in Sources */,
 				EC098E101A1078DC0D5AB30A /* APIKeyViews.swift in Sources */,
 				BD9604613277912E7E73541E /* ActivityBoards.swift in Sources */,
-				140C2D1076EEC2898E325207 /* AutomationTerminal.swift in Sources */,
-				B4E0A11A7C0B4E6F8A1D0002 /* BrowserAutomation.swift in Sources */,
-				B4E0A11A7C0B4E6F8A1D0022 /* BrowserMonitor.swift in Sources */,
-				B4E0A11A7C0B4E6F8A1D0032 /* BrowserMonitorView.swift in Sources */,
-				0AE0843D85AC9841316E08C0 /* Automations.swift in Sources */,
+				0AE0843D85AC9841316E08C0 /* AlertNotifications.swift in Sources */,
 				05615B75288A4F95B9CD350A /* PersistentTerminal.swift in Sources */,
 				4618318764A0115C2ADA79BF /* EditorSheet.swift in Sources */,
 				4BF56B719F4784C5C34E1642 /* ForegroundProgram.swift in Sources */,
@@ -337,7 +318,6 @@
 				B3E98AABB868491E61E16BC8 /* PromptSettings.swift in Sources */,
 				3A813B2A6C185EA49D9F7F52 /* PublicKeyPanel.swift in Sources */,
 				42E8AA8DED88DAE24E0D99E7 /* SSHKeys.swift in Sources */,
-				81D00AF45D55EF0F79BA2B78 /* Recording.swift in Sources */,
 				43E62FC64A1A74E7E89C68AB /* Sidebars.swift in Sources */,
 				AB0911070000000000000102 /* BananaTypography.swift in Sources */,
 				AEC6C164DD8142CD6E0DC4D9 /* TabTypography.swift in Sources */,

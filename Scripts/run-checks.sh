@@ -15,14 +15,10 @@ zstd_object="$out/zstddeclib.o"
 swiftterm_products=${SWIFTTERM_PRODUCTS:-build/DerivedData/Build/Products/Debug}
 
 # Not run here: APIKeyStore (uses the keychain), WorkspacePerformance (a benchmark), and
-# ActivityBoard and AutomationTerminal, whose source lists no longer compile on their own.
+# ActivityBoard, whose source list no longer compiles on its own.
 #
 # name|sources (the check file is added automatically)|extra: zstd or swiftterm
 checks=(
-  "BrowserTapeChecks|Sources/BrowserAutomation.swift|"
-  "BrowserPointerChecks|Sources/BrowserAutomation.swift|"
-  "BrowserRunHostChecks|Sources/BrowserAutomation.swift|"
-  "BrowserMonitorChecks|Sources/BrowserAutomation.swift Sources/BrowserMonitor.swift|"
   "ActivityGridChecks|Sources/ActivityBoards.swift|"
   "ClaudeCompletionChecks|Sources/ClaudeCompletion.swift Sources/BananaTypography.swift|"
   "ClaudeLimitsChecks|Sources/ClaudeLimits.swift|"
@@ -40,7 +36,6 @@ checks=(
   "TerminalScrollbackChecks|Sources/TerminalComposition.swift Sources/PersistentTerminal.swift|swiftterm"
   "PersistentTerminalChecks|Sources/PersistentTerminal.swift|swiftterm"
   "ThemeMarketplaceChecks|Sources/ThemeMarketplace.swift|swiftterm"
-  "AutomationInputWaitChecks|Sources/Recording.swift Sources/TerminalComposition.swift|swiftterm"
 )
 
 selected=(${1+"$@"})

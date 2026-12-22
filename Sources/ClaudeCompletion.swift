@@ -133,7 +133,6 @@ struct IslandHeader {
     init(_ source: ClaudeCompletion.Source) {
         self.init(name: source.name, status: source.status, badge: source == .test ? "Test" : "Done")
     }
-    static let automation = IslandHeader(name: "Automation", status: "Needs input", badge: "Input", icon: "gearshape.2.fill")
 }
 
 /// Where a completion came from, shown on its card: the program's logo, the
@@ -206,13 +205,7 @@ struct CompletionOrigin {
 // or closing one on any display takes it off the others; each display's countdown
 // runs on its own.
 @MainActor final class ClaudeCompletionNotch {
-    private struct Question {
-        let id: String, automation: String, question: String, options: [String]
-        let open: () -> Void, answer: (Int) -> Void
-    }
     private var displays: [CGDirectDisplayID: CompletionDisplayNotch] = [:]
-    /// Unanswered questions, for displays connected while they wait.
-    private var questions: [Question] = []
     private var screenObserver: NSObjectProtocol?
 
     private static func displayID(_ screen: NSScreen) -> CGDirectDisplayID? {
@@ -234,7 +227,6 @@ struct CompletionOrigin {
             let display = CompletionDisplayNotch(displayID: id)
             display.resolved = { [weak self, weak display] keys in
                 guard let self else { return }
-                self.questions.removeAll { keys.contains(CompletionDisplayNotch.questionKey($0.id)) }
                 for other in self.displays.values where other !== display { other.withdraw(keys) }
             }
             displays[id] = display
@@ -250,40 +242,15 @@ struct CompletionOrigin {
         }
     }
 
-    /// An automation waiting for an answer; it stays on every display until answered or withdrawn.
-    func showQuestion(id: String, automation: String, question: String, options: [String],
-                      open: @escaping () -> Void, answer: @escaping (Int) -> Void) {
-        guard !options.isEmpty, !questions.contains(where: { $0.id == id }) else { return }
-        let entry = Question(id: id, automation: automation, question: question, options: options, open: open, answer: answer)
-        questions.append(entry)
-        for display in currentDisplays() { present(entry, on: display) }
-    }
-
-    private func present(_ question: Question, on display: CompletionDisplayNotch) {
-        display.showQuestion(id: question.id, automation: question.automation, question: question.question,
-                             options: question.options, open: question.open, answer: question.answer)
-    }
-
-    /// Withdraw an alert that no longer applies, e.g. a question answered elsewhere.
-    func retract(id: String) {
-        questions.removeAll { $0.id == id }
-        for display in displays.values { display.retract(id: id) }
-    }
-
-    /// Display changes rebuild each island; unanswered questions survive, brief
-    /// cards do not, and a newly connected display shows the questions still waiting.
+    /// Display changes close each island; its brief cards do not come back.
     private func screensChanged() {
-        let existing = Set(displays.keys)
         for display in displays.values { display.screensChanged() }
-        for display in currentDisplays() where !existing.contains(display.displayID) {
-            for question in questions { present(question, on: display) }
-        }
+        _ = currentDisplays()
     }
 
     func stop() {
         for display in displays.values { display.stop() }
         displays = [:]
-        questions = []
         if let screenObserver { NotificationCenter.default.removeObserver(screenObserver) }
         screenObserver = nil
     }
@@ -294,34 +261,24 @@ struct CompletionOrigin {
     private struct Alert {
         /// The same on every display, and when a terminal's newer reply replaces its earlier one.
         let key: String
-        /// Set for alerts that can be withdrawn, such as automation questions.
-        var id: String? = nil
         /// The terminal a completion belongs to; a newer one replaces it.
         var terminal: UUID? = nil
         let title: String
         let summary: String?
         let header: IslandHeader
         var origin = CompletionOrigin()
-        /// Answer buttons; a card with choices stays until answered, closed or withdrawn.
-        var choices: [String] = []
-        var answer: (Int) -> Void = { _ in }
         let open: () -> Void
-        var persistent: Bool { !choices.isEmpty }
     }
     private var queue: [Alert] = []
-    /// On screen: one question, or every completion that arrived while the
-    /// island was up, gathered on one card instead of taking turns.
+    /// On screen: every completion that arrived while the island was up, gathered on one card instead of taking turns.
     private var shown: [Alert] = []
-    private var current: Alert? { shown.first }
     private var panel: CompletionIslandPanel?
     private var hideTask: Task<Void, Never>?
     let displayID: CGDirectDisplayID
-    /// Told the keys of alerts the user opened, answered or closed here.
+    /// Told the keys of alerts the user opened or closed here.
     var resolved: ([String]) -> Void = { _ in }
 
     init(displayID: CGDirectDisplayID) { self.displayID = displayID }
-
-    static func questionKey(_ id: String) -> String { "question." + id }
 
     private var screen: NSScreen? {
         NSScreen.screens.first { ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == displayID }
@@ -339,7 +296,7 @@ struct CompletionOrigin {
                           header: IslandHeader(source), origin: origin, open: open)
         // One entry per terminal: its latest reply replaces the earlier one.
         if let terminal { queue.removeAll { $0.terminal == terminal } }
-        if let panel, let current, !current.persistent {
+        if let panel, !shown.isEmpty {
             // Show the newest; dots and swipes reach the others. An open card
             // keeps its page, so a click never lands on one that just arrived.
             let reading = panel.presentation.isExpanded && shown.indices.contains(panel.presentation.selected)
@@ -358,27 +315,6 @@ struct CompletionOrigin {
         if panel == nil { presentNext() }
     }
 
-    /// An automation waiting for an answer. It jumps ahead of completion cards,
-    /// interrupting one on screen (which returns afterwards), and stays visible.
-    func showQuestion(id: String, automation: String, question: String, options: [String],
-                      open: @escaping () -> Void, answer: @escaping (Int) -> Void) {
-        guard !options.isEmpty, current?.id != id, !queue.contains(where: { $0.id == id }) else { return }
-        let alert = Alert(key: Self.questionKey(id), id: id, title: automation, summary: question, header: .automation,
-                          choices: options, answer: answer, open: open)
-        queue.insert(alert, at: queue.firstIndex(where: { !$0.persistent }) ?? queue.endIndex)
-        guard let current else { return presentNext() }
-        if !current.persistent {
-            queue.insert(contentsOf: shown, at: queue.firstIndex(where: { !$0.persistent }) ?? queue.endIndex)
-            dismiss()
-        }
-    }
-
-    /// Withdraw an alert that no longer applies, e.g. a question answered elsewhere.
-    func retract(id: String) {
-        queue.removeAll { $0.id == id }
-        if current?.id == id { dismiss() }
-    }
-
     /// Takes alerts handled on another display off this one.
     func withdraw(_ keys: [String]) {
         queue.removeAll { keys.contains($0.key) }
@@ -390,15 +326,14 @@ struct CompletionOrigin {
         }
     }
 
-    /// Display changes rebuild the panel; unanswered questions survive, brief cards do not.
+    /// Display changes close the island; its brief cards do not come back.
     func screensChanged() {
         hideTask?.cancel()
         panel?.collapseTask?.cancel()
         panel?.orderOut(nil)
         panel = nil
-        queue = (shown + queue).filter(\.persistent)
+        queue = []
         shown = []
-        presentNext()
     }
 
     func stop() {
@@ -412,23 +347,15 @@ struct CompletionOrigin {
 
     private func presentNext() {
         guard !queue.isEmpty else { return }
-        let first = queue.removeFirst()
-        var alerts = [first]
-        if !first.persistent {
-            // Completions waiting share one card.
-            while let index = queue.firstIndex(where: { !$0.persistent }) {
-                alerts.append(queue.remove(at: index))
-            }
-        }
-        shown = Array(alerts.suffix(CompletionIslandMetrics.pageLimit))
+        // Completions waiting share one card.
+        shown = Array(queue.suffix(CompletionIslandMetrics.pageLimit))
+        queue = []
         let panel = makePanel()
         panel.presentation.reset(count: shown.count, selected: shown.count - 1)
-        // Questions open as a card at once; completions start as the pill.
-        panel.presentation.isExpanded = first.persistent
         guard layout(panel) else { shown = []; return }
         self.panel = panel
         panel.orderFrontRegardless()
-        if !first.persistent { runCountdown(Self.hideDelay) }
+        runCountdown(Self.hideDelay)
     }
 
     /// Sizes the pill and the card for the alerts on screen and installs their
@@ -460,7 +387,6 @@ struct CompletionOrigin {
         panel.pillRadius = M.pillRadius(height: pill.height)
         let entries = shown.map { CompletionIslandView.Entry(title: $0.title, summary: $0.summary, header: $0.header, origin: $0.origin) }
         let rootView = CompletionIslandView(entries: entries, geometry: geometry, presentation: panel.presentation,
-            choices: alert.choices,
             activate: { [weak self, weak panel] in
                 // The second click of a double-click would open the next terminal's card.
                 guard let self, NSApp.currentEvent.map({ $0.type != .leftMouseUp || $0.clickCount < 2 }) ?? true else { return }
@@ -469,11 +395,6 @@ struct CompletionOrigin {
                     self.dismiss()
                     alert.open()
                 }
-            },
-            answer: { [weak self] index in
-                self?.resolved([alert.key])
-                self?.dismiss()
-                alert.answer(index)
             },
             close: { [weak self] in
                 guard let self else { return }
@@ -510,10 +431,7 @@ struct CompletionOrigin {
 
     private func requestExpansion(_ expanded: Bool, for panel: CompletionIslandPanel, animated: Bool) {
         panel.collapseTask?.cancel()
-        let persistent = current?.persistent == true
-        if !persistent { expanded ? pauseCountdown() : resumeCountdown() }
-        // Answer buttons must stay reachable without hovering.
-        let expanded = expanded || persistent
+        expanded ? pauseCountdown() : resumeCountdown()
         if expanded || !animated {
             setExpanded(expanded, for: panel, animated: animated)
         } else {
@@ -820,9 +738,7 @@ private struct CompletionIslandView: View {
     let entries: [Entry]
     let geometry: IslandGeometry
     @ObservedObject var presentation: CompletionIslandPresentation
-    let choices: [String]
     let activate: () -> Void
-    let answer: (Int) -> Void
     let close: () -> Void
     let expansionChanged: (Bool, Bool) -> Void
 
@@ -847,14 +763,12 @@ private struct CompletionIslandView: View {
                 pillContent
                     .frame(width: g.pill.width, height: g.pill.height, alignment: .top)
                 // On the pill only: the open card holds the countdown anyway.
-                if choices.isEmpty {
-                    CompletionCountdownBar(presentation: presentation, color: accent)
-                        .frame(width: g.hasNotch ? g.pill.width - 2 * M.earTrailing
-                                                : g.pill.width - 2 * max(14, M.pillRadius(height: g.pill.height)),
-                               height: M.countdownHeight)
-                        .offset(y: g.pill.height - M.countdownHeight - 2)
-                        .accessibilityHidden(true)
-                }
+                CompletionCountdownBar(presentation: presentation, color: accent)
+                    .frame(width: g.hasNotch ? g.pill.width - 2 * M.earTrailing
+                                            : g.pill.width - 2 * max(14, M.pillRadius(height: g.pill.height)),
+                           height: M.countdownHeight)
+                    .offset(y: g.pill.height - M.countdownHeight - 2)
+                    .accessibilityHidden(true)
             }
             .offset(y: M.bezelOverflow)
             .opacity(expanded ? 0 : 1)
@@ -889,8 +803,8 @@ private struct CompletionIslandView: View {
                                            activeColor: accent, maxWidth: g.cardEarWidth)
                     } else {
                         IslandStatusBadge(text: entry.header.badge,
-                                          dotColor: choices.isEmpty ? Color(red: 0.188, green: 0.820, blue: 0.345) : .orange,
-                                          textColor: choices.isEmpty ? .white.opacity(0.80) : .orange)
+                                          dotColor: Color(red: 0.188, green: 0.820, blue: 0.345),
+                                          textColor: .white.opacity(0.80))
                             .accessibilityHidden(true)
                     }
                 }
@@ -1007,8 +921,7 @@ private struct CompletionIslandView: View {
         VStack(spacing: 0) {
             Button(action: activate) {
                 ZStack(alignment: .topLeading) {
-                    CompletionAlertIslandCard(entry: entry, showsHeader: !geometry.hasNotch, showsStatus: !several,
-                                              isQuestion: !choices.isEmpty)
+                    CompletionAlertIslandCard(entry: entry, showsHeader: !geometry.hasNotch, showsStatus: !several)
                         .id(index)
                         .transition(.asymmetric(
                             insertion: .offset(x: 28 * presentation.direction).combined(with: .opacity),
@@ -1020,8 +933,8 @@ private struct CompletionIslandView: View {
             .buttonStyle(.plain)
             .accessibilityLabel(entry.header.announcement)
             .accessibilityValue(entry.summary.map { entry.title + ", " + $0 } ?? entry.title)
-            .accessibilityHint(choices.isEmpty ? "Open terminal" : "Open automation")
-            .help(choices.isEmpty ? "Open terminal" : "Open automation")
+            .accessibilityHint("Open terminal")
+            .help("Open terminal")
             // Outside the card's button, so a dot switches instead of opening.
             .overlay(alignment: .topTrailing) {
                 if several && !geometry.hasNotch {
@@ -1041,37 +954,18 @@ private struct CompletionIslandView: View {
 
     private var trayControls: some View {
         HStack(spacing: 8) {
-            if choices.isEmpty {
-                Button(action: activate) {
-                    HStack(spacing: 6) {
-                        Image(systemName: "terminal")
-                            .font(.system(size: 13.5, weight: .semibold))
-                        Text("Open Terminal")
-                            .font(BananaTypeface.font(size: 12, weight: .semibold))
-                            .lineLimit(1)
-                    }
+            Button(action: activate) {
+                HStack(spacing: 6) {
+                    Image(systemName: "terminal")
+                        .font(.system(size: 13.5, weight: .semibold))
+                    Text("Open Terminal")
+                        .font(BananaTypeface.font(size: 12, weight: .semibold))
+                        .lineLimit(1)
                 }
-                .buttonStyle(IslandFooterButtonStyle(role: .primary, fullWidth: true))
-                .help("Open terminal")
-                .accessibilityLabel("Open terminal")
-            } else {
-                ForEach(Array(choices.enumerated()), id: \.offset) { index, choice in
-                    Button { answer(index) } label: {
-                        Text(verbatim: choice)
-                            .font(BananaTypeface.font(size: 12, weight: .semibold))
-                            .lineLimit(1)
-                    }
-                    .buttonStyle(IslandFooterButtonStyle(role: index == 0 ? .accent(accent) : .secondary, fullWidth: true))
-                    .accessibilityLabel(choice)
-                }
-                Button(action: activate) {
-                    Image(systemName: "arrow.up.forward.app")
-                        .font(.system(size: 13, weight: .semibold))
-                }
-                .buttonStyle(IslandFooterButtonStyle(role: .secondary, fullWidth: false))
-                .help("Open automation")
-                .accessibilityLabel("Open automation")
             }
+            .buttonStyle(IslandFooterButtonStyle(role: .primary, fullWidth: true))
+            .help("Open terminal")
+            .accessibilityLabel("Open terminal")
             Button(action: close) {
                 Image(systemName: "xmark")
                     .font(.system(size: 12, weight: .semibold))
@@ -1090,7 +984,6 @@ private struct CompletionAlertIslandCard: View {
     var showsHeader = true
     /// Off when page dots take the status's place.
     var showsStatus = true
-    var isQuestion = false
     private typealias M = CompletionIslandMetrics
 
     private var accentColor: Color { entry.origin.accent.map { Color(nsColor: $0) } ?? .orange }
@@ -1107,8 +1000,8 @@ private struct CompletionAlertIslandCard: View {
                         .foregroundStyle(.white.opacity(0.62))
                     Spacer(minLength: 8)
                     IslandStatusBadge(text: entry.header.badge,
-                                      dotColor: isQuestion ? .orange : Color(red: 0.188, green: 0.820, blue: 0.345),
-                                      textColor: isQuestion ? .orange : .white.opacity(0.80))
+                                      dotColor: Color(red: 0.188, green: 0.820, blue: 0.345),
+                                      textColor: .white.opacity(0.80))
                         .opacity(showsStatus ? 1 : 0)
                         .accessibilityHidden(!showsStatus)
                 }
@@ -1298,7 +1191,6 @@ private struct IslandFooterButtonStyle: ButtonStyle {
     enum Role {
         case primary
         case secondary
-        case accent(Color)
     }
     let role: Role
     let fullWidth: Bool
@@ -1319,7 +1211,6 @@ private struct IslandFooterButton: View {
         switch role {
         case .primary: return Color.black.opacity(isHovered ? 0.56 : 0.44)
         case .secondary: return Color.black.opacity(isHovered ? 0.48 : 0.32)
-        case .accent(let color): return color.opacity(isHovered ? 0.96 : 0.84)
         }
     }
 
@@ -1327,7 +1218,6 @@ private struct IslandFooterButton: View {
         switch role {
         case .primary: return isHovered ? 0.18 : 0.11
         case .secondary: return isHovered ? 0.14 : 0.07
-        case .accent: return isHovered ? 0.10 : 0.0
         }
     }
 
@@ -1335,13 +1225,12 @@ private struct IslandFooterButton: View {
         switch role {
         case .primary: return isHovered ? 0.38 : 0.22
         case .secondary: return isHovered ? 0.30 : 0.14
-        case .accent: return isHovered ? 0.42 : 0.26
         }
     }
 
     private var foregroundOpacity: Double {
         switch role {
-        case .primary, .accent: return 1.0
+        case .primary: return 1.0
         case .secondary: return isHovered ? 0.96 : 0.78
         }
     }

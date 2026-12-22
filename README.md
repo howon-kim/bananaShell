@@ -35,7 +35,6 @@
 - **Notch terminal**: press <kbd>⌃</kbd><kbd>`</kbd> from any app to drop the current terminal down from the notch.
 - **Agent alerts**: get a notch card when Claude Code, Codex or Grok finishes, with a preview of the reply.
 - **Usage at a glance**: see each terminal's CPU and memory, and the plan limits Claude, Cursor and Grok report.
-- **Automations**: record a terminal session once, then replay it on a schedule. It asks you when a prompt needs an answer.
 - **Themes and extensions**: browse prompts, color schemes and zsh plugins with previews, including Oh My Posh and Starship.
 - **Xcode Quick Build**: install the extension, then run `xb` to build and run your open Xcode projects from any folder.
 - **Keys**: generate SSH keys and store API keys in the macOS Keychain.

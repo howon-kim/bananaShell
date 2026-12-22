@@ -216,7 +216,7 @@ struct PromptSettings: View {
         var keywords: String {
             switch self {
             case .general: return "window restore size position startup launch"
-            case .alerts: return "notification notch claude completion automation question banner"
+            case .alerts: return "notification notch claude completion banner"
             case .shortcuts: return "keyboard shortcut key create select group page terminal notch"
             case .experimental: return "beta eye gaze look focus camera terminal calibration"
             }
@@ -318,7 +318,7 @@ struct PromptSettings: View {
         case .alerts:
             SettingsLabel("Show alerts in")
             alertChoices
-            Text("Claude completions and automation questions appear in one place.")
+            Text("Claude completions appear in one place.")
                 .bananaTypography(.caption).foregroundStyle(.secondary)
         case .shortcuts:
             ShortcutSettings()
@@ -385,7 +385,7 @@ struct PromptSettings: View {
     }
 }
 
-/// A small heading above a group of settings, as in Keys and Automations details.
+/// A small heading above a group of settings, as in Keys details.
 struct SettingsLabel: View {
     let text: String
     init(_ text: String) { self.text = text }

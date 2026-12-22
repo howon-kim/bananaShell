@@ -306,7 +306,6 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
     private let navigationItem = NSToolbarItem.Identifier("bananaShell.navigation")
     private var window: ShellWindow!
     private lazy var keys = themedHost(rootView: PublicKeyPanel())
-    private lazy var automations = themedHost(rootView: AutomationPanel(openRequest: workspace.openAutomation))
     private lazy var activity: NSHostingView<ThemedRoot<ActivityPanel>> = themedHost(rootView: ActivityPanel(state: workspace, terminalView: { [weak self] id in
         self?.sessions.first(where: { $0.id == id })?.view
     }, close: { [weak self] in self?.removeShell($0) }, create: { [weak self] in self?.fillGroup(with: $0) },
@@ -360,7 +359,6 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
         case .keys: panel = "keys"
         case .settings: panel = "settings"
         case .activity: panel = "activity"
-        case .automations: panel = "automations"
         case .themes: panel = "themes"
         case .extensions: panel = "extensions"
         case .shell: panel = nil
@@ -435,7 +433,7 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
         let lastPersistentID = snapshot.persistentIDs.flatMap { $0.indices.contains(lastIndex) ? $0[lastIndex] : nil }
         lastShell = sessions.first { $0.persistentID == lastPersistentID }?.id ??
             sessions[sessions.indices.contains(lastIndex) ? lastIndex : 0].id
-        if let panel = snapshot.panel, let tab = ["keys": WorkspaceTab.keys, "activity": .activity, "settings": .settings, "automations": .automations, "themes": .themes, "extensions": .extensions][panel] {
+        if let panel = snapshot.panel, let tab = ["keys": WorkspaceTab.keys, "activity": .activity, "settings": .settings, "themes": .themes, "extensions": .extensions][panel] {
             select(tab)
         } else if let lastShell { select(.shell(lastShell)) }
     }
@@ -611,7 +609,7 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
     }
 
     func notifyClaudeCompletion(_ event: ClaudeCompletion, using notch: ClaudeCompletionNotch,
-                                notifications: AutomationNotifications) -> Bool {
+                                notifications: AlertNotifications) -> Bool {
         let id = event.pane
         guard let session = sessions.first(where: { $0.persistentID == id }) else { return false }
         guard !event.quiet else { return true }
@@ -696,12 +694,6 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
         return (id.flatMap { id in sessions.first { $0.id == id } }
             ?? board.slots.lazy.compactMap { slot in self.sessions.first { $0.shortcutSlot == slot } }.first
             ?? sessions.first)?.persistentID
-    }
-
-    func openAutomation(_ id: UUID) {
-        workspace.openAutomation.send(id)
-        select(.automations)
-        show()
     }
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { [navigationItem] }
@@ -1164,7 +1156,6 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
         case .settings: view = settings
         case .keys: view = keys
         case .activity: view = activity
-        case .automations: view = automations
         case .themes: view = themes
         case .extensions: view = extensions
         case .shell(let id):
@@ -1280,7 +1271,7 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
         // A nil board ID denotes a utility tab; each grid has its own stop.
         // Same order as the bar: group tabs, then the utility tabs on the right.
         let tabs: [(WorkspaceTab, Int?)] = workspace.activityBoards.boards.map { (.activity, $0.id) }
-            + [(.keys, nil), (.automations, nil), (.themes, nil), (.extensions, nil), (.settings, nil)]
+            + [(.keys, nil), (.themes, nil), (.extensions, nil), (.settings, nil)]
         let i = tabs.firstIndex { $0.0 == workspace.selected && ($0.1 == nil || $0.1 == workspace.activityBoards.selected) } ?? 0
         let next = tabs[(i + step + tabs.count) % tabs.count]
         if let id = next.1 { workspace.activityTerminal = nil; workspace.activityBoards.select(id) }
@@ -1388,7 +1379,7 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
     private var restored = false
     private var isTerminating = false
     private let completions = ClaudeCompletionNotch()
-    private let confirmations = AutomationNotifications()
+    private let notifications = AlertNotifications()
     private let notchTerminal = NotchTerminal()
     private var notchWindow: WorkspaceWindowController? {
         windows.first { $0.isOpen && $0.nsWindow === NSApp.mainWindow } ?? windows.last { $0.isOpen }
@@ -1461,62 +1452,11 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
             self?.windows.first { $0.isOpen && $0.workspaceID == payload.sourceWindow }?.detachItems(payload, at: point)
         }
         ThemeStore.shared.followAppearance()
-        confirmations.openAutomation = { [weak self] id in
-            guard let self else { return }
-            self.ensureWorkspace().openAutomation(id)
-        }
-        confirmations.openTerminal = { [weak self] id in
+        notifications.openTerminal = { [weak self] id in
             self?.openTerminal(id)
         }
-        confirmations.presentQuestion = { [weak self] question in
-            guard let self else { return }
-            self.completions.showQuestion(id: question.id, automation: question.name, question: question.question,
-                options: question.options,
-                open: { [weak self] in self?.confirmations.open(jobLabel: question.jobLabel) },
-                answer: { [weak self] index in
-                    self?.confirmations.respond(jobLabel: question.jobLabel, nonce: question.nonce, index: index)
-                })
-        }
-        BrowserMonitorHost.shared.onAlert = { [weak self] monitor, message in
-            guard let self else { return }
-            let id = monitor.id
-            switch AlertDestination.current {
-            case .notch:
-                // One card per monitor: its latest change replaces the earlier one.
-                let card = "monitor." + id.uuidString
-                self.completions.retract(id: card)
-                self.completions.showQuestion(id: card, automation: monitor.title, question: message, options: ["Open", "Stop"],
-                    open: { [weak self] in self?.confirmations.openAutomation?(id) },
-                    answer: { [weak self, weak monitor] index in
-                        if index == 0 { self?.confirmations.openAutomation?(id) }
-                        else if let monitor { BrowserMonitorHost.shared.stop(monitor) }
-                    })
-            case .notificationCenter:
-                self.confirmations.postMonitor(id: id, title: monitor.title, message: message)
-            }
-        }
-        BrowserMonitorHost.shared.onQuiet = { [weak self] monitor in
-            self?.completions.retract(id: "monitor." + monitor.id.uuidString)
-            self?.confirmations.withdrawMonitor(id: monitor.id)
-        }
-        confirmations.retractQuestion = { [weak self] id in self?.completions.retract(id: id) }
-        // A separate profile must not answer or display the real automations.
-        if PersistentTerminal.profile == nil {
-            // Automation replays read this to open this copy of the app by path.
-            let support = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/bananaShell")
-            try? FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
-            try? Data((Bundle.main.bundlePath + "\n").utf8).write(to: support.appendingPathComponent("app-path"), options: .atomic)
-            confirmations.start()
-            JobScheduler().adoptBrowserLaunchers()
-            BrowserRunHost.shared.poll()
-            Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in
-                MainActor.assumeIsolated { BrowserRunHost.shared.poll() }
-            }
-        }
-        NotificationCenter.default.addObserver(forName: .bananaOpenAutomation, object: nil, queue: .main) { [weak self] note in
-            guard let id = note.object as? UUID else { return }
-            MainActor.assumeIsolated { self?.confirmations.openAutomation?(id) }
-        }
+        // A separate profile must not take over the real app's notifications.
+        if PersistentTerminal.profile == nil { notifications.start() }
         notchTerminal.groups = { [weak self] in self?.notchWindow?.notchGroups ?? [] }
         notchTerminal.preferredTerminal = { [weak self] in self?.notchWindow?.lastTerminal }
         notchTerminal.server = { [weak self] in self?.terminalServer }
@@ -1531,14 +1471,13 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
                     for controller in self.windows where controller.isOpen { controller.saveWindow() }
                 }
                 self?.requestTerminalStatus()
-                if PersistentTerminal.profile == nil { self?.confirmations.poll() }
                 if let self, let directory = self.terminalServer?.directory {
                     let panes = self.terminalStatuses.mapValues(\.pane.pid)
                     for event in ClaudeCompletion.drain(directory.appendingPathComponent("completions"), resolve: { source, session in
                         source == .grok ? GrokCompletions.pane(session: session, panes: panes) : nil
                     }) {
                         for controller in self.windows where controller.isOpen {
-                            guard controller.notifyClaudeCompletion(event, using: self.completions, notifications: self.confirmations) else { continue }
+                            guard controller.notifyClaudeCompletion(event, using: self.completions, notifications: self.notifications) else { continue }
                             // A response finished in the terminal being watched needs no badge.
                             if !(NSApp.isActive && controller.visibleTerminal == event.pane) {
                                 var count = self.unseenCompletions[event.pane] ?? UnseenCount()
@@ -1556,15 +1495,13 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
             }
         }
         notificationTimer?.tolerance = 0.2
-        if !CommandLine.arguments.contains("--automation-notification") {
-            restoreWindows()
-            AppUpdates.shared.start()
-            #if DEBUG
-            if CommandLine.arguments.contains("--show-notch-terminal") {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.notchTerminal.toggle() }
-            }
-            #endif
+        restoreWindows()
+        AppUpdates.shared.start()
+        #if DEBUG
+        if CommandLine.arguments.contains("--show-notch-terminal") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.notchTerminal.toggle() }
         }
+        #endif
     }
 
     private func makeWindow() -> WorkspaceWindowController {
@@ -1808,12 +1745,6 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
 }
 
 // After every top-level global above is initialized (fonts, colors).
-MainActor.assumeIsolated {
-    if CommandLine.arguments.contains("--browser-run") {
-        BrowserRunner.startIfRequested()
-        return
-    }
-}
 #if DEBUG
 MainActor.assumeIsolated { DebugSnapshots.renderIfRequested() }
 #endif

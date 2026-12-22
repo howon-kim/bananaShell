@@ -56,7 +56,7 @@ enum DebugSnapshots {
             }
             exit(0)
         }
-        let modes = ["--render-marketplace", "--render-tabbar", "--render-settings", "--render-prompt-options", "--render-automations", "--render-monitor", "--render-extensions", "--render-terminal", "--render-terminalbar", "--render-maximized", "--render-layout", "--render-group-editor", "--render-calibration", "--render-api-key"]
+        let modes = ["--render-marketplace", "--render-tabbar", "--render-settings", "--render-prompt-options", "--render-extensions", "--render-terminal", "--render-terminalbar", "--render-maximized", "--render-layout", "--render-group-editor", "--render-calibration", "--render-api-key"]
         guard let flag = args.firstIndex(where: modes.contains), args.indices.contains(flag + 1) else { return }
         let mode = args[flag]
         let tabBar = mode == "--render-tabbar"
@@ -83,7 +83,7 @@ enum DebugSnapshots {
             state.activityBoards.receive([2], in: 2, asPage: false)
             state.unseenAlerts = [1: 1, 2: 2, 3: 120]
             state.activityBoards.select(3)
-            state.selected = ["keys": .keys, "automations": .automations, "themes": .themes, "settings": .settings][selection ?? ""] ?? .activity
+            state.selected = ["keys": .keys, "themes": .themes, "settings": .settings][selection ?? ""] ?? .activity
             host = NSHostingView(rootView: ThemedRoot(content: FavoriteTabs(state: state, select: { _ in })
                 .frame(maxWidth: .infinity, maxHeight: .infinity).background(Color(nsColor: shellSurface))))
         } else if mode == "--render-terminalbar" {
@@ -177,33 +177,6 @@ enum DebugSnapshots {
             host = NSHostingView(rootView: ThemedRoot(content: view.background(Color(nsColor: shellSurface))))
         } else if mode == "--render-settings" {
             host = NSHostingView(rootView: ThemedRoot(content: PromptSettings(initialSection: selection, didChange: {})
-                .background(Color(nsColor: shellSurface))))
-        } else if mode == "--render-monitor" {
-            // The last argument is the address of the page to open. Clicks two components
-            // near its top left; `-monitorStart YES` also starts watching them.
-            let monitor = BrowserMonitorHost.shared.add()
-            monitor.address = selection ?? ""
-            monitor.go()
-            RunLoop.main.run(until: Date().addingTimeInterval(2))
-            monitor.selecting = true
-            for y in [20.0, 70] {
-                for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-                    guard let event = NSEvent.mouseEvent(with: type, location: monitor.webView.convert(NSPoint(x: 30, y: y), to: nil),
-                        modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: 0, context: nil,
-                        eventNumber: 0, clickCount: 1, pressure: 1) else { continue }
-                    if type == .leftMouseDown { monitor.webView.mouseDown(with: event) } else { monitor.webView.mouseUp(with: event) }
-                }
-                RunLoop.main.run(until: Date().addingTimeInterval(0.5))
-            }
-            if UserDefaults.standard.bool(forKey: "monitorStart") {
-                monitor.interval = 1...2
-                monitor.start()
-                RunLoop.main.run(until: Date().addingTimeInterval(9))
-            }
-            host = NSHostingView(rootView: ThemedRoot(content: AutomationPanel(openRequest: .init(monitor.id))
-                .background(Color(nsColor: shellSurface))))
-        } else if mode == "--render-automations" {
-            host = NSHostingView(rootView: ThemedRoot(content: AutomationPanel()
                 .background(Color(nsColor: shellSurface))))
         } else if mode == "--render-terminal" {
             // Feeds a captured `tmux capture-pane -e` file (the last argument) into a

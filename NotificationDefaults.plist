@@ -8,11 +8,6 @@
     <string>bananaShell</string>
     <key>CFBundleName</key>
     <string>bananaShell</string>
-    <key>NSAppTransportSecurity</key>
-    <dict>
-        <key>NSAllowsArbitraryLoads</key>
-        <true/>
-    </dict>
     <key>NSAppleEventsUsageDescription</key>
     <string>bananaShell allows commands you run in its terminals to control other apps.</string>
     <key>NSCameraUsageDescription</key>

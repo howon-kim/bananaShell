@@ -6,8 +6,7 @@ import SwiftTerm
 struct TerminalCompositionChecks {
     @MainActor static func main() throws {
         NSApplication.shared.setActivationPolicy(.prohibited)
-        for terminal in [ComposingTerminalView(frame: NSRect(x: 0, y: 0, width: 480, height: 160)),
-                         ComposingProcessTerminalView(frame: NSRect(x: 0, y: 0, width: 480, height: 160))] as [TerminalView] {
+        for terminal in [ComposingProcessTerminalView(frame: NSRect(x: 0, y: 0, width: 480, height: 160))] as [TerminalView] {
             terminal.font = .monospacedSystemFont(ofSize: 14, weight: .regular)
             terminal.lineSpacing = 1.15
             terminal.nativeBackgroundColor = .black

@@ -32,7 +32,7 @@ struct PersistentTerminal: Sendable {
 
     /// `BANANASHELL_PROFILE=<name>` runs an isolated instance, e.g. for
     /// screenshots or testing: its own tmux server, session folder (prompt
-    /// state, completions) and PromptSupport link, with automations disabled.
+    /// state, completions) and PromptSupport link. It leaves Notification Center to the main one.
     /// Launch it from a build with a different bundle ID to separate settings.
     static let profile: String? = ProcessInfo.processInfo.environment["BANANASHELL_PROFILE"].flatMap {
         $0.range(of: "^[A-Za-z0-9-]{1,32}$", options: .regularExpression) != nil ? $0 : nil

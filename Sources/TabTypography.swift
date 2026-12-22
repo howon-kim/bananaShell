@@ -36,7 +36,7 @@ extension View {
     func tabTypography(_ style: TabTypography.Style) -> some View { font(style.font).kerning(style.kerning) }
 }
 
-/// A page's title and subtitle, shared by Settings, Keys, Automations, Themes and Extensions.
+/// A page's title and subtitle, shared by Settings, Keys, Themes and Extensions.
 struct PageTitle: View {
     let title: String
     let subtitle: String

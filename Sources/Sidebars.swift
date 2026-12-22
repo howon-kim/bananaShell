@@ -243,7 +243,6 @@ final class WorkspaceState: ObservableObject {
     let id = UUID()
     @Published var titleDirectory = ""
     @Published var tabColor = shellSurface
-    let openAutomation = CurrentValueSubject<UUID?, Never>(nil)
     let focusActivityTerminal = PassthroughSubject<Int, Never>()
     @Published var activityBoards = ActivityBoards() {
         didSet {
@@ -382,7 +381,7 @@ final class WorkspaceState: ObservableObject {
 }
 
 enum WorkspaceTab: Hashable {
-    case keys, activity, automations, themes, extensions, settings, shell(Int)
+    case keys, activity, themes, extensions, settings, shell(Int)
 
     var showsTerminals: Bool {
         switch self {
@@ -648,7 +647,7 @@ struct FavoriteTabs: View {
     var createTerminal: () -> Void = {}
     private func tabBadge(_ icon: String, title: String?, selected: Bool) -> some View {
         HStack(spacing: 5) {
-            if icon == AutomationToolbarIcon.symbol { AutomationToolbarIcon() } else { Image(systemName: icon) }
+            Image(systemName: icon)
             if let title { Text(verbatim: title).tabTypography(.title(selected: selected)).lineLimit(1) }
         }
         .font(TabTypography.Style.title(selected: false).font)
@@ -674,7 +673,6 @@ struct FavoriteTabs: View {
     @State private var pendingClosure: ActivityBoard?
     @State private var pointerGroupID: Int?
     @State private var groupDockContentWidth: CGFloat = 0
-    @ObservedObject private var automationActivity = AutomationActivity.shared
 
     private func showBoard(_ id: Int) {
         state.activityTerminal = nil
@@ -876,8 +874,6 @@ struct FavoriteTabs: View {
 
             HStack(spacing: 2) {
                 favorite(.keys, "key", "Keys")
-                favorite(.automations, AutomationToolbarIcon.symbol, automationActivity.running == 0 ? "Automations"
-                         : "Automations · \(automationActivity.running) running")
                 favorite(.themes, "paintpalette", "Theme Marketplace")
                 favorite(.extensions, "puzzlepiece.extension", "Extension Marketplace")
                 favorite(.settings, "gearshape", "Settings")
@@ -887,34 +883,6 @@ struct FavoriteTabs: View {
         }
     }
 
-}
-
-/// The Automations icon turns, like its arrow, while an automation runs.
-/// With Reduce Motion on it stays still and shows a dot instead.
-private struct AutomationToolbarIcon: View {
-    static let symbol = "clock.arrow.circlepath"
-    @ObservedObject private var activity = AutomationActivity.shared
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        let running = activity.running > 0
-        let spinning = running && !reduceMotion
-        // A repeating SwiftUI animation can keep going after its state flips back, so
-        // the angle comes from the clock and the timeline pauses when the jobs finish.
-        TimelineView(.animation(minimumInterval: nil, paused: !spinning)) { context in
-            let angle = spinning ? -context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.6) / 1.6 * 360 : 0
-            Image(systemName: Self.symbol)
-                // The arrow points counterclockwise; turn the way it points.
-                .rotationEffect(.degrees(angle))
-        }
-        .foregroundStyle(running ? sessionAccent : .primary)
-        .overlay(alignment: .topTrailing) {
-            if running && reduceMotion {
-                Circle().fill(sessionAccent).frame(width: 5, height: 5).offset(x: 3, y: -2)
-            }
-        }
-        .onAppear { activity.start() }
-    }
 }
 
 // A group moves intact to an existing window, or detaches when dropped outside.
@@ -2196,16 +2164,9 @@ private struct ActivityTileCard<Title: View, MenuContent: View, TerminalContent:
             : focused ? sessionAccent.opacity(0.86)
             : ink.opacity(isHovered ? 0.18 : 0.10)
         return VStack(spacing: 0) {
-            HStack(spacing: 6) {
+            HStack(spacing: 8) {
                 titleView()
-                ZStack(alignment: .trailing) {
-                    if showsShortcut, let shortcut {
-                        Text(verbatim: shortcut)
-                            .tabTypography(.shortcut)
-                            .foregroundStyle(focused ? sessionAccent : ink.opacity(0.48))
-                            .fixedSize()
-                            .opacity(showsActions ? 0 : 1)
-                    }
+                if showsActions {
                     HStack(spacing: 2) {
                         Button(action: expandAction) {
                             TabActionIcon(symbol: "arrow.up.left.and.arrow.down.right", width: 20, height: 22, font: .caption)
@@ -2222,11 +2183,16 @@ private struct ActivityTileCard<Title: View, MenuContent: View, TerminalContent:
                         .help("Close terminal")
                         .accessibilityLabel("Close " + tabName)
                     }
-                    .opacity(showsActions ? 1 : 0)
-                    .allowsHitTesting(showsActions)
+                    .transition(.opacity.combined(with: .move(edge: .trailing)))
+                } else if showsShortcut, let shortcut {
+                    Text(verbatim: shortcut)
+                        .tabTypography(.shortcut)
+                        .foregroundStyle(focused ? sessionAccent : ink.opacity(0.48))
+                        .fixedSize()
+                        .transition(.opacity)
                 }
-                .animation(TabMotion.hover, value: showsActions)
             }
+            .animation(TabMotion.hover, value: showsActions)
             .padding(.horizontal, 10)
             .frame(height: ActivityTileLayout.header)
             .background {

@@ -55,24 +55,6 @@ private final class TerminalComposition {
     }
 }
 
-class ComposingTerminalView: TerminalView {
-    private let composition = TerminalComposition()
-    override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
-        super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
-        composition.refresh(in: self, selectedRange: selectedRange)
-    }
-
-    override func unmarkText() {
-        composition.stop()
-        super.unmarkText()
-    }
-
-    override func insertText(_ string: Any, replacementRange: NSRange) {
-        composition.stop()
-        super.insertText(string, replacementRange: replacementRange)
-    }
-}
-
 /// A window whose selected terminals all receive what is typed in one of them.
 @MainActor protocol TerminalSelectionWindow: NSWindow {
     /// The other selected terminals, when `terminal` is selected too.
