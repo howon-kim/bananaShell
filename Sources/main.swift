@@ -1456,7 +1456,10 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
             self?.openTerminal(id)
         }
         // A separate profile must not take over the real app's notifications.
-        if PersistentTerminal.profile == nil { notifications.start() }
+        if PersistentTerminal.profile == nil {
+            notifications.start()
+            DispatchQueue.global(qos: .utility).async { RetiredAutomations().remove() }
+        }
         notchTerminal.groups = { [weak self] in self?.notchWindow?.notchGroups ?? [] }
         notchTerminal.preferredTerminal = { [weak self] in self?.notchWindow?.lastTerminal }
         notchTerminal.server = { [weak self] in self?.terminalServer }

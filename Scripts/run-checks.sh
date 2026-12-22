@@ -21,6 +21,7 @@ swiftterm_products=${SWIFTTERM_PRODUCTS:-build/DerivedData/Build/Products/Debug}
 checks=(
   "ActivityGridChecks|Sources/ActivityBoards.swift|"
   "ClaudeCompletionChecks|Sources/ClaudeCompletion.swift Sources/BananaTypography.swift|"
+  "RetiredAutomationsChecks|Sources/RetiredAutomations.swift|"
   "ClaudeLimitsChecks|Sources/ClaudeLimits.swift|"
   "PersistentPaneChecks|Sources/PersistentTerminal.swift|"
   "TerminalStatusPollerChecks|Sources/PersistentTerminal.swift|"
