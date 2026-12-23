@@ -15,18 +15,33 @@ enum ClaudeLimits {
         }.joined(separator: " · ")
     }
 
+    /// How much of one limit is left. `percent` is nil when only its reset time is known.
+    struct Remaining: Equatable {
+        /// Short name of the window: "5h" or "7d".
+        let period: String
+        let label: String
+        let percent: Double?
+    }
+
+    static func remaining(_ rows: [String]) -> [Remaining] {
+        rows.compactMap { row in
+            guard let separator = row.range(of: ": ") else { return nil }
+            let name = String(row[..<separator.lowerBound])
+            let period = name == "5-hour" ? "5h" : name == "Weekly" ? "7d" : name
+            let parts = row[separator.upperBound...].components(separatedBy: " · ")
+            guard let left = parts.first(where: { $0.hasSuffix("% left") }) else {
+                return Remaining(period: period, label: "—", percent: nil)
+            }
+            let label = String(left.dropLast(" left".count))
+            // Some regions write the decimals after a comma.
+            return Remaining(period: period, label: label, percent: Double(label.dropLast().replacingOccurrences(of: ",", with: ".")))
+        }
+    }
+
     /// Compact single-line usage for tight terminal pane headers ("5h 89% · 7d 69%");
     /// full reset times stay in tooltips via `summary(_:)`.
     static func compactSummary(_ rows: [String]) -> String {
-        rows.compactMap { row in
-            guard let separator = row.range(of: ": ") else { return nil }
-            let label = String(row[..<separator.lowerBound])
-            let period = label == "5-hour" ? "5h" : label == "Weekly" ? "7d" : label
-            let detail = row[separator.upperBound...]
-            let parts = detail.components(separatedBy: " · ")
-            let remaining = parts.first { $0.hasSuffix("% left") }.map { String($0.dropLast(" left".count)) }
-            return period + " " + (remaining ?? "—")
-        }.joined(separator: " · ")
+        remaining(rows).map { $0.period + " " + $0.label }.joined(separator: " · ")
     }
 
     /// A snapshot file's usage windows by name.

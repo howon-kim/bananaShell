@@ -88,10 +88,16 @@ struct PersistentTerminal: Sendable {
     set -s escape-time 10
     # AI applications may redraw or jump to their prompt on new output. Keep
     # wheel-up in our scrollback until the user scrolls down to the live screen.
+    # A full-screen program that takes the mouse scrolls itself and leaves no
+    # scrollback to hold, so the wheel always goes to it, ending any copy mode it is in.
     # Full-screen programs without mouse support (less, man, git log) scroll
     # their own page with arrow keys rather than tmux's scrollback.
-    bind -n WheelUpPane if -F -t= '#{@banana-hold-scroll}' { copy-mode -e -t=; send-keys -M } { if -F -t= '#{||:#{pane_in_mode},#{mouse_any_flag}}' { send-keys -M } { if -F -t= '#{alternate_on}' { send-keys -t= -N 3 Up } { copy-mode -e -t= } } }
+    bind -n WheelUpPane if -F -t= '#{&&:#{alternate_on},#{mouse_any_flag}}' { send-keys -M } { if -F -t= '#{@banana-hold-scroll}' { copy-mode -e -t=; send-keys -M } { if -F -t= '#{||:#{pane_in_mode},#{mouse_any_flag}}' { send-keys -M } { if -F -t= '#{alternate_on}' { send-keys -t= -N 3 Up } { copy-mode -e -t= } } } }
     bind -n WheelDownPane if -F -t= '#{&&:#{alternate_on},#{!:#{||:#{pane_in_mode},#{mouse_any_flag}}}}' { send-keys -t= -N 3 Down } { send-keys -M }
+    bind -T copy-mode WheelUpPane if -F -t= '#{&&:#{alternate_on},#{mouse_any_flag}}' { send-keys -t= -X cancel; send-keys -M } { select-pane -t=; send-keys -X -N 5 scroll-up }
+    bind -T copy-mode WheelDownPane if -F -t= '#{&&:#{alternate_on},#{mouse_any_flag}}' { send-keys -t= -X cancel; send-keys -M } { select-pane -t=; send-keys -X -N 5 scroll-down }
+    bind -T copy-mode-vi WheelUpPane if -F -t= '#{&&:#{alternate_on},#{mouse_any_flag}}' { send-keys -t= -X cancel; send-keys -M } { select-pane -t=; send-keys -X -N 5 scroll-up }
+    bind -T copy-mode-vi WheelDownPane if -F -t= '#{&&:#{alternate_on},#{mouse_any_flag}}' { send-keys -t= -X cancel; send-keys -M } { select-pane -t=; send-keys -X -N 5 scroll-down }
     bind -T copy-mode Escape send-keys -X cancel
     bind -T copy-mode-vi Escape send-keys -X cancel
     # tmux owns mouse selection. Its defaults copy and then cancel copy mode

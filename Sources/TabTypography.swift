@@ -22,6 +22,8 @@ enum TabTypography {
         static let position = Style(role: .micro, size: 10)
         /// CPU and memory under a group name.
         static let groupResources = Style(role: .micro, size: 8.5)
+        /// The two lines of usage bars beside a terminal's title.
+        static let meter = Style(role: .micro, size: 9.5)
         /// Usage and status beside a terminal's title.
         static let detail = Style(role: .caption, size: 11)
     }

@@ -118,7 +118,8 @@ enum DebugSnapshots {
             // The title bar of a maximized terminal running a busy build.
             let state = WorkspaceState()
             state.tabs = [TabActivity(id: 1, shortcutSlot: 0, programIcon: "claude", name: "✳ Fix the release script",
-                                      status: "claude running", directory: "~/Github/bananaShell", busy: true, limits: [],
+                                      status: "claude running", directory: "~/Github/bananaShell", busy: true,
+                                      limits: ["5-hour: 79% left · resets in 2h", "Weekly: 8% left · resets in 3d"],
                                       resources: ProcessResources(cpuPercent: 142, memoryBytes: 1_288_490_189, processCount: 6))]
             state.activityBoards.reconcile(with: [0])
             state.selected = .shell(1)
@@ -131,7 +132,9 @@ enum DebugSnapshots {
             let state = WorkspaceState()
             let names = ["✳ Refactor the layout model and terminal drag and drop handling", "npm run dev", "htop", "git log", "tail -f build.log", "~/Github/bananaShell"]
             state.tabs = names.indices.map { TabActivity(id: $0 + 1, shortcutSlot: $0, programIcon: $0 == 0 ? "claude" : nil, name: names[$0],
-                                                         status: "", directory: "~/Github/bananaShell", busy: false, limits: []) }
+                                                         status: "", directory: "~/Github/bananaShell", busy: $0 == 0,
+                                                         limits: $0 == 0 ? ["5-hour: 79% left · resets in 2h", "Weekly: 39% left · resets in 3d"] : [],
+                                                         resources: $0 == 0 ? ProcessResources(cpuPercent: 0, memoryBytes: 187_700_000, processCount: 3) : nil) }
             let grid = ActivityGrid(.columns, [1, 5], weights: [0.62, 0.38])
             state.activityBoards = ActivityBoards(board: ActivityBoard(id: 1, grid: grid, slots: Array(names.indices)))
             if selection == "closed" {

@@ -192,6 +192,32 @@ struct PersistentTerminalChecks {
         client.send(source: client, data: [27])
         try wait("Escape did not resume live output") { try !inCopyMode() }
         try server.setScrollHold(false, for: first)
+
+        // A full-screen AI program with mouse support scrolls itself: it has no history to hold.
+        let fullScreen = UUID()
+        try Data("""
+        import os, tty
+        tty.setraw(0)
+        os.write(1, b"\\x1b[?1049h\\x1b[?1000h\\x1b[?1006hSCROLLS-ITSELF")
+        while True:
+            data = os.read(0, 4096)
+            with open("wheel.txt", "ab") as log: log.write(data)
+        """.utf8).write(to: working.appendingPathComponent("wheel.py"))
+        try server.create(id: fullScreen, slot: 9, shell: "/bin/zsh", workingDirectory: working.path, columns: 90, rows: 28, environment: env)
+        let fullScreenClient = attach(fullScreen, through: server)
+        try send(fullScreen, "/usr/bin/python3 ./wheel.py")
+        try wait("Full-screen program did not start") { visible(fullScreenClient).contains("SCROLLS-ITSELF") }
+        try server.setScrollHold(true, for: fullScreen)
+        let wheelUp = Array("\u{1b}[<64;2;2M".utf8)
+        func wheels() -> Int { (read("wheel.txt") ?? "").components(separatedBy: "[<64;").count - 1 }
+        fullScreenClient.send(source: fullScreenClient, data: wheelUp[...])
+        try wait("The wheel did not reach the full-screen program") { wheels() == 1 }
+        try check(!server.inCopyMode(fullScreen), "The wheel opened an empty scrollback")
+        try server.run(["copy-mode", "-t", PersistentTerminal.name(fullScreen)])
+        fullScreenClient.send(source: fullScreenClient, data: wheelUp[...])
+        try wait("The wheel stayed stuck in an empty scrollback") { wheels() == 2 && !server.inCopyMode(fullScreen) }
+        fullScreenClient.terminate()
+        try server.kill(fullScreen)
         let initialTick = Int(read("tick")!)!
 
         // These are the same SIGTERM client detach operations used by app/window close.

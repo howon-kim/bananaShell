@@ -73,9 +73,24 @@ struct TerminalSelectionChecks {
         board.clearContents()
         board.setString("pasted", forType: .string)
         terminals[0].paste(window)
+
+        // tmux reports a copy of nothing after a slightly moved click; an image must survive it.
+        let image = NSImage(size: NSSize(width: 4, height: 4), flipped: false) { NSColor.red.setFill(); $0.fill(); return true }
+        board.clearContents()
+        board.setData(image.tiffRepresentation!, forType: .tiff)
+        let canPasteImage = ComposingProcessTerminalView.canPaste(from: board)
+        terminals[2].feed(text: "\u{1b}]52;;\u{7}")
+        wait(0.3)
+        let imageKept = board.data(forType: .tiff) != nil
+        terminals[2].feed(text: "\u{1b}]52;;Y29waWVk\u{7}")
+        wait(0.3)
+        let copied = board.string(forType: .string)
         board.clearContents()
         if !saved.isEmpty { board.writeObjects(saved) }
         wait(0.3); check("pasted", "Pasting")
+        precondition(canPasteImage, "An image alone can be pasted")
+        precondition(imageKept, "Copying nothing must not erase the clipboard")
+        precondition(copied == "copied", "Copying text from a program still works: \(copied ?? "nil")")
 
         // A reply to a program's query belongs to that terminal only.
         terminals[0].feed(text: "\u{1b}[6n")

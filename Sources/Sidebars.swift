@@ -343,6 +343,9 @@ final class WorkspaceState: ObservableObject {
     /// Alerts the user has not looked at yet, by terminal. The Dock badge leaves out
     /// replies that came while background work was still running.
     @Published var unseenAlerts: [Int: Int] = [:]
+    func hasUnseenAlerts(_ id: Int) -> Bool { (unseenAlerts[id] ?? 0) > 0 }
+    /// What VoiceOver says for a terminal's red outline; empty without alerts.
+    func alertLabel(for id: Int) -> String { hasUnseenAlerts(id) ? AlertCountBadge.label(unseenAlerts[id] ?? 0) : "" }
     func unseenAlerts(in board: ActivityBoard) -> Int { unseenAlerts(in: board.slots) }
     func unseenAlerts(in slots: some Sequence<Int>) -> Int {
         slots.reduce(0) { $0 + (tab(slot: $1).flatMap { unseenAlerts[$0.id] } ?? 0) }
@@ -698,8 +701,10 @@ private let appSymbol: NSImage? = Bundle.main.image(forResource: "TitleSymbol")
     }
 }
 
-/// New alerts the user has not looked at, on a group, a page or the terminal they came from.
+/// New alerts the user has not looked at, on a group or a page. The terminal they
+/// came from gets a red outline instead of a count.
 struct AlertCountBadge: View {
+    static let outline = Color.red.opacity(0.85)
     let count: Int
 
     static func label(_ count: Int) -> String { count == 1 ? "1 new alert" : "\(count) new alerts" }
@@ -774,27 +779,35 @@ struct FavoriteTabs: View {
         let pages = board.paginatedSlots
         return HStack(spacing: 1) {
             ForEach(0..<board.pageCount, id: \.self) { page in
-                let current = page == board.page
-                let alerts = pages.indices.contains(page) ? state.unseenAlerts(in: pages[page]) : 0
-                Button {
-                    showBoard(board.id)
-                    state.activityBoards.setPage(page)
-                } label: {
-                    TabActionBox(selected: current && inSelectedGroup, width: 19) {
-                        Text(verbatim: String(page + 1)).tabTypography(.badge).monospacedDigit()
-                            .foregroundStyle(current && inSelectedGroup ? Color.white : current ? .primary : .secondary)
-                    }
-                    .overlay(alignment: .topTrailing) {
-                        if alerts > 0 { Circle().fill(Color.red).frame(width: 5, height: 5).padding(2) }
-                    }
-                }
-                .buttonStyle(.plain)
-                .help("Page \(page + 1) of \(board.pageCount)" + (alerts > 0 ? " · " + AlertCountBadge.label(alerts) : ""))
-                .accessibilityLabel("Page \(page + 1) of \(board.pageCount)")
-                .accessibilityValue(alerts > 0 ? AlertCountBadge.label(alerts) : "")
-                .accessibilityAddTraits(current ? .isSelected : [])
+                pageNumber(page, board: board, alerts: pages.indices.contains(page) ? state.unseenAlerts(in: pages[page]) : 0,
+                           inSelectedGroup: inSelectedGroup)
             }
         }.padding(.trailing, 1)
+    }
+
+    private func pageNumber(_ page: Int, board: ActivityBoard, alerts: Int, inSelectedGroup: Bool) -> some View {
+        let current = page == board.page
+        let marked = current && inSelectedGroup
+        let ink: Color = marked ? .white : current ? .primary : .secondary
+        let label: String = "Page \(page + 1) of \(board.pageCount)"
+        let alertsLabel: String = alerts > 0 ? AlertCountBadge.label(alerts) : ""
+        let help: String = alerts > 0 ? label + " · " + alertsLabel : label
+        return Button {
+            showBoard(board.id)
+            state.activityBoards.setPage(page)
+        } label: {
+            TabActionBox(selected: marked, width: 19) {
+                Text(verbatim: String(page + 1)).tabTypography(.badge).monospacedDigit().foregroundStyle(ink)
+            }
+            .overlay(alignment: .topTrailing) {
+                if alerts > 0 { Circle().fill(Color.red).frame(width: 5, height: 5).padding(2) }
+            }
+        }
+        .buttonStyle(.plain)
+        .help(help)
+        .accessibilityLabel(label)
+        .accessibilityValue(alertsLabel)
+        .accessibilityAddTraits(current ? .isSelected : [])
     }
 
     private func closeBoard(_ id: Int) {
@@ -825,111 +838,131 @@ struct FavoriteTabs: View {
         .padding(.bottom, resources == nil ? 0 : 2)
     }
 
+    // The tab is in parts: older Swift compilers can't type-check it as one expression.
+    private func groupTab(_ board: ActivityBoard) -> some View {
+        let selected = (state.selected.showsTerminals || state.showsGroupPage) && state.activityBoards.selected == board.id
+        let hovered = pointerGroupID == board.id
+        let showsPages = !board.isAllSingle && board.pageCount > 1
+        return HStack(spacing: 0) {
+            groupTitle(board, selected: selected)
+            if showsPages {
+                pageNumbers(board, inSelectedGroup: selected)
+                    .padding(.leading, 2)
+            }
+            // Inside the selected tab, left of its close button, while the
+            // pointer is on it or still somewhere in the row.
+            // Not on an app page, whose close button would move from under the pointer.
+            if selected && board.appPage == nil && (state.hoveredGroupTab == board.id || state.heldGroupControls.contains(board.id)) {
+                GroupTerminalControls(create: createTerminal)
+                    .onAppear { state.heldGroupControls.insert(board.id) }
+                    .transition(.opacity)
+            }
+            groupCloseButton(board, revealed: selected || hovered)
+        }
+        .tabFace(selected: selected)
+        .onHover { inside in
+            if inside { pointerGroupID = board.id }
+            else if pointerGroupID == board.id { pointerGroupID = nil }
+            state.groupTabHover(board.id, inside: inside)
+        }
+        .modifier(TabDragSource(lifted: drag.groupPayload == WorkspaceGroupDragPayload(sourceWindow: state.id, sourceGroup: board.id)))
+        .overlay(Capsule().strokeBorder(
+            drag.target == .group(state.id, board.id) ? sessionAccent : .clear, lineWidth: 2)
+            .allowsHitTesting(false))
+        .background(drag.target == .group(state.id, board.id) ? sessionAccent.opacity(0.14) : .clear,
+                    in: Capsule())
+        .contextMenu { groupMenu(board) }
+        .modifier(ReorderableTab(item: .group(state.id, board.id)) { source in
+            guard case let .group(_, dragged) = source else { return false }
+            return state.activityBoards.reorderGroup(dragged, to: board.id)
+        })
+        .transition(TabMotion.insertion).id(board.id)
+    }
+
+    private func groupTitle(_ board: ActivityBoard, selected: Bool) -> some View {
+        // A group showing an app page has no number.
+        let index = state.activityBoards.numbered.firstIndex { $0.id == board.id }
+        let alerts = state.unseenAlerts(in: board)
+        let resources = ProcessResources.total(board.slots.compactMap { state.tab(slot: $0)?.groupResources })
+        var help: String = board.title
+        if let index { help += GridTabKind.group.hint(at: index) }
+        if alerts > 0 { help += " · " + AlertCountBadge.label(alerts) }
+        if let resources { help += "\n" + resources.detail }
+        return groupLabel(board, index: index, alerts: alerts, resources: resources, selected: selected)
+            .padding(.leading, 10)
+            .padding(.trailing, 2)
+            .frame(maxWidth: 210).frame(height: WorkspaceTabMetrics.height)
+            .fixedSize(horizontal: true, vertical: false)
+            .contentShape(Rectangle())
+            .overlay {
+                GroupTabDragArea(title: board.title, terminalCount: board.slots.count, select: { showBoard(board.id) },
+                                 rename: { renaming = board }, detach: { detach(board.id, $0) },
+                                 payload: WorkspaceGroupDragPayload(sourceWindow: state.id, sourceGroup: board.id),
+                                 receiveGroup: receiveGroup,
+                                 dropTarget: .group(state.id, board.id), receive: { receiveDrop($0, board.id) })
+                    .accessibilityHidden(true)
+            }
+            .help(help)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAddTraits(selected ? .isSelected : [])
+            .accessibilityAction { showBoard(board.id) }
+    }
+
+    private func groupLabel(_ board: ActivityBoard, index: Int?, alerts: Int, resources: ProcessResources?, selected: Bool) -> some View {
+        HStack(spacing: 6) {
+            if let index {
+                Text(verbatim: String(index + 1)).tabTypography(.position).monospacedDigit()
+                    .foregroundStyle(selected ? sessionAccent : Color.primary.opacity(0.42))
+                    .fixedSize()
+                    .accessibilityLabel("Group \(index + 1)")
+            }
+            if let icon = board.icon { ProgramLogo(name: icon, size: 13) }
+            else if let page = board.appPage {
+                Image(systemName: page.icon).font(.system(size: 11, weight: .medium)).accessibilityHidden(true)
+            }
+            groupName(board, selected: selected, resources: resources)
+            if alerts > 0 {
+                AlertCountBadge(count: alerts)
+            }
+        }
+    }
+
+    private func groupCloseButton(_ board: ActivityBoard, revealed: Bool) -> some View {
+        Button { closeBoard(board.id) } label: {
+            TabActionIcon(width: 18, glyph: 7.5)
+                .opacity(revealed ? 1 : 0)
+        }.buttonStyle(.plain)
+         .allowsHitTesting(revealed)
+         .padding(.trailing, 4)
+         .help(board.appPage == nil ? "Close group and all its terminals" : "Close " + board.title)
+         .accessibilityLabel("Close group " + board.title)
+         .animation(TabMotion.hover, value: revealed)
+    }
+
+    @ViewBuilder private func groupMenu(_ board: ActivityBoard) -> some View {
+        Button("Edit Name and Icon…") { renaming = board }
+        Menu("Terminal Colors") {
+            let choices: [(String?, String)] = [(nil, "Same as Theme"), (TerminalTheme.defaultScheme, "bananaShell Default")]
+                + themes.installed.filter { $0.scheme != nil }.map { ($0.id, $0.name) }
+            ForEach(choices.indices, id: \.self) { index in
+                let choice = choices[index]
+                Button { state.activityBoards.setColorScheme(board.id, to: choice.0) } label: {
+                    if board.colorScheme == choice.0 { Label(choice.1, systemImage: "checkmark") } else { Text(choice.1) }
+                }
+            }
+            Divider()
+            Button("Get More Colors…") { NSApp.sendAction(Selector(("showThemeMarketplace:")), to: nil, from: nil) }
+        }
+        Button("Move Group to New Window") { detach(board.id, NSEvent.mouseLocation) }
+        Button("Close Group") { closeBoard(board.id) }
+    }
+
     private var primaryRow: some View {
         HStack(spacing: 8) {
             ScrollViewReader { proxy in
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 2) {
-                        ForEach(state.activityBoards.boards) { board in
-                            // A group showing an app page has no number.
-                            let index = state.activityBoards.numbered.firstIndex { $0.id == board.id }
-                            let selected = (state.selected.showsTerminals || state.showsGroupPage) && state.activityBoards.selected == board.id
-                            let hovered = pointerGroupID == board.id
-                            let alerts = state.unseenAlerts(in: board)
-                            let resources = ProcessResources.total(board.slots.compactMap { state.tab(slot: $0)?.groupResources })
-                            let showsPages = !board.isAllSingle && board.pageCount > 1
-                            HStack(spacing: 0) {
-                                HStack(spacing: 6) {
-                                    if let index {
-                                        Text(verbatim: String(index + 1)).tabTypography(.position).monospacedDigit()
-                                            .foregroundStyle(selected ? sessionAccent : Color.primary.opacity(0.42))
-                                            .fixedSize()
-                                            .accessibilityLabel("Group \(index + 1)")
-                                    }
-                                    if let icon = board.icon { ProgramLogo(name: icon, size: 13) }
-                                    else if let page = board.appPage {
-                                        Image(systemName: page.icon).font(.system(size: 11, weight: .medium)).accessibilityHidden(true)
-                                    }
-                                    groupName(board, selected: selected, resources: resources)
-                                    if alerts > 0 {
-                                        AlertCountBadge(count: alerts)
-                                    }
-                                }
-                                    .padding(.leading, 10)
-                                    .padding(.trailing, 2)
-                                    .frame(maxWidth: 210).frame(height: WorkspaceTabMetrics.height)
-                                    .fixedSize(horizontal: true, vertical: false)
-                                    .contentShape(Rectangle())
-                                    .overlay {
-                                        GroupTabDragArea(title: board.title, terminalCount: board.slots.count, select: { showBoard(board.id) },
-                                                         rename: { renaming = board }, detach: { detach(board.id, $0) },
-                                                         payload: WorkspaceGroupDragPayload(sourceWindow: state.id, sourceGroup: board.id),
-                                                         receiveGroup: receiveGroup,
-                                                         dropTarget: .group(state.id, board.id), receive: { receiveDrop($0, board.id) })
-                                            .accessibilityHidden(true)
-                                    }
-                                    .help(board.title + (index.map { GridTabKind.group.hint(at: $0) } ?? "") + (alerts > 0 ? " · " + AlertCountBadge.label(alerts) : "")
-                                          + (resources.map { "\n" + $0.detail } ?? ""))
-                                    .accessibilityAddTraits(.isButton)
-                                    .accessibilityAddTraits(selected ? .isSelected : [])
-                                    .accessibilityAction { showBoard(board.id) }
-                                if showsPages {
-                                    pageNumbers(board, inSelectedGroup: selected)
-                                        .padding(.leading, 2)
-                                }
-                                // Inside the selected tab, left of its close button, while the
-                                // pointer is on it or still somewhere in the row.
-                                // Not on an app page, whose close button would move from under the pointer.
-                                if selected && board.appPage == nil && (state.hoveredGroupTab == board.id || state.heldGroupControls.contains(board.id)) {
-                                    GroupTerminalControls(create: createTerminal)
-                                        .onAppear { state.heldGroupControls.insert(board.id) }
-                                        .transition(.opacity)
-                                }
-                                Button { closeBoard(board.id) } label: {
-                                    TabActionIcon(width: 18, glyph: 7.5)
-                                        .opacity(selected || hovered ? 1 : 0)
-                                }.buttonStyle(.plain)
-                                 .allowsHitTesting(selected || hovered)
-                                 .padding(.trailing, 4)
-                                 .help(board.appPage == nil ? "Close group and all its terminals" : "Close " + board.title)
-                                 .accessibilityLabel("Close group " + board.title)
-                                 .animation(TabMotion.hover, value: hovered)
-                            }
-                            .tabFace(selected: selected)
-                            .onHover { inside in
-                                if inside { pointerGroupID = board.id }
-                                else if pointerGroupID == board.id { pointerGroupID = nil }
-                                state.groupTabHover(board.id, inside: inside)
-                            }
-                            .modifier(TabDragSource(lifted: drag.groupPayload == WorkspaceGroupDragPayload(sourceWindow: state.id, sourceGroup: board.id)))
-                            .overlay(Capsule().strokeBorder(
-                                drag.target == .group(state.id, board.id) ? sessionAccent : .clear, lineWidth: 2)
-                                .allowsHitTesting(false))
-                            .background(drag.target == .group(state.id, board.id) ? sessionAccent.opacity(0.14) : .clear,
-                                        in: Capsule())
-                            .contextMenu {
-                                Button("Edit Name and Icon…") { renaming = board }
-                                Menu("Terminal Colors") {
-                                    let choices: [(String?, String)] = [(nil, "Same as Theme"), (TerminalTheme.defaultScheme, "bananaShell Default")]
-                                        + themes.installed.filter { $0.scheme != nil }.map { ($0.id, $0.name) }
-                                    ForEach(choices.indices, id: \.self) { index in
-                                        let choice = choices[index]
-                                        Button { state.activityBoards.setColorScheme(board.id, to: choice.0) } label: {
-                                            if board.colorScheme == choice.0 { Label(choice.1, systemImage: "checkmark") } else { Text(choice.1) }
-                                        }
-                                    }
-                                    Divider()
-                                    Button("Get More Colors…") { NSApp.sendAction(Selector(("showThemeMarketplace:")), to: nil, from: nil) }
-                                }
-                                Button("Move Group to New Window") { detach(board.id, NSEvent.mouseLocation) }
-                                Button("Close Group") { closeBoard(board.id) }
-                            }
-                            .modifier(ReorderableTab(item: .group(state.id, board.id)) { source in
-                                guard case let .group(_, dragged) = source else { return false }
-                                return state.activityBoards.reorderGroup(dragged, to: board.id)
-                            })
-                            .transition(TabMotion.insertion).id(board.id)
-                        }
+                        ForEach(state.activityBoards.boards) { groupTab($0) }
                         Button { state.activityBoards.add(); showBoard(state.activityBoards.selected) } label: {
                             Image(systemName: "plus").font(.system(size: 11, weight: .semibold))
                                 .frame(width: WorkspaceTabMetrics.height, height: WorkspaceTabMetrics.height)
@@ -1917,7 +1950,6 @@ private struct TerminalTabStrip: View {
                         .accessibilityHidden(true)
                     tab.titleLabel(selected: selected)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    if let alerts = state.unseenAlerts[tab.id], alerts > 0 { AlertCountBadge(count: alerts) }
                     if let resources = tab.resources, resources.isHot {
                         Text(verbatim: resources.cpuLabel)
                             .bananaTypography(.badge, size: 10).monospacedDigit()
@@ -1945,6 +1977,7 @@ private struct TerminalTabStrip: View {
                     }.accessibilityHidden(true)
                 }
                 .accessibilityElement(children: .combine)
+                .accessibilityValue(state.alertLabel(for: tab.id))
                 .accessibilityAddTraits(.isButton)
                 .accessibilityAction { focusTerminal(tab.id) }
                 .accessibilityAction(named: Text("Toggle selection")) { state.toggleSelection(tab.id) }
@@ -1963,7 +1996,8 @@ private struct TerminalTabStrip: View {
          .background { IslandButtonHoverTracker { track(item, inside: $0) } }
          .modifier(TabDragSource(lifted: draggedSlots.contains(tab.shortcutSlot)))
          .overlay(Capsule()
-            .strokeBorder(state.selectedTerminals.contains(tab.id) ? sessionAccent : .clear, lineWidth: 1.5)
+            .strokeBorder(state.hasUnseenAlerts(tab.id) ? AlertCountBadge.outline
+                          : state.selectedTerminals.contains(tab.id) ? sessionAccent : .clear, lineWidth: 1.5)
             .allowsHitTesting(false))
          .overlay(Capsule().strokeBorder(
             drag.target == .terminal(state.id, board.id, tab.shortcutSlot) ? sessionAccent : .clear, lineWidth: 1.5)
@@ -2171,6 +2205,7 @@ struct ActivityPanel: View {
                 .accessibilityHidden(true)
         }
         .accessibilityElement(children: .combine)
+        .accessibilityValue(state.alertLabel(for: tab.id))
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { focus(tab) }
         .accessibilityAction(named: Text("Expand terminal")) { expand(tab.id) }
@@ -2191,7 +2226,7 @@ struct ActivityPanel: View {
             lightSurface: lightSurface,
             focused: focused,
             picked: picked,
-            alerted: (state.unseenAlerts[tab.id] ?? 0) > 0,
+            alerted: state.hasUnseenAlerts(tab.id),
             dimInactive: dimInactive,
             shortcut: state.terminalShortcutIndex(for: tab.shortcutSlot).flatMap {
                 ShellTabShortcuts.keys.indices.contains($0)
@@ -2276,9 +2311,10 @@ private struct ActivityTileCard<Title: View, MenuContent: View, TerminalContent:
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: SurfaceRadius.terminalCard, style: .continuous)
-        let borderColor: Color = picked ? sessionAccent
+        // Alerts come first: the outline is their only mark on the terminal.
+        let borderColor: Color = alerted ? AlertCountBadge.outline
+            : picked ? sessionAccent
             : focused ? sessionAccent.opacity(0.86)
-            : alerted ? Color.red.opacity(0.75)
             : ink.opacity(isHovered ? 0.18 : 0.10)
         return VStack(spacing: 0) {
             HStack(spacing: 8) {
@@ -2359,6 +2395,7 @@ private struct ActivityTileCard<Title: View, MenuContent: View, TerminalContent:
                 radius: focused || picked ? 7 : 4, y: 1)
         .onHover { isHovered = $0 }
         .animation(TabMotion.hover, value: focused)
+        .animation(TabMotion.hover, value: alerted)
         .animation(TabMotion.hover, value: isHovered)
     }
 }
@@ -2396,6 +2433,59 @@ private struct LayoutDivider: View {
             .onTapGesture(count: 2, perform: reset)
             .help("Drag to resize; double-click to even out")
             .accessibilityHidden(true)
+    }
+}
+
+/// Plan limits and CPU as small bars, with memory as a number: it has no limit to measure against.
+/// A limit's bar shows what is left, so it empties like a battery; the CPU bar fills up to one full core.
+private struct TerminalUsageMeters: View {
+    let limits: [ClaudeLimits.Remaining]
+    let resources: ProcessResources?
+    let ink: Color
+
+    /// Two short lines, limits beside CPU and memory, to leave room for the title.
+    var body: some View {
+        HStack(spacing: 10) {
+            if !limits.isEmpty {
+                Grid(alignment: .leading, horizontalSpacing: 4, verticalSpacing: 1) {
+                    ForEach(limits, id: \.period) { limit in
+                        meter(limit.period, value: limit.label, fraction: limit.percent.map { $0 / 100 }, tint: Self.tint(left: limit.percent))
+                    }
+                }
+            }
+            if let resources {
+                Grid(alignment: .leading, horizontalSpacing: 4, verticalSpacing: 1) {
+                    meter("CPU", value: resources.cpuLabel, fraction: resources.cpuPercent / 100, tint: resources.isHot ? .orange : nil)
+                    GridRow {
+                        Text(verbatim: "MEM").foregroundStyle(ink.opacity(0.42))
+                        Text(verbatim: resources.memoryLabel).foregroundStyle(ink.opacity(0.62))
+                            .gridCellColumns(2).gridColumnAlignment(.trailing).frame(maxWidth: .infinity, alignment: .trailing)
+                    }
+                }
+            }
+        }
+        .tabTypography(.meter).monospacedDigit().lineLimit(1).fixedSize()
+    }
+
+    /// Orange when a limit runs low, red when it is nearly used up.
+    private static func tint(left percent: Double?) -> Color? {
+        guard let percent, percent <= 25 else { return nil }
+        return percent <= 10 ? .red : .orange
+    }
+
+    private func meter(_ name: String, value: String, fraction: Double?, tint: Color?) -> some View {
+        GridRow {
+            Text(verbatim: name).foregroundStyle(ink.opacity(0.42))
+            Capsule().fill(ink.opacity(0.14)).frame(width: 24, height: 3)
+                .overlay(alignment: .leading) {
+                    if let fraction, fraction > 0 {
+                        // At least a dot, so a small value still shows.
+                        Capsule().fill(tint ?? ink.opacity(0.62)).frame(width: max(3, 24 * min(1, fraction)), height: 3)
+                    }
+                }
+            // Room for three digits, so the title beside it stays still as the numbers change.
+            Text(verbatim: value).foregroundStyle(tint ?? ink.opacity(0.62)).frame(minWidth: 25, alignment: .trailing)
+        }
     }
 }
 
@@ -2470,8 +2560,6 @@ struct TerminalTitleLabel: View {
                 tab.fittingTitle(selected: true).lineLimit(1).layoutPriority(0.5)
             }
 
-            if let alerts = state.unseenAlerts[tab.id], alerts > 0 { AlertCountBadge(count: alerts) }
-
             if state.selectedTerminals.count > 1, state.selectedTerminals.contains(tab.id) {
                 Label("\(state.selectedTerminals.count)", systemImage: "keyboard")
                     .bananaTypography(.badge).monospacedDigit().foregroundStyle(sessionAccent)
@@ -2512,7 +2600,12 @@ struct TerminalTitleLabel: View {
 
             Spacer(minLength: 4)
 
-            if width >= 180 && !compactUsage.isEmpty {
+            if width >= 300 && !compactUsage.isEmpty {
+                TerminalUsageMeters(limits: ClaudeLimits.remaining(tab.limits),
+                                    resources: tab.resourceSummary == nil ? nil : tab.resources, ink: ink)
+                    .layoutPriority(0.8).help(fullUsage)
+                    .accessibilityElement(children: .ignore).accessibilityLabel(fullUsage)
+            } else if width >= 180 && !compactUsage.isEmpty {
                 Text(verbatim: compactUsage)
                     .tabTypography(.detail)
                     .foregroundStyle(ink.opacity(0.54)).lineLimit(1).layoutPriority(0.8).help(fullUsage)
