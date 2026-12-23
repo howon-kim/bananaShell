@@ -138,6 +138,8 @@ private final class WorkspaceContentView: NSView {
     static let terminalInset: CGFloat = 10
     static let terminalTopInset: CGFloat = 12
     private var contentInset: CGFloat = 0
+    /// How far the content reaches up into the empty space below the group bar.
+    private var contentRise: CGFloat = 0
 
     // Ignore transient empty bounds until the window has a real layout.
     func contentFrame(inset: CGFloat) -> CGRect? {
@@ -151,8 +153,9 @@ private final class WorkspaceContentView: NSView {
         return rect
     }
 
-    func show(_ view: NSView, inset: CGFloat) {
+    func show(_ view: NSView, inset: CGFloat, rise: CGFloat = 0) {
         contentInset = inset
+        contentRise = rise
         if subviews.first !== view {
             subviews.first?.removeFromSuperview()
             view.removeFromSuperview()
@@ -168,8 +171,9 @@ private final class WorkspaceContentView: NSView {
     }
 
     private func fitContent() {
-        guard let view = subviews.first, let rect = contentFrame(inset: contentInset),
-              view.frame != rect else { return }
+        guard let view = subviews.first, var rect = contentFrame(inset: contentInset) else { return }
+        rect.size.height += contentRise
+        guard view.frame != rect else { return }
         view.frame = rect
     }
 }
@@ -238,7 +242,8 @@ private struct TerminalStatus: Sendable {
 
     static func capture(_ panes: [PersistentTerminal.Pane], directory: URL, server: PersistentTerminal? = nil) -> [UUID: TerminalStatus] {
         let showsUsage = TerminalReadouts.showsUsage
-        let resources = TerminalReadouts.showsResources ? ProcessResourceSampler.shared.sample(panes.map { ($0.id, $0.pid) }) : [:]
+        let measures = TerminalReadouts.showsResources || TerminalReadouts.showsGroupResources
+        let resources = measures ? ProcessResourceSampler.shared.sample(panes.map { ($0.id, $0.pid) }) : [:]
         var claudeUsage: [UUID: ClaudeLimits.Snapshot] = [:]
         var captured = Dictionary(panes.map { pane in
             let group = pane.foregroundProcessGroup
@@ -308,6 +313,10 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
     private lazy var activity: NSHostingView<ThemedRoot<ActivityPanel>> = themedHost(rootView: ActivityPanel(state: workspace, terminalView: { [weak self] id in
         self?.sessions.first(where: { $0.id == id })?.view
     }, close: { [weak self] in self?.removeShell($0) }, create: { [weak self] in self?.fillGroup(with: $0) },
+       showPage: { [weak self] in
+           self?.workspace.activityBoards.setAppPage($0)
+           self?.select(.activity)
+       },
        releaseFocus: { [weak self] in self?.releaseActivityFocus() },
        expand: { [weak self] id in self?.select(.shell(id)) },
        receiveCard: { [weak self] payload, group, terminal, zone in
@@ -486,7 +495,8 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
         window.title = "bananaShell"
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
-        window.toolbarStyle = .unifiedCompact
+        // The title bar leaves the same space above the group bar as below it.
+        window.toolbarStyle = .unified
         let toolbar = NSToolbar(identifier: "bananaShell.titlebar")
         toolbar.delegate = self
         toolbar.displayMode = .iconOnly
@@ -520,22 +530,28 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
         }
         let bodyTop = body.topAnchor.constraint(equalTo: contentGuide.topAnchor)
         let bodyBottom = body.bottomAnchor.constraint(equalTo: root.bottomAnchor)
-        NSLayoutConstraint.activate([bar.topAnchor.constraint(equalTo: contentGuide.topAnchor),
+        NSLayoutConstraint.activate([bar.topAnchor.constraint(equalTo: contentGuide.topAnchor, constant: -Self.terminalBarRise),
                                      bar.heightAnchor.constraint(equalToConstant: Self.terminalBarHeight),
                                      bodyTop, bodyBottom])
         self.bodyTop = bodyTop
         self.bodyBottom = bodyBottom
         terminalBar = bar
         bar.isHidden = true
+        // A group with a single page has nothing to switch between: its grid shows every terminal.
+        let hasPages = workspace.$selected.combineLatest(workspace.$activityBoards)
+            .map { selected, boards in selected.showsTerminals && boards.current.pageCount > 1 }
+            .removeDuplicates()
         terminalBarWatch = workspace.$hoveredGroupTab.map { $0 != nil }
-            .combineLatest(workspace.$hoveringTerminalBar, workspace.$draggingWorkspaceItem, workspace.$selected)
-            .map { group, bar, dragging, selected in selected.showsTerminals && (group || bar || dragging) }
+            .combineLatest(workspace.$hoveringTerminalBar, workspace.$draggingWorkspaceItem, hasPages)
+            .map { group, bar, dragging, hasPages in hasPages && (group || bar || dragging) }
             .removeDuplicates()
             .sink { [weak self] reveal in self?.revealTerminalBar(reveal) }
         window.center()
     }
 
     private static let terminalBarHeight: CGFloat = 34
+    /// Centers the bar's tabs between the group bar and the cards.
+    private static let terminalBarRise: CGFloat = 4
 
     /// Moves the content below the bar, or back up, keeping its size.
     private func slideBody(down: Bool, duration: TimeInterval) {
@@ -579,6 +595,8 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
                     // Hidden, the bar neither catches clicks nor hovers over the terminal.
                     guard self?.terminalBarHide == nil, bar.alphaValue == 0 else { return }
                     bar.isHidden = true
+                    // Closing the second-to-last page hides the bar under the pointer.
+                    self?.workspace.hoveringTerminalBar = false
                 }
             })
             self?.terminalBarHide = nil
@@ -653,7 +671,9 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
 
     /// Groups and their terminals in shortcut order, for the notch terminal.
     var notchGroups: [NotchTerminalGroup] {
-        workspace.activityBoards.boards.map { board in
+        // Numbered as in the window; app pages only stand in when nothing else can hold a terminal.
+        let numbered = workspace.activityBoards.numbered
+        return (numbered.isEmpty ? workspace.activityBoards.boards : numbered).map { board in
             NotchTerminalGroup(id: board.id, title: board.title, icon: board.icon, terminals: board.slots.compactMap { slot in
                 sessions.first { $0.shortcutSlot == slot }.map { session in
                     let name = URL(fileURLWithPath: session.directory).lastPathComponent
@@ -667,7 +687,9 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
     /// A terminal created from the notch: in that group, in the folder of the one beside it.
     func createNotchTerminal(inGroup group: Int, near: UUID?) -> UUID? {
         guard workspace.activityBoards.boards.contains(where: { $0.id == group }) else { return nil }
+        let showedPage = workspace.showsGroupPage
         if workspace.activityBoards.selected != group { workspace.activityBoards.select(group) }
+        if showedPage { workspace.activityBoards.setAppPage(nil); select(.activity) }
         let before = Set(sessions.map(\.persistentID))
         let directory = near.flatMap { id in sessions.first { $0.persistentID == id }?.directory }
         createTerminalTab(selecting: false, directory: directory)
@@ -712,10 +734,7 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
                 guard let self else { return false }
                 return self.owner?.moveGroup(payload, to: self) ?? false
             }, closeGroup: { [weak self] id in self?.closeGroup(id) },
-            createTerminal: { [weak self] in
-                guard let self else { return }
-                self.createTerminalTab(selecting: self.workspace.selected != .activity)
-            }))
+            createTerminal: { [weak self] in self?.newTab(nil) }))
         host.sizingOptions = []
         host.widthAnchor.constraint(greaterThanOrEqualToConstant: 220).isActive = true
         host.heightAnchor.constraint(equalToConstant: WorkspaceTabMetrics.trayHeight).isActive = true
@@ -728,8 +747,17 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
     private lazy var settings = themedHost(rootView: PromptSettings { [weak self] in self?.owner?.applyTheme() })
     private lazy var themes = themedHost(rootView: ThemeMarketplaceView())
     private lazy var extensions = themedHost(rootView: ExtensionMarketplaceView())
-    @objc func showPromptSettings(_ sender: Any?) { select(.settings) }
-    func showMarketplace(_ tab: WorkspaceTab) { select(tab); show() }
+    @objc func showPromptSettings(_ sender: Any?) { openPage(.settings) }
+    func showPage(_ page: AppPage) { openPage(page); show() }
+
+    /// Goes to the group that is `page`, or shows the page over the current group.
+    private func openPage(_ page: AppPage) {
+        if let board = workspace.activityBoards.boards.first(where: { $0.appPage == page }) {
+            workspace.activityTerminal = nil
+            workspace.activityBoards.select(board.id)
+        }
+        select(page.tab)
+    }
 
     private func writeTheme() throws {
         try FileManager.default.createDirectory(at: themeDirectory, withIntermediateDirectories: true,
@@ -820,6 +848,7 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
     private func closeGroup(_ id: Int) {
         guard openedWorkspace, let board = workspace.activityBoards.boards.first(where: { $0.id == id }) else { return }
         let wasActive = workspace.activityBoards.selected == id
+        let showedPage = workspace.showsGroupPage
         let closing = sessions.filter { board.slots.contains($0.shortcutSlot) }
         do { try terminalServer?.kill(closing.map(\.persistentID)) }
         catch { showTerminalError(error); return }
@@ -831,7 +860,7 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
             return
         }
         workspace.activityBoards.close(id)
-        if wasActive && workspace.selected.showsTerminals { select(.activity) }
+        if wasActive && (workspace.selected.showsTerminals || showedPage) { select(.activity) }
         else { refresh() }
     }
 
@@ -840,6 +869,7 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
               let board = workspace.activityBoards.boards.first(where: { $0.id == id }) else { return }
         owner.moveGroup { destination in
             let closesSource = workspace.activityBoards.boards.count == 1
+            let showedPage = workspace.activityBoards.selected == id && workspace.showsGroupPage
             let moved = sessions.filter { board.slots.contains($0.shortcutSlot) }
             let movedIDs = Set(moved.map(\.id))
             let focused = workspace.activityTerminal.flatMap { movedIDs.contains($0) ? $0 : nil }
@@ -850,6 +880,7 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
             if let lastShell, movedIDs.contains(lastShell) { self.lastShell = sessions.first?.id }
             for session in moved { session.view.removeFromSuperview() }
             if case let .shell(selected) = workspace.selected, movedIDs.contains(selected) { select(.activity) }
+            if showedPage { select(.activity) }
             refresh()
 
             // Move the existing SwiftTerm views and clients. No shell is restarted or reattached.
@@ -886,6 +917,7 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
         let moved = board.slots.compactMap { slot in sessions.first { $0.shortcutSlot == slot } }
         guard moved.count == board.slots.count else { return false }
         let closesSource = workspace.activityBoards.boards.count == 1
+        let showedPage = workspace.activityBoards.selected == board.id && workspace.showsGroupPage
         let movedIDs = Set(moved.map(\.id))
         let focusedIndex = moved.firstIndex { $0.id == workspace.activityTerminal }
         window.makeFirstResponder(nil)
@@ -895,6 +927,7 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
         if let lastShell, movedIDs.contains(lastShell) { self.lastShell = sessions.first?.id }
         for session in moved { session.view.removeFromSuperview() }
         if case let .shell(id) = workspace.selected, movedIDs.contains(id) { select(.activity) }
+        if showedPage { select(.activity) }
         refresh()
 
         let received = destination.adopt(moved, server: terminalServer)
@@ -1029,11 +1062,16 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
     }
 
     @objc func newPage(_ sender: Any?) {
+        workspace.activityBoards.setAppPage(nil)
         select(.activity)
         createTerminalTab(selecting: false, startingPage: true)
     }
 
-    @objc func newTab(_ sender: Any?) { createTerminalTab(selecting: workspace.selected != .activity) }
+    @objc func newTab(_ sender: Any?) {
+        // A terminal turns a group that shows a page into a terminal group.
+        if workspace.showsGroupPage { workspace.activityBoards.setAppPage(nil); select(.activity) }
+        createTerminalTab(selecting: workspace.selected != .activity)
+    }
 
     private func createTerminalTab(selecting: Bool, directory: String? = nil, restoredSlot: Int? = nil, startingPage: Bool = false, persistentID: UUID? = nil, recreating: Bool = false) {
         let shell = ProcessInfo.processInfo.environment["SHELL"] ?? "/bin/zsh"
@@ -1047,7 +1085,8 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
             board.insert(slot, startingPage: startingPage)
             let shown = Array(board.visibleSlots)
             let index = shown.firstIndex(of: slot) ?? 0
-            let layout = ActivityTileLayout(viewport: body.bounds.size, grid: board.visibleGrid, count: shown.count)
+            let viewport = CGSize(width: body.bounds.width, height: body.bounds.height + ActivityTileLayout.outerInset)
+            let layout = ActivityTileLayout(viewport: viewport, grid: board.visibleGrid, count: shown.count)
             initialFrame = CGRect(origin: .zero, size: layout.terminalSize(at: index))
         } else {
             initialFrame = body.contentFrame(inset: WorkspaceContentView.terminalInset) ?? .zero
@@ -1147,7 +1186,9 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
         saveWindow()
     }
 
-    private func select(_ tab: WorkspaceTab) {
+    /// `.activity` shows the current group: its terminals, or the page it was made for.
+    private func select(_ requested: WorkspaceTab) {
+        let tab = requested == .activity ? workspace.activityBoards.current.appPage?.tab ?? .activity : requested
         let view: NSView
         var terminal: LocalProcessTerminalView?
         workspace.titleDirectory = ""
@@ -1169,9 +1210,10 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
         workspace.tabColor = terminal?.nativeBackgroundColor ?? workspace.tabColor
         window.backgroundColor = workspace.tabColor
         workspace.selected = tab
-        if tab == .activity { refresh() }
+        if requested == .activity { refresh() }
         window.contentView?.layoutSubtreeIfNeeded()
-        body.show(view, inset: 0)
+        // The grid has a margin of its own; without the rise it would add to the title bar's.
+        body.show(view, inset: 0, rise: tab == .activity ? ActivityTileLayout.outerInset : 0)
         window.makeFirstResponder(terminal ?? view)
     }
 
@@ -1228,7 +1270,9 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
                 removeShell(session.id)
             }
         default:
-            if let lastShell { select(.shell(lastShell)) }
+            if workspace.showsGroupPage { closeGroup(workspace.activityBoards.selected) }
+            // A page opened from the menu closes back to the group under it.
+            else { select(.activity) }
         }
     }
 
@@ -1267,14 +1311,7 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
             if let i = tabs.firstIndex(of: workspace.selected) { select(tabs[(i + step + tabs.count) % tabs.count]) }
             return
         }
-        // A nil board ID denotes a utility tab; each grid has its own stop.
-        // Same order as the bar: group tabs, then the utility tabs on the right.
-        let tabs: [(WorkspaceTab, Int?)] = workspace.activityBoards.boards.map { (.activity, $0.id) }
-            + [(.keys, nil), (.themes, nil), (.extensions, nil), (.settings, nil)]
-        let i = tabs.firstIndex { $0.0 == workspace.selected && ($0.1 == nil || $0.1 == workspace.activityBoards.selected) } ?? 0
-        let next = tabs[(i + step + tabs.count) % tabs.count]
-        if let id = next.1 { workspace.activityTerminal = nil; workspace.activityBoards.select(id) }
-        select(next.0)
+        if workspace.navigate(.group, to: .step(step)) { select(.activity) }
     }
     @objc func nextTab(_ sender: Any?) { cycle(1) }
     @objc func previousTab(_ sender: Any?) { cycle(-1) }
@@ -1327,11 +1364,14 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
                 session.title = pane.title.isEmpty || pane.title == hostName ? pane.directory : pane.title
             }
         }
+        let showsResources = TerminalReadouts.showsResources, showsGroupResources = TerminalReadouts.showsGroupResources
         let rows = sessions.map { session in
             let status = statuses[session.persistentID]
             return TabActivity(id: session.id, shortcutSlot: session.shortcutSlot, programIcon: status?.icon, name: session.title, status: status?.status ?? "Checking status",
                                directory: (session.hasReportedDirectory ? "" : "Started in: ") + (session.directory as NSString).abbreviatingWithTildeInPath,
-                               busy: status?.busy ?? false, limits: status?.limits ?? [], resources: status?.resources, branch: session.branch)
+                               busy: status?.busy ?? false, limits: status?.limits ?? [],
+                               resources: showsResources ? status?.resources : nil,
+                               groupResources: showsGroupResources ? status?.resources : nil, branch: session.branch)
         }
         if workspace.tabs != rows { workspace.tabs = rows }
         if case .shell(let id) = workspace.selected, let session = sessions.first(where: { $0.id == id }) {
@@ -1675,12 +1715,13 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
 
     @objc func showPromptSettings(_ sender: Any?) { ensureWorkspace().showPromptSettings(sender) }
 
-    @objc func showThemeMarketplace(_ sender: Any?) { openMarketplace(.themes) }
-    @objc func showExtensionMarketplace(_ sender: Any?) { openMarketplace(.extensions) }
+    @objc func showThemeMarketplace(_ sender: Any?) { openPage(.themes) }
+    @objc func showExtensionMarketplace(_ sender: Any?) { openPage(.extensions) }
+    @objc func showKeys(_ sender: Any?) { openPage(.keys) }
 
-    /// The marketplace is a sidebar tab of the active window.
-    private func openMarketplace(_ tab: WorkspaceTab) {
-        (activeWindow ?? ensureWorkspace()).showMarketplace(tab)
+    /// Keys and the marketplaces are pages of the active window.
+    private func openPage(_ page: AppPage) {
+        (activeWindow ?? ensureWorkspace()).showPage(page)
         NSApp.activate(ignoringOtherApps: true)
     }
 
@@ -1688,11 +1729,11 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
     func application(_ application: NSApplication, open urls: [URL]) {
         for url in urls {
             if url.isFileURL {
-                do { ThemeStore.shared.pending = try ThemeStore.importTheme(from: url); openMarketplace(.themes) }
+                do { ThemeStore.shared.pending = try ThemeStore.importTheme(from: url); openPage(.themes) }
                 catch { presentThemeError(error) }
             } else if url.scheme?.lowercased() == "bananashell", url.host?.lowercased() == "theme" {
                 Task { @MainActor in
-                    do { ThemeStore.shared.pending = try await ThemeStore.shared.resolve(link: url); openMarketplace(.themes) }
+                    do { ThemeStore.shared.pending = try await ThemeStore.shared.resolve(link: url); openPage(.themes) }
                     catch { presentThemeError(error) }
                 }
             }
@@ -1717,7 +1758,7 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         if menuItem.action == #selector(newWindow(_:)) || menuItem.action == #selector(showPromptSettings(_:))
-            || menuItem.action == #selector(showThemeMarketplace(_:))
+            || menuItem.action == #selector(showKeys(_:)) || menuItem.action == #selector(showThemeMarketplace(_:))
             || menuItem.action == #selector(showExtensionMarketplace(_:)) { return true }
         if menuItem.action == #selector(toggleNotchTerminal(_:)) { return terminalServer != nil }
         return activeWindow?.validateMenuItem(menuItem) ?? false

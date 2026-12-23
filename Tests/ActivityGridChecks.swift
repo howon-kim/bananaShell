@@ -105,7 +105,12 @@ struct ActivityGridChecks {
         precondition(detached == original)
         precondition(source.current.slots == [0, 2] && source.selected == 1)
         let destination = ActivityBoards(board: detached)
-        precondition(destination.current == original && destination.selected == 2)
+        // Only its number changes: it is the new window's first group.
+        precondition(original.number == 2 && destination.current.number == 1 && destination.selected == 2)
+        var returned = destination
+        returned.receiveGroup(ActivityBoard(id: 1), slots: [])
+        returned.reorderGroup(1, to: 2)
+        precondition(returned.boards.last == original)
         let windows = [source, destination]
         let roundTrip = try JSONDecoder().decode([ActivityBoards].self, from: JSONEncoder().encode(windows))
         precondition(roundTrip == windows)
@@ -129,7 +134,7 @@ struct ActivityGridChecks {
         precondition(receiving.current.pageBreaks == detached.pageBreaks)
         precondition(Array(receiving.current.visibleSlots) == [4])
         receiving.receiveGroup(ActivityBoard(id: 1), slots: [])
-        precondition(receiving.current.id == 4 && receiving.current.title == "Group 1")
+        precondition(receiving.current.id == 4 && receiving.current.title == "Group \(receiving.boards.count)")
         precondition(receiving.current.slots.isEmpty)
         let groupRoundTrip = try JSONDecoder().decode(ActivityBoards.self, from: JSONEncoder().encode(receiving))
         precondition(groupRoundTrip == receiving)
@@ -168,7 +173,13 @@ struct ActivityGridChecks {
         precondition(ordered.reorderGroup(4, to: 2))
         precondition(ordered.boards.map(\.id) == [4, 2, 3, 1])
         precondition(ordered.selected == selectedGroup)
-        precondition(Dictionary(uniqueKeysWithValues: ordered.boards.map { ($0.id, $0) }) == savedGroups)
+        precondition(ordered.boards.map(\.number) == [1, 2, 3, 4])
+        // Only the numbers changed: in their old order the groups are as before.
+        var restored = ordered
+        restored.reorderGroup(1, to: 4)
+        restored.reorderGroup(4, to: 3)
+        precondition(restored.boards.map(\.id) == [1, 2, 3, 4])
+        precondition(Dictionary(uniqueKeysWithValues: restored.boards.map { ($0.id, $0) }) == savedGroups)
         precondition(!ordered.reorderGroup(4, to: 4) && !ordered.reorderGroup(99, to: 1))
 
         // Removing the only terminal on an earlier page must not shift the drop
@@ -250,7 +261,12 @@ struct ActivityGridChecks {
         let survivors = closingGroups.boards.filter { $0.id != 2 }
         closingGroups.select(2)
         closingGroups.close(2)
-        precondition(closingGroups.boards == survivors && closingGroups.selected == 3)
+        precondition(closingGroups.boards.map(\.id) == survivors.map(\.id) && closingGroups.selected == 3)
+        precondition(closingGroups.boards.map(\.title) == ["Group 1", "Group 2"], "later groups move up a number")
+        for (board, before) in zip(closingGroups.boards, survivors) {
+            precondition(board.slots == before.slots && board.grid == before.grid && board.page == before.page
+                         && board.pageBreaks == before.pageBreaks && board.pageGrids == before.pageGrids)
+        }
         precondition(Set(closingGroups.boards.flatMap(\.slots)) == [0, 1, 4])
         closingGroups.close(1)
         precondition(closingGroups.current.slots == [4])
@@ -518,6 +534,33 @@ struct ActivityGridChecks {
         let split4 = frames(growing)
         precondition(growing.current.pageCount == 1 && Array(growing.current.visibleSlots) == [0, 3, 1, 2])
         precondition([1, 2].allSatisfy { abs(split4[$0]!.height - arranged[$0]!.height) < 0.01 } && split4[0]!.minX == arranged[0]!.minX)
+        // A group showing one of the app's pages takes its name until it gets a terminal.
+        var pages = board(.quad, 1)
+        pages.setAppPage(.keys)
+        precondition(pages.current.appPage == nil, "a group with terminals stays one")
+        pages.add()
+        pages.setAppPage(.settings)
+        precondition(pages.current.title == "Settings")
+        pages.add()
+        precondition(pages.numbered.map(\.id) == [1, 3], "app pages take no number")
+        precondition(pages.boards.map(\.title) == ["Group 1", "Settings", "Group 2"], "default names follow the numbers")
+        var moved = pages
+        moved.reorderGroup(3, to: 1)
+        precondition(moved.boards.map(\.title) == ["Group 1", "Group 2", "Settings"] && moved.boards.map(\.id) == [3, 1, 2])
+        moved.close(3)
+        precondition(moved.boards.map(\.title) == ["Group 1", "Settings"])
+        pages.close(3)
+        pages.select(2)
+        let savedPages = try! JSONDecoder().decode(ActivityBoards.self, from: JSONEncoder().encode(pages))
+        precondition(savedPages == pages && savedPages.current.appPage == .settings)
+        var otherWindow = board(.quad, 1)
+        otherWindow.add()
+        otherWindow.receiveGroup(pages.current, slots: [])
+        precondition(otherWindow.current.id == 3 && otherWindow.current.appPage == .settings && otherWindow.current.customTitle == nil)
+        pages.rename(2, to: "Mine")
+        precondition(pages.current.title == "Mine")
+        pages.insert(1)
+        precondition(pages.current.appPage == nil)
         print("Terminal drops, flexible layouts, grid geometry, legacy persistence, pagination and focus checks passed.")
     }
 }

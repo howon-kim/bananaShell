@@ -17,6 +17,7 @@ import AppKit
             .separator(),
             item("Settings…", "showPromptSettings:", ",", target: target),
             .separator(),
+            item("Keys…", "showKeys:", target: target),
             item("Theme Marketplace…", "showThemeMarketplace:", target: target),
             item("Extension Marketplace…", "showExtensionMarketplace:", target: target),
             .separator(),

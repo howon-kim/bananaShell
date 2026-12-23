@@ -32,6 +32,17 @@ struct ProcessResources: Sendable, Equatable {
         summary + " · " + (processCount == 1 ? "1 process" : "\(processCount) processes")
     }
 
+    /// Short enough to fit under a group's name.
+    var compact: String { cpuLabel + " · " + memoryLabel }
+
+    /// Several terminals together, such as a group's. Nil when none is measured.
+    static func total(_ parts: [Self]) -> Self? {
+        guard !parts.isEmpty else { return nil }
+        return Self(cpuPercent: parts.reduce(0) { $0 + $1.cpuPercent },
+                    memoryBytes: parts.reduce(0) { $0 + $1.memoryBytes },
+                    processCount: parts.reduce(0) { $0 + $1.processCount })
+    }
+
     // Compare what is shown, so the tabs only redraw when a label changes.
     static func == (a: Self, b: Self) -> Bool { a.detail == b.detail }
 }
@@ -125,12 +136,15 @@ final class ProcessResourceSampler: @unchecked Sendable {
     }
 }
 
-/// Built-in readouts on terminal tabs and cards, turned on and off under Extensions.
+/// Built-in readouts on terminal and group tabs and cards, turned on and off under Extensions.
 enum TerminalReadouts {
     static let usageKey = "showAIUsage"
     static let resourcesKey = "showResourceUsage"
+    static let groupResourcesKey = "showGroupResourceUsage"
     /// Plan limits that coding agents (Claude, Cursor, Grok) report, shown on the terminal's card.
     static var showsUsage: Bool { UserDefaults.standard.object(forKey: usageKey) as? Bool ?? true }
     /// CPU and memory of each terminal's processes, shown on tabs and cards.
     static var showsResources: Bool { UserDefaults.standard.object(forKey: resourcesKey) as? Bool ?? true }
+    /// Each group's total CPU and memory, shown under its name.
+    static var showsGroupResources: Bool { UserDefaults.standard.object(forKey: groupResourcesKey) as? Bool ?? true }
 }

@@ -78,12 +78,15 @@ enum DebugSnapshots {
             state.activityBoards.setIcon(2, to: "grok")
             state.activityBoards.add()
             // Three alerts in two terminals of one group, many in another.
-            state.tabs = (0..<3).map { TabActivity(id: $0 + 1, shortcutSlot: $0, programIcon: nil, name: "zsh", status: "", directory: "~", busy: false, limits: []) }
+            state.tabs = (0..<3).map { TabActivity(id: $0 + 1, shortcutSlot: $0, programIcon: nil, name: "zsh", status: "", directory: "~", busy: false, limits: [],
+                                                       groupResources: ProcessResources(cpuPercent: $0 == 2 ? 142 : 6, memoryBytes: 230_000_000, processCount: 2)) }
             state.activityBoards.receive([0, 1], in: 1, asPage: false)
             state.activityBoards.receive([2], in: 2, asPage: false)
             state.unseenAlerts = [1: 1, 2: 2, 3: 120]
             state.activityBoards.select(3)
-            state.selected = ["keys": .keys, "themes": .themes, "settings": .settings][selection ?? ""] ?? .activity
+            // A page name shows the third group as that page.
+            state.activityBoards.setAppPage(selection.flatMap(AppPage.init))
+            state.selected = state.activityBoards.current.appPage?.tab ?? .activity
             host = NSHostingView(rootView: ThemedRoot(content: FavoriteTabs(state: state, select: { _ in })
                 .frame(maxWidth: .infinity, maxHeight: .infinity).background(Color(nsColor: shellSurface))))
         } else if mode == "--render-terminalbar" {
@@ -105,6 +108,7 @@ enum DebugSnapshots {
             }
             state.selected = .activity
             state.activityTerminal = 2
+            state.unseenAlerts = [3: 1, 6: 2]
             host = NSHostingView(rootView: ThemedRoot(content: VStack(spacing: 0) {
                 TerminalToolbar(state: state, select: { _ in }, focusTerminal: { _ in }, close: { _ in }, move: { _, _ in })
                     .frame(height: 34)
@@ -137,6 +141,7 @@ enum DebugSnapshots {
             }
             // A new group, before its layout is picked.
             if selection == "empty" { state.activityBoards = ActivityBoards() }
+            if selection == "alerts" { state.unseenAlerts = [1: 2, 4: 1, 6: 120]; state.activityTerminal = 2 }
             if selection == "selected" { state.selectTerminals([1, 3, 4]); state.activityTerminal = 1 }
             if selection == "split" {
                 // A 2×2 grid after dropping the fourth terminal on the first one's bottom edge.
@@ -151,7 +156,7 @@ enum DebugSnapshots {
                 return (i + 1, view)
             })
             host = NSHostingView(rootView: ThemedRoot(content: ZStack(alignment: .topTrailing) {
-                ActivityPanel(state: state, terminalView: { views[$0] }, close: { _ in }, create: { _ in }, releaseFocus: {}, expand: { _ in })
+                ActivityPanel(state: state, terminalView: { views[$0] }, close: { _ in }, create: { _ in }, showPage: { _ in }, releaseFocus: {}, expand: { _ in })
                 if selection == "drag" {
                     Color.clear.onAppear { DebugCardDrag.hover(window: state.id, group: 1, from: 5, over: 0, edge: .right) }
                 }

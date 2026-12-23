@@ -528,11 +528,38 @@ struct ActivityTileLayout {
 
 }
 
+/// One of the app's own pages, which an empty group can show instead of terminals.
+enum AppPage: String, Codable, CaseIterable {
+    case keys, themes, extensions, settings
+
+    var title: String { rawValue.capitalized }
+    /// The full name, for tooltips and VoiceOver.
+    var label: String {
+        switch self {
+        case .themes: return "Theme Marketplace"
+        case .extensions: return "Extension Marketplace"
+        case .keys, .settings: return title
+        }
+    }
+    /// An SF Symbol name.
+    var icon: String {
+        switch self {
+        case .keys: return "key"
+        case .themes: return "paintpalette"
+        case .extensions: return "puzzlepiece.extension"
+        case .settings: return "gearshape"
+        }
+    }
+}
+
 struct ActivityBoard: Codable, Identifiable, Equatable {
     let id: Int
     /// The layout for new pages, and for pages saved before each page had its own.
     var grid: ActivityGrid = .quad
-    var slots: [Int] = []
+    var slots: [Int] = [] {
+        // A group that gets a terminal is a terminal group again.
+        didSet { if !slots.isEmpty { appPage = nil } }
+    }
     var page = 0
 
     // Explicit page starts split the slot list before automatic grid pagination.
@@ -545,12 +572,18 @@ struct ActivityBoard: Codable, Identifiable, Equatable {
     /// older saved boards decode without migration.
     var pageGrids: [ActivityGrid?]?
     var customTitle: String?
-    var title: String { customTitle ?? "Group \(id)" }
+    /// The number on the group's tab, kept by `ActivityBoards`: its place among the
+    /// groups that have one. Nil for an app page, and in boards saved before it existed.
+    fileprivate(set) var number: Int?
+    /// A group nobody named is called by its number.
+    var title: String { customTitle ?? appPage?.title ?? "Group \(number ?? id)" }
     /// The group's own terminal colors: an installed theme ID, `TerminalTheme.defaultScheme`,
     /// or nil to follow the current theme.
     var colorScheme: String?
     /// The program logo (a ProgramLogos name) shown before the group's name, or nil for none.
     var icon: String?
+    /// The page an empty group shows; it also gives the group its name and icon.
+    var appPage: AppPage?
     /// The explicit sections in slot order, with their layouts. Empty sections
     /// and out-of-range breaks drop out.
     private var sections: [(range: Range<Int>, grid: ActivityGrid)] {
@@ -835,16 +868,29 @@ struct ActivityBoard: Codable, Identifiable, Equatable {
 // Stable storage slots keep board membership intact across window restoration.
 // Visible shortcut numbers are derived from the current page's order.
 struct ActivityBoards: Codable, Equatable {
-    private(set) var boards = [ActivityBoard(id: 1)]
+    private(set) var boards = [ActivityBoard(id: 1)] { didSet { renumber() } }
     private(set) var selected = 1
     private var index: Int { boards.firstIndex { $0.id == selected } ?? 0 }
     var current: ActivityBoard { boards[index] }
 
-    init() {}
+    init() { renumber() }
+
+    private mutating func renumber() {
+        var next = 1
+        for i in boards.indices {
+            let number = boards[i].appPage == nil ? next : nil
+            if number != nil { next += 1 }
+            if boards[i].number != number { boards[i].number = number }
+        }
+    }
+
+    /// The groups that have a number and a shortcut: all but those showing an app page.
+    var numbered: [ActivityBoard] { boards.filter { $0.appPage == nil } }
 
     init(board: ActivityBoard) {
         boards = [board]
         selected = board.id
+        renumber()
     }
 
     // Detaching transfers the whole board, including explicit pages and layout.
@@ -857,16 +903,15 @@ struct ActivityBoards: Codable, Equatable {
         return board
     }
 
-    // Keep a transferred group separate, with its name, layout and selected page.
+    // Keep a transferred group separate, with the name it was given, layout and selected page.
     // Only window-local IDs and storage slots need to change on collision.
     mutating func receiveGroup(_ board: ActivityBoard, slots: [Int]) {
         precondition(slots.count == board.slots.count && Set(slots).count == slots.count)
         precondition(Set(boards.flatMap(\.slots)).isDisjoint(with: slots))
         let id = boards.contains(where: { $0.id == board.id }) ? (boards.map(\.id).max() ?? 0) + 1 : board.id
-        let title = board.customTitle ?? (id == board.id ? nil : board.title)
         boards.append(ActivityBoard(id: id, grid: board.grid, slots: slots, page: board.page,
-                                    pageBreaks: board.pageBreaks, pageGrids: board.pageGrids, customTitle: title,
-                                    colorScheme: board.colorScheme, icon: board.icon))
+                                    pageBreaks: board.pageBreaks, pageGrids: board.pageGrids, customTitle: board.customTitle,
+                                    colorScheme: board.colorScheme, icon: board.icon, appPage: board.appPage))
         selected = id
     }
 
@@ -883,6 +928,12 @@ struct ActivityBoards: Codable, Equatable {
     mutating func setIcon(_ id: Int, to icon: String?) {
         guard let i = boards.firstIndex(where: { $0.id == id }) else { return }
         boards[i].icon = icon
+    }
+
+    /// Makes the current group show `page`, or its layout choices for nil.
+    mutating func setAppPage(_ page: AppPage?) {
+        guard current.slots.isEmpty else { return }
+        boards[index].appPage = page
     }
 
     mutating func setColorScheme(_ id: Int, to scheme: String?) {

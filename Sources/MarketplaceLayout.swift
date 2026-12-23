@@ -79,6 +79,8 @@ struct MarketplaceTabBar<Content: View>: View {
 struct MarketplaceSearchField: View {
     let prompt: String
     @Binding var text: String
+    /// Nil fills the space it is given.
+    var width: CGFloat? = MarketplaceMetrics.searchWidth
 
     var body: some View {
         HStack(spacing: 6) {
@@ -90,7 +92,7 @@ struct MarketplaceSearchField: View {
             }
         }
         .bananaTypography(.secondary).padding(.horizontal, 10)
-        .frame(width: MarketplaceMetrics.searchWidth, height: 30)
+        .frame(width: width, height: 30)
         .background(Color.white.opacity(0.05), in: Capsule())
     }
 }

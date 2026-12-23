@@ -13,6 +13,12 @@ enum ProcessResourcesChecks {
         precondition(!ProcessResources(cpuPercent: 4.9, memoryBytes: 0, processCount: 1).isNotable)
         precondition(ProcessResources(cpuPercent: 80, memoryBytes: 0, processCount: 1).isHot)
 
+        // A group's total adds up its terminals.
+        let parts = [ProcessResources(cpuPercent: 60.4, memoryBytes: 1_073_741_824, processCount: 3),
+                     ProcessResources(cpuPercent: 40.2, memoryBytes: 536_870_912, processCount: 1)]
+        precondition(ProcessResources.total(parts)?.detail == "CPU 101% · 1.5 GB · 4 processes")
+        precondition(ProcessResources.total(parts)?.compact == "101% · 1.5 GB" && ProcessResources.total([]) == nil)
+
         // A child that spins counts toward the shell that started it.
         let spinner = Process()
         spinner.executableURL = URL(fileURLWithPath: "/bin/sh")

@@ -3,19 +3,53 @@ import SwiftUI
 
 // MARK: - Items
 
-/// One card in the marketplace: a zsh extension or a built-in terminal feature.
+/// What an extension is for. The sidebar and the page list these in order.
+private enum ExtensionCategory: String, CaseIterable {
+    case monitoring = "Usage", typing = "Typing", colors = "Command Colors", history = "History and Folders",
+         vim = "Vim", help = "Command Help", building = "Building", other = "More"
+
+    var icon: String {
+        switch self {
+        case .monitoring: return "gauge.with.dots.needle.33percent"
+        case .typing: return "text.cursor"
+        case .colors: return "paintpalette"
+        case .history: return "clock.arrow.circlepath"
+        case .vim: return "keyboard"
+        case .help: return "lightbulb"
+        case .building: return "hammer"
+        case .other: return "puzzlepiece.extension"
+        }
+    }
+
+    var subtitle: String {
+        switch self {
+        case .monitoring: return "AI plans · CPU · Memory"
+        case .typing: return "Suggestions · Brackets"
+        case .colors: return "Syntax highlighting"
+        case .history: return "Search · Quick lists"
+        case .vim: return "Keys · Clipboard"
+        case .help: return "Fixes · Aliases"
+        case .building: return "Xcode projects"
+        case .other: return "From Homebrew"
+        }
+    }
+}
+
+/// One row in the marketplace: a zsh extension or a built-in terminal feature.
 private enum ExtensionItem: Hashable, Identifiable {
     case plugin(ShellPlugin)
     case usage
     case resources
+    case groupResources
 
-    static let builtIns: [ExtensionItem] = [.usage, .resources]
+    static let builtIns: [ExtensionItem] = [.usage, .resources, .groupResources]
 
     /// The setting a built-in feature's switch turns on and off.
     var builtInKey: String? {
         switch self {
         case .usage: return TerminalReadouts.usageKey
         case .resources: return TerminalReadouts.resourcesKey
+        case .groupResources: return TerminalReadouts.groupResourcesKey
         case .plugin: return nil
         }
     }
@@ -24,26 +58,65 @@ private enum ExtensionItem: Hashable, Identifiable {
         switch self {
         case .usage: return "builtin-ai-usage"
         case .resources: return "builtin-resources"
+        case .groupResources: return "builtin-group-resources"
         case .plugin(let plugin): return "plugin-" + plugin.id
         }
     }
 
-    /// “zsh-history-substring-search” → “History Substring Search”.
+    /// Named for what it does. An extension without a name here uses its package's:
+    /// “zsh-some-plugin” → “Some Plugin”.
     var name: String {
         switch self {
         case .usage: return "AI Usage"
-        case .resources: return "CPU and Memory"
+        case .resources: return "Terminal Usage"
+        case .groupResources: return "Group Usage"
         case .plugin(let plugin):
-            if plugin == .xcodeBuild { return "Xcode Quick Build" }
+            switch plugin.id {
+            case ShellPlugin.suggestions.id: return "Suggestions"
+            case ShellPlugin.highlighting.id: return "Syntax Colors"
+            case ShellPlugin.corrections.id: return "Command Fixes"
+            case ShellPlugin.xcodeBuild.id: return "Xcode Quick Build"
+            case "zsh-autopair": return "Auto Pair"
+            case "zsh-fast-syntax-highlighting": return "Detailed Syntax Colors"
+            case "zsh-history-substring-search": return "History Search"
+            case "zsh-navigation-tools": return "Quick Lists"
+            case "zsh-system-clipboard": return "Vim Clipboard"
+            case "zsh-vi-mode": return "Vim Keys"
+            case "zsh-you-should-use": return "Alias Reminders"
+            default: break
+            }
             let base = plugin.id.hasPrefix("zsh-") ? String(plugin.id.dropFirst(4)) : plugin.id
             return base.split(separator: "-").map { $0.prefix(1).uppercased() + $0.dropFirst() }.joined(separator: " ")
         }
+    }
+
+    var category: ExtensionCategory {
+        switch self {
+        case .usage, .resources, .groupResources: return .monitoring
+        case .plugin(let plugin):
+            switch plugin.id {
+            case ShellPlugin.suggestions.id, "zsh-autopair": return .typing
+            case ShellPlugin.highlighting.id, "zsh-fast-syntax-highlighting": return .colors
+            case "zsh-history-substring-search", "zsh-navigation-tools": return .history
+            case "zsh-vi-mode", "zsh-system-clipboard": return .vim
+            case ShellPlugin.corrections.id, "zsh-you-should-use": return .help
+            case ShellPlugin.xcodeBuild.id: return .building
+            default: return .other
+            }
+        }
+    }
+
+    /// Extensions that build on another in their category come after it.
+    var isAddition: Bool {
+        guard case .plugin(let plugin) = self else { return false }
+        return ["zsh-autopair", "zsh-fast-syntax-highlighting", "zsh-system-clipboard"].contains(plugin.id)
     }
 
     var identifier: String {
         switch self {
         case .usage: return "ai-usage"
         case .resources: return "resource-usage"
+        case .groupResources: return "group-resource-usage"
         case .plugin(let plugin): return plugin.id
         }
     }
@@ -52,6 +125,7 @@ private enum ExtensionItem: Hashable, Identifiable {
         switch self {
         case .usage: return "gauge.with.dots.needle.33percent"
         case .resources: return "cpu"
+        case .groupResources: return "square.stack.3d.up"
         case .plugin(let plugin):
             switch plugin.id {
             case ShellPlugin.suggestions.id: return "text.line.last.and.arrowtriangle.forward"
@@ -62,18 +136,45 @@ private enum ExtensionItem: Hashable, Identifiable {
             case "zsh-vi-mode": return "keyboard"
             case "zsh-history-substring-search": return "clock.arrow.circlepath"
             case "zsh-you-should-use": return "lightbulb"
+            case "zsh-fast-syntax-highlighting": return "paintpalette"
+            case "zsh-navigation-tools": return "folder"
             case "zsh-system-clipboard": return "doc.on.clipboard"
             default: return "puzzlepiece.extension"
             }
         }
     }
 
-    var kindTitle: String {
+    /// What it does, in one short line. Homebrew's own descriptions vary too much in
+    /// style and length to scan, so known extensions have one written here.
+    var tagline: String? {
         switch self {
-        case .plugin: return "Shell extension"
-        case .usage, .resources: return "Terminal readout"
+        case .usage: return "Plan limits of Claude, Cursor and Grok"
+        case .resources: return "CPU and memory of each terminal"
+        case .groupResources: return "Total CPU and memory of each group"
+        case .plugin(let plugin):
+            switch plugin.id {
+            case ShellPlugin.suggestions.id: return "Suggests commands from your history"
+            case ShellPlugin.highlighting.id: return "Colors commands as you type"
+            case ShellPlugin.corrections.id: return "Type f after a failed command to see fixes"
+            case ShellPlugin.xcodeBuild.id: return "Type xb to run an open Xcode project"
+            case "zsh-autopair": return "Closes brackets and quotes for you"
+            case "zsh-fast-syntax-highlighting": return "Colors commands in more detail"
+            case "zsh-history-substring-search": return "Finds past commands by any part"
+            case "zsh-navigation-tools": return "Browses history, folders and processes"
+            case "zsh-system-clipboard": return "Connects Vim keys to the Mac clipboard"
+            case "zsh-vi-mode": return "Edits the command line with Vim keys"
+            case "zsh-you-should-use": return "Reminds you when a command has an alias"
+            default: return nil
+            }
         }
     }
+
+    /// The setting that turns it on, and its value before anyone changes it.
+    var enabledSetting: (key: String, initial: Bool) {
+        if case .plugin(let plugin) = self { return ("plugin." + plugin.id, false) }
+        return (builtInKey ?? "", true)
+    }
+
 }
 
 // MARK: - Marketplace
@@ -81,25 +182,15 @@ private enum ExtensionItem: Hashable, Identifiable {
 struct ExtensionMarketplaceView: View {
     @ObservedObject private var catalog = PluginCatalog.shared
 
-    fileprivate enum Section: String, CaseIterable {
-        case discover = "Discover", installed = "Installed", updates = "Updates"
-        var icon: String {
-            switch self {
-            case .discover: return "sparkles"
-            case .installed: return "checkmark.circle"
-            case .updates: return "arrow.down.circle"
-            }
-        }
-    }
-
-    @State private var section = Section.discover
     @State private var query = ""
+    /// The category picked in the sidebar; nil shows them all.
+    @State private var category: ExtensionCategory?
     @State private var selection: ExtensionItem?
     @State private var removal: ShellPlugin?
 
     private let initialSelection: String?
 
-    /// `initialSelection` opens the inspector on an extension ID.
+    /// `initialSelection` opens a category by name, or the inspector on an extension ID.
     init(initialSelection: String? = nil) { self.initialSelection = initialSelection }
 
     // MARK: State
@@ -107,7 +198,7 @@ struct ExtensionMarketplaceView: View {
     private func isInstalled(_ item: ExtensionItem) -> Bool {
         switch item {
         case .plugin(let plugin): return catalog.installed.contains(plugin)
-        case .usage, .resources: return true
+        case .usage, .resources, .groupResources: return true
         }
     }
 
@@ -116,32 +207,30 @@ struct ExtensionMarketplaceView: View {
         return !formula.isInstalled(in: catalog.pluginsDirectory.appendingPathComponent(plugin.id))
     }
 
-    private var updates: [ShellPlugin] { catalog.results(matching: "", installedOnly: true).filter(hasUpdate) }
-
-    private func plugins(for section: Section) -> [ShellPlugin] {
-        let all = catalog.results(matching: query, installedOnly: section != .discover)
-        let sorted = all.sorted { ExtensionItem.plugin($0).name.localizedStandardCompare(ExtensionItem.plugin($1).name) == .orderedAscending }
-        return section == .updates ? sorted.filter(hasUpdate) : sorted
+    /// Each category with what matches the search, by the names shown here as well as the package's.
+    private var groups: [Group] {
+        let found = Set(catalog.results(matching: query))
+        let plugins = catalog.results(matching: "").filter { plugin in
+            let item = ExtensionItem.plugin(plugin)
+            return found.contains(plugin)
+                || ExtensionIndex.matches(query, in: [item.name, item.identifier, item.tagline ?? "", item.category.rawValue])
+        }.map(ExtensionItem.plugin)
+        let builtIns = ExtensionItem.builtIns.filter {
+            ExtensionIndex.matches(query, in: [$0.name, $0.identifier, summary($0), $0.category.rawValue])
+        }
+        let items = Dictionary(grouping: builtIns + plugins, by: \.category)
+        return ExtensionCategory.allCases.compactMap { category in
+            items[category].map { (category, $0.filter { !$0.isAddition } + $0.filter(\.isAddition)) }
+        }
     }
 
     // MARK: Body
 
     var body: some View {
         HStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: MarketplaceMetrics.headerSpacing) {
-                header
-                ScrollView {
-                    VStack(alignment: .leading, spacing: MarketplaceMetrics.contentSpacing) {
-                        toolbar
-                        notices
-                        content
-                    }
-                    .padding(.bottom, MarketplaceMetrics.bottomPadding)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
+            GeometryReader { geometry in
+                page(narrow: geometry.size.width < 660)
             }
-            .padding(.horizontal, MarketplaceMetrics.horizontalPadding).padding(.top, MarketplaceMetrics.topPadding)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             if let item = selection {
                 Divider()
                 inspector(for: item)
@@ -150,8 +239,12 @@ struct ExtensionMarketplaceView: View {
             }
         }
         .animation(.easeOut(duration: 0.18), value: selection)
+        // A search looks in every category; one can be picked again to narrow it.
+        .onChange(of: query) { if !$0.isEmpty { category = nil } }
         .onAppear {
-            if let id = initialSelection {
+            if let id = initialSelection.flatMap(ExtensionCategory.init(rawValue:)) {
+                category = id
+            } else if let id = initialSelection {
                 selection = ExtensionItem.builtIns.first { $0.identifier == id } ?? .plugin(ShellPlugin(id: id))
             }
         }
@@ -166,29 +259,96 @@ struct ExtensionMarketplaceView: View {
         }
     }
 
+    private func page(narrow: Bool) -> some View {
+        let groups = groups
+        // A category that no longer has anything to show gives way to all of them.
+        let current = category.flatMap { picked in groups.contains { $0.category == picked } ? picked : nil }
+        return VStack(alignment: .leading, spacing: MarketplaceMetrics.headerSpacing) {
+            header
+            if narrow {
+                HStack(spacing: 10) {
+                    categoryMenu(groups, current: current)
+                    Spacer(minLength: 0)
+                    MarketplaceSearchField(prompt: "Search extensions", text: $query)
+                }
+            }
+            HStack(alignment: .top, spacing: 16) {
+                if !narrow {
+                    sidebar(groups, current: current).frame(width: 252)
+                    Divider()
+                }
+                ScrollView {
+                    VStack(alignment: .leading, spacing: MarketplaceMetrics.contentSpacing) {
+                        notices
+                        content(groups.filter { current == nil || $0.category == current })
+                    }
+                    .padding(.bottom, MarketplaceMetrics.bottomPadding)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .id(current)
+            }
+        }
+        .padding(.horizontal, MarketplaceMetrics.horizontalPadding).padding(.top, MarketplaceMetrics.topPadding)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    private func sidebar(_ groups: [Group], current: ExtensionCategory?) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            MarketplaceSearchField(prompt: "Search extensions", text: $query, width: nil)
+            ScrollView {
+                VStack(spacing: 4) {
+                    sidebarRow("All", subtitle: "Every extension", icon: "square.grid.2x2",
+                               count: groups.reduce(0) { $0 + $1.items.count }, selected: current == nil) { category = nil }
+                    ForEach(groups, id: \.category) { group in
+                        sidebarRow(group.category.rawValue, subtitle: group.category.subtitle, icon: group.category.icon,
+                                   count: group.items.count, selected: current == group.category) { category = group.category }
+                    }
+                }
+                .padding(.bottom, MarketplaceMetrics.bottomPadding)
+            }
+        }
+    }
+
+    /// Looks like a row of the Settings sidebar.
+    private func sidebarRow(_ title: String, subtitle: String, icon: String, count: Int, selected: Bool,
+                            pick: @escaping () -> Void) -> some View {
+        LibraryRow(selected: selected, select: pick) {
+            HStack {
+                Image(systemName: icon)
+                    .font(.system(size: 14, weight: .medium)).foregroundStyle(Color.accentColor)
+                    .frame(width: 34, height: 34)
+                    .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: SurfaceRadius.tile))
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title).lineLimit(1)
+                    Text(subtitle).bananaTypography(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Spacer(minLength: 0)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityValue(count == 1 ? "1 extension" : "\(count) extensions")
+        } action: {
+            Text("\(count)").bananaTypography(.caption).monospacedDigit().foregroundStyle(.secondary)
+                .padding(.trailing, 4).allowsHitTesting(false).accessibilityHidden(true)
+        }
+    }
+
+    /// The sidebar's categories where there is no room for it.
+    private func categoryMenu(_ groups: [Group], current: ExtensionCategory?) -> some View {
+        Picker("Category", selection: Binding(get: { current }, set: { category = $0 })) {
+            Text("All").tag(ExtensionCategory?.none)
+            ForEach(groups, id: \.category) { Text($0.category.rawValue).tag(Optional($0.category)) }
+        }
+        .labelsHidden().fixedSize()
+    }
+
     private var header: some View {
-        MarketplaceHeader(title: "Extensions", subtitle: "Zsh add-ons. Changes apply to new zsh tabs.") {
+        MarketplaceHeader(title: "Extensions", subtitle: "Usage switches apply right away, the rest in new zsh tabs.") {
             Button { Task { await catalog.refresh() } } label: {
                 if catalog.refreshing { ProgressView().controlSize(.small) } else { Image(systemName: "arrow.clockwise") }
             }
             .buttonStyle(MarketIconButtonStyle()).disabled(catalog.refreshing)
             .help("Refresh the Homebrew catalog").accessibilityLabel("Refresh Homebrew catalog")
-        }
-    }
-
-    private var toolbar: some View {
-        let pending = updates.count
-        return HStack(spacing: 10) {
-            MarketplaceTabBar {
-                ForEach(Section.allCases, id: \.self) { item in
-                    if item != .updates || pending > 0 || section == .updates {
-                        MarketplaceTab(title: item.rawValue, icon: item.icon, selected: section == item,
-                                       badge: item == .updates ? pending : nil) { section = item }
-                    }
-                }
-            }
-            Spacer(minLength: 8)
-            MarketplaceSearchField(prompt: "Search extensions", text: $query)
         }
     }
 
@@ -212,12 +372,6 @@ struct ExtensionMarketplaceView: View {
         .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.white.opacity(0.07)))
     }
 
-    /// Built-in features are always installed, so they show outside Updates when the search matches.
-    private var builtIns: [ExtensionItem] {
-        guard section != .updates else { return [] }
-        return ExtensionItem.builtIns.filter { ExtensionIndex.matches(query, in: [$0.name, $0.identifier, summary($0)]) }
-    }
-
     /// Readouts apply at the next status update, within a second.
     private struct ReadoutSwitch: View {
         let item: ExtensionItem
@@ -232,52 +386,68 @@ struct ExtensionMarketplaceView: View {
         }
     }
 
-    @ViewBuilder private var content: some View {
-        let plugins = plugins(for: section)
-        let builtIns = builtIns
-        if plugins.isEmpty && builtIns.isEmpty {
+    private typealias Group = (category: ExtensionCategory, items: [ExtensionItem])
+
+    /// Two columns of categories, read down and then across; a narrow page has one.
+    @ViewBuilder private func content(_ groups: [Group]) -> some View {
+        if groups.isEmpty {
             emptyState
         } else {
-            VStack(alignment: .leading, spacing: MarketplaceMetrics.shelfSpacing) {
-            if !builtIns.isEmpty {
-                shelf("Terminal", subtitle: "Built into bananaShell. Applies to open terminals.", count: builtIns.count, items: builtIns)
+            let split = Self.split(groups)
+            ViewThatFits(in: .horizontal) {
+                if split < groups.count {
+                    HStack(alignment: .top, spacing: MarketplaceMetrics.shelfSpacing) {
+                        column(groups[..<split]).frame(minWidth: 400, idealWidth: 400)
+                        column(groups[split...]).frame(minWidth: 400, idealWidth: 400)
+                    }
+                }
+                column(groups[...])
             }
-            if !plugins.isEmpty {
-                shelf(section == .updates ? "Updates available" : "Shell extensions",
-                      subtitle: section == .updates ? "Newer releases from Homebrew."
-                        : "Installed into bananaShell only, never into your Homebrew prefix.",
-                      count: plugins.count, items: plugins.map(ExtensionItem.plugin))
-            }
-            }
+        }
+    }
+
+    /// How many categories go in the first column to make the two closest in height.
+    private static func split(_ groups: [Group]) -> Int {
+        // A title takes about as much room as a row.
+        let heights = groups.map { $0.items.count + 1 }
+        let total = heights.reduce(0, +)
+        return (1...groups.count).min { a, b in
+            abs(total - 2 * heights.prefix(a).reduce(0, +)) < abs(total - 2 * heights.prefix(b).reduce(0, +))
+        } ?? groups.count
+    }
+
+    private func column(_ groups: ArraySlice<Group>) -> some View {
+        VStack(alignment: .leading, spacing: MarketplaceMetrics.shelfSpacing) {
+            ForEach(Array(groups), id: \.category) { list($0.category.rawValue, $0.items) }
         }
     }
 
     private var emptyState: some View {
-        MarketplaceEmptyState(
-            symbol: catalog.refreshing ? "hourglass" : section == .installed && query.isEmpty ? "tray" : "magnifyingglass",
-            message: catalog.refreshing ? "Searching the catalog…"
-                : section == .updates ? "Everything is up to date."
-                : section == .installed && query.isEmpty ? "Extensions you install appear here." : "No matching extensions.")
+        MarketplaceEmptyState(symbol: catalog.refreshing ? "hourglass" : "magnifyingglass",
+                              message: catalog.refreshing ? "Searching the catalog…" : "No matching extensions.")
     }
 
-    private func shelf(_ title: String, subtitle: String, count: Int, items: [ExtensionItem]) -> some View {
+    private func list(_ title: String, _ items: [ExtensionItem]) -> some View {
         VStack(alignment: .leading, spacing: MarketplaceMetrics.shelfHeaderSpacing) {
-            MarketplaceShelfHeader(title: title, subtitle: subtitle) {
-                Text("\(count)").bananaTypography(.caption).foregroundStyle(.secondary).monospacedDigit()
+            MarketplaceShelfHeader(title: title, subtitle: nil) { EmptyView() }
+            VStack(spacing: 0) {
+                ForEach(items) { item in
+                    if item != items.first { Divider().padding(.leading, ExtensionRowMetrics.textInset) }
+                    row(item)
+                }
             }
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 270), spacing: MarketplaceMetrics.gridColumnSpacing)],
-                      spacing: MarketplaceMetrics.gridRowSpacing) {
-                ForEach(items) { item in card(item) }
-            }
+            .background(Color.white.opacity(0.035))
+            .clipShape(RoundedRectangle(cornerRadius: 10))
+            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.white.opacity(0.08)).allowsHitTesting(false))
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    // MARK: Cards
+    // MARK: Rows
 
-    private func card(_ item: ExtensionItem) -> some View {
-        let installed = isInstalled(item)
-        return ExtensionCard(item: item, summary: summary(item), meta: meta(item), installed: installed,
-                             selected: selection == item) {
+    private func row(_ item: ExtensionItem) -> some View {
+        ExtensionRow(item: item, summary: item.tagline ?? summary(item), installed: isInstalled(item),
+                     selected: selection == item) {
             selection = selection == item ? nil : item
         } accessory: {
             accessory(for: item, compact: true)
@@ -289,24 +459,14 @@ struct ExtensionMarketplaceView: View {
         case .plugin(let plugin): return catalog.formulae[plugin]?.desc ?? plugin.detail
         case .usage: return "Show the plan limits Claude, Cursor and Grok report on each terminal's card."
         case .resources: return "Show CPU and memory for each terminal's processes on its tab and card."
+        case .groupResources: return "Show the total CPU and memory of a group's terminals under its name."
         }
     }
 
-    private func meta(_ item: ExtensionItem) -> [String] {
-        switch item {
-        case .usage, .resources: return ["Built-in"]
-        case .plugin(let plugin):
-            guard let formula = catalog.formulae[plugin] else {
-                return ShellPlugin.localExtensions.contains(plugin) ? ["Bundled"] : ["Local copy"]
-            }
-            return ["v" + formula.versions.stable, formula.license]
-        }
-    }
-
-    /// Install, update or enable controls. Cards show the compact form; the inspector shows the large one.
+    /// Install, update or enable controls. Rows show the compact form; the inspector shows the large one.
     @ViewBuilder private func accessory(for item: ExtensionItem, compact: Bool) -> some View {
         switch item {
-        case .usage, .resources:
+        case .usage, .resources, .groupResources:
             ReadoutSwitch(item)
         case .plugin(let plugin):
             if catalog.installed.contains(plugin) {
@@ -320,7 +480,16 @@ struct ExtensionMarketplaceView: View {
         }
     }
 
-    private func installButton(_ plugin: ShellPlugin, updating: Bool, compact: Bool) -> some View {
+    /// Only an update stands out in the list; a column of filled Install buttons would drown the names.
+    @ViewBuilder private func installButton(_ plugin: ShellPlugin, updating: Bool, compact: Bool) -> some View {
+        if compact && !updating {
+            installAction(plugin, updating: updating, compact: compact).buttonStyle(.bordered)
+        } else {
+            installAction(plugin, updating: updating, compact: compact).buttonStyle(.borderedProminent)
+        }
+    }
+
+    private func installAction(_ plugin: ShellPlugin, updating: Bool, compact: Bool) -> some View {
         let busy = catalog.installing == plugin.id
         return Button {
             Task { await catalog.install(plugin) }
@@ -331,7 +500,7 @@ struct ExtensionMarketplaceView: View {
             }
             .frame(maxWidth: compact ? nil : .infinity)
         }
-        .buttonStyle(.borderedProminent).controlSize(compact ? .small : .large)
+        .controlSize(compact ? .small : .large)
         .disabled(catalog.changingInstallation)
         .accessibilityLabel((updating ? "Update " : "Install ") + plugin.id)
     }
@@ -343,7 +512,7 @@ struct ExtensionMarketplaceView: View {
         return ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 HStack {
-                    MarketplaceEyebrow(item.kindTitle)
+                    MarketplaceEyebrow(item.category.rawValue)
                     Spacer()
                     Button { selection = nil } label: { Image(systemName: "xmark") }
                         .buttonStyle(.borderless).keyboardShortcut(.cancelAction).help("Close")
@@ -384,7 +553,7 @@ struct ExtensionMarketplaceView: View {
 
     @ViewBuilder private func inspectorActions(_ item: ExtensionItem) -> some View {
         switch item {
-        case .usage, .resources:
+        case .usage, .resources, .groupResources:
             enabledRow("Applies to open terminals.") { ReadoutSwitch(item) }
         case .plugin(let plugin) where catalog.installed.contains(plugin):
             VStack(alignment: .leading, spacing: 10) {
@@ -406,6 +575,10 @@ struct ExtensionMarketplaceView: View {
         case .resources:
             info("Source", "bananaShell")
             info("Shows", "CPU and memory on cards; a CPU badge on busy tabs")
+        case .groupResources:
+            info("Source", "bananaShell")
+            info("Shows", "Total CPU and memory under each group's name")
+            info("CPU", "100% is one full core")
         case .plugin(let plugin):
             let formula = catalog.formulae[plugin]
             info("Source", formula == nil ? (ShellPlugin.localExtensions.contains(plugin) ? "bananaShell" : "Installed copy") : "Homebrew")
@@ -463,7 +636,7 @@ struct ExtensionMarketplaceView: View {
 
 // MARK: - Pieces
 
-/// A rounded symbol tile; tinted with the accent once installed.
+/// A rounded symbol tile; tinted with the accent while in use.
 private struct ExtensionIcon: View {
     let symbol: String
     let installed: Bool
@@ -481,55 +654,51 @@ private struct ExtensionIcon: View {
     }
 }
 
-private struct ExtensionCard<Accessory: View>: View {
+private enum ExtensionRowMetrics {
+    static let icon: CGFloat = 32
+    static let spacing: CGFloat = 12
+    static let padding: CGFloat = 12
+    static let textInset = padding + icon + spacing
+}
+
+/// Icon, name, what it does, and its switch or Install button. Version, license and
+/// the package name are in the inspector.
+private struct ExtensionRow<Accessory: View>: View {
     let item: ExtensionItem
     let summary: String
-    let meta: [String]
     let installed: Bool
     let selected: Bool
     let open: () -> Void
-    @ViewBuilder let accessory: () -> Accessory
+    let accessory: () -> Accessory
+    @AppStorage private var enabled: Bool
     @State private var hovering = false
 
+    init(item: ExtensionItem, summary: String, installed: Bool, selected: Bool,
+         open: @escaping () -> Void, @ViewBuilder accessory: @escaping () -> Accessory) {
+        self.item = item; self.summary = summary; self.installed = installed; self.selected = selected
+        self.open = open; self.accessory = accessory
+        let setting = item.enabledSetting
+        _enabled = AppStorage(wrappedValue: setting.initial, setting.key)
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .top, spacing: 12) {
-                ExtensionIcon(symbol: item.symbol, installed: installed)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(item.name).bananaTypography(.headline, size: 13.5).lineLimit(1)
-                    Text(item.identifier).font(TabTypography.path(size: 10.5)).foregroundStyle(.secondary).lineLimit(1)
-                }
-                Spacer(minLength: 4)
-                if installed {
-                    Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.accentColor).font(.system(size: 13))
-                        .accessibilityLabel("Installed")
-                }
+        HStack(spacing: ExtensionRowMetrics.spacing) {
+            ExtensionIcon(symbol: item.symbol, installed: installed && enabled, size: ExtensionRowMetrics.icon)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.name).bananaTypography(.headline, size: 13.5).lineLimit(1)
+                Text(summary).bananaTypography(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
-            Text(summary).bananaTypography(.secondary).foregroundStyle(.secondary).lineLimit(2)
-                .frame(maxWidth: .infinity, minHeight: 34, alignment: .topLeading)
-            HStack(spacing: 5) {
-                ForEach(meta, id: \.self) { badge($0) }
-                Spacer(minLength: 6)
-                accessory()
-            }
-            .frame(height: 24)
+            Spacer(minLength: 8)
+            accessory().fixedSize()
         }
-        .padding(14)
-        .background(Color.white.opacity(hovering || selected ? 0.06 : 0.035), in: RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(
-            selected ? Color.accentColor : .white.opacity(hovering ? 0.14 : 0.08), lineWidth: selected ? 2 : 1))
-        .contentShape(RoundedRectangle(cornerRadius: 10))
+        .padding(.horizontal, ExtensionRowMetrics.padding).padding(.vertical, 9)
+        .background(selected ? Color.accentColor.opacity(0.18) : Color.white.opacity(hovering ? 0.04 : 0))
+        .contentShape(Rectangle())
         .onTapGesture(perform: open)
         .onHover { hovering = $0 }
         .animation(.easeOut(duration: 0.12), value: hovering)
+        .help(summary)
         .accessibilityElement(children: .contain)
         .accessibilityAction(named: "Show details", open)
-    }
-
-    private func badge(_ text: String) -> some View {
-        Text(text).bananaTypography(.caption, size: 10.5).lineLimit(1)
-            .padding(.horizontal, 6).padding(.vertical, 2)
-            .foregroundStyle(.secondary)
-            .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 4))
     }
 }

@@ -180,6 +180,8 @@ struct PromptSettings: View {
     let didChange: () -> Void
     let engineTools: PromptEngineTools
     @AppStorage("restoreLastWindow") private var restoreLastWindow = true
+    @AppStorage(CloseConfirmation.pageKey) private var confirmClosingPage = true
+    @AppStorage(CloseConfirmation.groupKey) private var confirmClosingGroup = true
     @AppStorage(AlertDestination.storageKey) private var alertDestination = AlertDestination.notch
     @AppStorage(GazeFocus.enabledKey) private var gazeFocusEnabled = false
     @AppStorage(GazeFocus.markerKey) private var gazeShowMarker = false
@@ -206,7 +208,7 @@ struct PromptSettings: View {
         }
         var subtitle: String {
             switch self {
-            case .general: return "Windows · Startup"
+            case .general: return "Windows · Startup · Closing"
             case .alerts: return "Notch · Banners"
             case .shortcuts: return "Groups · Pages · Terminals"
             case .experimental: return "Look to focus · Camera"
@@ -215,7 +217,7 @@ struct PromptSettings: View {
         /// Words that find the section in search.
         var keywords: String {
             switch self {
-            case .general: return "window restore size position startup launch"
+            case .general: return "window restore size position startup launch close confirm ask page group"
             case .alerts: return "notification notch claude completion banner"
             case .shortcuts: return "keyboard shortcut key create select group page terminal notch"
             case .experimental: return "beta eye gaze look focus camera terminal calibration"
@@ -312,6 +314,18 @@ struct PromptSettings: View {
                 SettingsRow(title: "Restore window size and position",
                             detail: "Terminals and their processes reconnect either way.") {
                     Toggle("Restore window size and position", isOn: $restoreLastWindow)
+                        .labelsHidden().toggleStyle(.switch).controlSize(.small)
+                }
+            }
+            SettingsLabel("Ask before closing")
+            SettingsBox {
+                SettingsRow(title: "Pages", detail: "Closing a page ends its terminals.") {
+                    Toggle("Ask before closing a page", isOn: $confirmClosingPage)
+                        .labelsHidden().toggleStyle(.switch).controlSize(.small)
+                }
+                Divider()
+                SettingsRow(title: "Groups", detail: "Closing a group ends the terminals on all its pages.") {
+                    Toggle("Ask before closing a group", isOn: $confirmClosingGroup)
                         .labelsHidden().toggleStyle(.switch).controlSize(.small)
                 }
             }
