@@ -80,6 +80,16 @@ For API keys, click **Add Key → Add API Key or .p8 File…**, enter a name, an
 
 The same window takes `.p8` private keys, such as those for App Store Connect and Apple Push Notification service. Click **Choose File…**, drop the file on the window, or paste its whole contents. bananaShell checks that the key is complete and has no passphrase, then stores a copy in Keychain; the original file is left in place. **Key ID** is filled in from names like `AuthKey_ABC123DEFG.p8`, and **Issuer ID** is optional; both can be searched and copied. **Export .p8…** saves the key as a file again, readable only by you. Apple lets you download each key only once, so keep the original in a safe place too.
 
+### Keys from the terminal
+
+In a bananaShell zsh terminal, the `banana` command reaches your saved API keys. Claude learns about it when a session starts, so you can also just ask, for example “save the OpenAI key in my .env file” or “run the server with my OpenAI key”. Sessions that were already running learn about it when you restart them.
+
+- `banana keys list` shows names and services, never values.
+- `banana keys add --name OpenAI` opens a window where you enter the value. `banana keys add --from .env --var OPENAI_API_KEY` takes it from a file, and `--from AuthKey_ABC123DEFG.p8` saves a private key. Nothing is saved until you click **Save API Key**.
+- `banana keys run OpenAI --env OPENAI_API_KEY -- npm start` runs one command with the key in its environment. bananaShell shows the full command each time and runs it only after you click **Allow Once**; Return and Escape refuse.
+
+bananaShell never prints a value, but a command you allow can read it, and anything it prints is visible to Claude. Don't paste keys into a chat: they are sent to the AI provider and stay in the conversation.
+
 ## Notifications
 
 In **Settings › Notifications**, choose whether Claude completion alerts appear in the **Notch** (default) or in **Notification Center**. Alerts go to only the selected place, never both.

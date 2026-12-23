@@ -20,6 +20,7 @@ swiftterm_products=${SWIFTTERM_PRODUCTS:-build/DerivedData/Build/Products/Debug}
 # name|sources (the check file is added automatically)|extra: zstd or swiftterm
 checks=(
   "ActivityGridChecks|Sources/ActivityBoards.swift|"
+  "BananaCommandChecks|Sources/BananaCommand.swift|"
   "ClaudeCompletionChecks|Sources/ClaudeCompletion.swift Sources/BananaTypography.swift|"
   "RetiredAutomationsChecks|Sources/RetiredAutomations.swift|"
   "ClaudeLimitsChecks|Sources/ClaudeLimits.swift|"

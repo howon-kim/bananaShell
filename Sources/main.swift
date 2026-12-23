@@ -8,6 +8,8 @@ import UserNotifications
 
 // A launchd-owned instance hosts persistent terminals without creating UI.
 PersistentTerminal.runServiceIfRequested()
+// The `banana` command asks the running app and exits.
+BananaCommand.runIfRequested()
 
 let shellSurface = NSColor(srgbRed: 0.075, green: 0.082, blue: 0.10, alpha: 1)
 
@@ -660,6 +662,8 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
         let own = Dictionary(uniqueKeysWithValues: sessions.compactMap { session in counts[session.persistentID].map { (session.id, $0) } })
         if workspace.unseenAlerts != own { workspace.unseenAlerts = own }
     }
+
+    func owns(_ id: UUID) -> Bool { sessions.contains { $0.persistentID == id } }
 
     /// Reveals the terminal with this persistent ID, if this window owns it.
     func openTerminal(_ id: UUID) -> Bool {
@@ -1424,6 +1428,7 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
         windows.first { $0.isOpen && $0.nsWindow === NSApp.mainWindow } ?? windows.last { $0.isOpen }
     }
     private var notificationTimer: Timer?
+    private let commandRequests = CommandRequests()
     fileprivate private(set) var terminalServer: PersistentTerminal?
     fileprivate private(set) var terminalStatuses: [UUID: TerminalStatus] = [:]
     private var terminalPoller: TerminalStatusPoller<[UUID: TerminalStatus]>?
@@ -1538,6 +1543,12 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
         }
         notificationTimer?.tolerance = 0.2
         restoreWindows()
+        commandRequests.window = { [weak self] terminal in
+            guard let self else { return nil }
+            let owner = terminal.flatMap { id in self.windows.first { $0.isOpen && $0.owns(id) } }
+            return (owner ?? self.ensureWorkspace()).nsWindow
+        }
+        commandRequests.start()
         AppUpdates.shared.start()
         #if DEBUG
         if CommandLine.arguments.contains("--show-notch-terminal") {
@@ -1774,6 +1785,7 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
         GazeFocus.shared.stop()
         terminalPoller?.invalidate()
         completions.stop()
+        commandRequests.stop()
         for controller in windows {
             controller.saveWindow()
             controller.detachTerminals()

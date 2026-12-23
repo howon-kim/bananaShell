@@ -22,6 +22,8 @@
 		DF0C60684E1746EA8B91A301 /* ThemeMarketplaceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF0C60684E1746EA8B91A302 /* ThemeMarketplaceView.swift */; };
 		DF0C60684E1746EA8B91A201 /* ThemeMarketplace.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF0C60684E1746EA8B91A202 /* ThemeMarketplace.swift */; };
 		0AE0843D85AC9841316E08C0 /* AlertNotifications.swift in Sources */ = {isa = PBXBuildFile; fileRef = ECE664BF9F18F9852BBE4D10 /* AlertNotifications.swift */; };
+		B4E0A11A7C0B4E6F8A1D0102 /* BananaCommand.swift in Sources */ = {isa = PBXBuildFile; fileRef = B4E0A11A7C0B4E6F8A1D0101 /* BananaCommand.swift */; };
+		B4E0A11A7C0B4E6F8A1D0112 /* CommandRequests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B4E0A11A7C0B4E6F8A1D0111 /* CommandRequests.swift */; };
 		B4E0A11A7C0B4E6F8A1D0042 /* RetiredAutomations.swift in Sources */ = {isa = PBXBuildFile; fileRef = B4E0A11A7C0B4E6F8A1D0041 /* RetiredAutomations.swift */; };
 		0E73186253C549F6DD219C50 /* JetBrainsMonoNLNerdFontMono-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = BE5C50900D630551A77B7FD5 /* JetBrainsMonoNLNerdFontMono-Regular.ttf */; };
 		2127A8BF4C3B6182BBF8C9C7 /* zstddeclib.c in Sources */ = {isa = PBXBuildFile; fileRef = E63B005B42066DFBBE476F0E /* zstddeclib.c */; };
@@ -112,6 +114,8 @@
 		E63B005B42066DFBBE476F0E /* zstddeclib.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = zstddeclib.c; sourceTree = "<group>"; };
 		E72F68D9931DF67039DF2E5B /* JetBrainsMono-OFL.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "JetBrainsMono-OFL.txt"; sourceTree = "<group>"; };
 		ECE664BF9F18F9852BBE4D10 /* AlertNotifications.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlertNotifications.swift; sourceTree = "<group>"; };
+		B4E0A11A7C0B4E6F8A1D0101 /* BananaCommand.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BananaCommand.swift; sourceTree = "<group>"; };
+		B4E0A11A7C0B4E6F8A1D0111 /* CommandRequests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommandRequests.swift; sourceTree = "<group>"; };
 		B4E0A11A7C0B4E6F8A1D0041 /* RetiredAutomations.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RetiredAutomations.swift; sourceTree = "<group>"; };
 		ED373E5809C43E3292B76993 /* PromptEngineInstallView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PromptEngineInstallView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -136,6 +140,8 @@
 				58C775BAD170D3D10D19DEE0 /* APIKeyStore.swift */,
 				48B518189677AFA0F950D119 /* APIKeyViews.swift */,
 				ECE664BF9F18F9852BBE4D10 /* AlertNotifications.swift */,
+				B4E0A11A7C0B4E6F8A1D0101 /* BananaCommand.swift */,
+				B4E0A11A7C0B4E6F8A1D0111 /* CommandRequests.swift */,
 				B4E0A11A7C0B4E6F8A1D0041 /* RetiredAutomations.swift */,
 				C61958DC714B4D21AB78C51E /* PersistentTerminal.swift */,
 				67C254BB454C5E746AE9F1B0 /* EditorSheet.swift */,
@@ -313,6 +319,8 @@
 				EC098E101A1078DC0D5AB30A /* APIKeyViews.swift in Sources */,
 				BD9604613277912E7E73541E /* ActivityBoards.swift in Sources */,
 				0AE0843D85AC9841316E08C0 /* AlertNotifications.swift in Sources */,
+				B4E0A11A7C0B4E6F8A1D0102 /* BananaCommand.swift in Sources */,
+				B4E0A11A7C0B4E6F8A1D0112 /* CommandRequests.swift in Sources */,
 				B4E0A11A7C0B4E6F8A1D0042 /* RetiredAutomations.swift in Sources */,
 				05615B75288A4F95B9CD350A /* PersistentTerminal.swift in Sources */,
 				4618318764A0115C2ADA79BF /* EditorSheet.swift in Sources */,

@@ -56,7 +56,12 @@ enum DebugSnapshots {
             }
             exit(0)
         }
-        let modes = ["--render-marketplace", "--render-tabbar", "--render-settings", "--render-prompt-options", "--render-extensions", "--render-terminal", "--render-terminalbar", "--render-maximized", "--render-layout", "--render-group-editor", "--render-calibration", "--render-api-key"]
+        let modes = ["--render-marketplace", "--render-tabbar", "--render-settings", "--render-prompt-options", "--render-extensions", "--render-terminal", "--render-terminalbar", "--render-maximized", "--render-layout", "--render-group-editor", "--render-calibration", "--render-api-key", "--render-key-request"]
+        // Never fall through to the app: it would open the saved windows a second time.
+        if let unknown = args.dropFirst().first(where: { $0.hasPrefix("--render-") && !modes.contains($0) }) {
+            print("Unknown mode " + unknown)
+            exit(64)
+        }
         guard let flag = args.firstIndex(where: modes.contains), args.indices.contains(flag + 1) else { return }
         let mode = args[flag]
         let tabBar = mode == "--render-tabbar"
@@ -182,6 +187,14 @@ enum DebugSnapshots {
             let view = selection == "detail"
                 ? AnyView(APIKeyDetail(record: record, store: .init(), delete: {}).padding(24).frame(maxHeight: .infinity, alignment: .top))
                 : AnyView(APIKeyEditor(record: selection == "edit" ? record : nil, store: .init(), saved: { _ in }))
+            host = NSHostingView(rootView: ThemedRoot(content: view.background(Color(nsColor: shellSurface))))
+        } else if mode == "--render-key-request" {
+            // The last argument picks "add", or the command to show.
+            let record = APIKeyRecord(id: UUID(), name: "OpenAI", service: "OpenAI", link: nil, createdAt: Date(), modifiedAt: nil)
+            let view = selection == "add"
+                ? AnyView(APIKeyEditor(draft: APIKeyDraft(name: "OpenAI", service: "OpenAI", secret: "x", source: "OPENAI_API_KEY in .env"), store: .init(), saved: { _ in }))
+                : AnyView(KeyUseRequestView(key: record, variable: "OPENAI_API_KEY", command: selection ?? "/opt/homebrew/bin/npm start",
+                                            directory: "~/Github/bananaShell", answer: { _ in }))
             host = NSHostingView(rootView: ThemedRoot(content: view.background(Color(nsColor: shellSurface))))
         } else if mode == "--render-settings" {
             host = NSHostingView(rootView: ThemedRoot(content: PromptSettings(initialSection: selection, didChange: {})

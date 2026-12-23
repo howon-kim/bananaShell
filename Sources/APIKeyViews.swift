@@ -17,12 +17,30 @@ struct APIKeyMark: View {
     }
 }
 
+/// What a new key's window starts with when a program in a terminal asked for it.
+struct APIKeyDraft {
+    var name = ""
+    var service = ""
+    var link = ""
+    var secret = ""
+    /// Where the value came from, shown instead of the value.
+    var source: String?
+    var keyID = ""
+}
+
+extension Notification.Name {
+    /// Posted when a key is saved outside the Keys page.
+    static let apiKeysChanged = Notification.Name("bananaShell.apiKeysChanged")
+}
+
 struct APIKeyEditor: View {
     private enum Field: Hashable { case name, service, link, secret, keyID, issuerID }
     @Environment(\.dismiss) private var dismiss
     let record: APIKeyRecord?
     let store: APIKeyStore
     let saved: (UUID) -> Void
+    private let requested: Bool
+    private let close: (() -> Void)?
     @State private var name: String
     @State private var service: String
     @State private var link: String
@@ -35,14 +53,20 @@ struct APIKeyEditor: View {
     @State private var failure: String?
     @FocusState private var focus: Field?
 
-    init(record: APIKeyRecord? = nil, store: APIKeyStore, saved: @escaping (UUID) -> Void) {
-        self.record = record; self.store = store; self.saved = saved
-        _name = State(initialValue: record?.name ?? "")
-        _service = State(initialValue: record?.service ?? "")
-        _link = State(initialValue: record?.link?.absoluteString ?? "")
-        _keyID = State(initialValue: record?.privateKey?.keyID ?? "")
+    /// `close` is for a window that SwiftUI did not present.
+    init(record: APIKeyRecord? = nil, draft: APIKeyDraft? = nil, store: APIKeyStore, close: (() -> Void)? = nil, saved: @escaping (UUID) -> Void) {
+        self.record = record; self.store = store; self.saved = saved; self.close = close
+        requested = draft != nil
+        _name = State(initialValue: record?.name ?? draft?.name ?? "")
+        _service = State(initialValue: record?.service ?? draft?.service ?? "")
+        _link = State(initialValue: record?.link?.absoluteString ?? draft?.link ?? "")
+        _secret = State(initialValue: draft?.secret ?? "")
+        _filename = State(initialValue: draft?.source)
+        _keyID = State(initialValue: record?.privateKey?.keyID ?? draft?.keyID ?? "")
         _issuerID = State(initialValue: record?.privateKey?.issuerID ?? "")
     }
+
+    private func finish() { if let close { close() } else { dismiss() } }
 
     private var isPrivateKey: Bool {
         secret.isEmpty ? record?.privateKey != nil : PrivateKeyFile.looksLikePEM(secret)
@@ -54,7 +78,7 @@ struct APIKeyEditor: View {
                 APIKeyMark(size: 44)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(record == nil ? "Add API key" : "Edit API key").bananaTypography(.sectionTitle)
-                    Text("Stored securely in macOS Keychain.").bananaTypography(.secondary).foregroundStyle(.secondary)
+                    Text(requested ? "Requested in a terminal. Stored in macOS Keychain." : "Stored securely in macOS Keychain.").bananaTypography(.secondary).foregroundStyle(.secondary)
                 }
                 Spacer()
             }.padding(.horizontal, 24).padding(.vertical, 18)
@@ -122,14 +146,14 @@ struct APIKeyEditor: View {
             HStack {
                 if saving { ProgressView().controlSize(.small) }
                 Spacer()
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction).disabled(saving)
+                Button("Cancel") { finish() }.keyboardShortcut(.cancelAction).disabled(saving)
                 Button(saving ? "Saving…" : "Save API Key", action: save)
                     .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
                     .disabled(saving || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (record == nil && secret.isEmpty))
             }.padding(.horizontal, 24).padding(.vertical, 16)
         }.frame(width: 520)
          .interactiveDismissDisabled(saving)
-         .onAppear { focus = .name }
+         .onAppear { focus = requested && !name.isEmpty && secret.isEmpty ? .secret : .name }
          .onDisappear { secret = "" }
          .dropDestination(for: URL.self) { urls, _ in
              guard !saving, let url = urls.first, url.isFileURL else { return false }
@@ -183,7 +207,7 @@ struct APIKeyEditor: View {
                 }.value
                 self.secret = ""
                 saved(savedID)
-                dismiss()
+                finish()
             } catch { failure = error.localizedDescription; saving = false }
         }
     }

@@ -17,7 +17,9 @@ with tempfile.TemporaryDirectory(prefix='banana completion ') as temp:
         return json.loads(subprocess.check_output(['/bin/sh', str(support / 'claude-launch.sh'), str(fake), *args], env=env, cwd=root))
     args = launch('hello')
     settings = json.loads(args[1])
-    assert 'Stop' in settings['hooks'] and 'statusLine' in settings
+    assert {'Stop', 'SessionStart'} <= settings['hooks'].keys() and 'statusLine' in settings
+    context = lambda path: subprocess.check_output(['/bin/sh', str(support / 'claude-context.sh')], env=dict(env, PATH=path), text=True)
+    assert 'banana keys add' in context('/usr/bin:/bin:' + str(support / 'bin')) and context('/usr/bin:/bin') == ''
     (root / 'config').mkdir()
     (root / 'config/settings.json').write_text('{"statusLine":{"type":"command","command":"custom"}}')
     assert 'statusLine' not in json.loads(launch()[1])

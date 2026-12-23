@@ -318,7 +318,7 @@ struct PublicKeyPanel: View {
     let folder: URL
     let apiKeyStore: APIKeyStore
     init(folder: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".ssh"),
-         apiKeyStore: APIKeyStore = .init()) {
+         apiKeyStore: APIKeyStore = .app) {
         self.folder = folder
         self.apiKeyStore = apiKeyStore
     }
@@ -437,6 +437,7 @@ struct PublicKeyPanel: View {
                 }
             }.padding(20)
         }.onAppear(perform: reload)
+        .onReceive(NotificationCenter.default.publisher(for: .apiKeysChanged)) { _ in reloadAPIKeys() }
         .onDisappear { apiRefresh?.cancel() }
         .sheet(item: $editor) { item in
             switch item {

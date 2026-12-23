@@ -1,0 +1,15 @@
+#!/bin/sh
+# Lets programs in a bananaShell terminal ask the running app for something.
+# The app itself is the client, so it can tell its own requests from others.
+support=${0%/bin/*}
+case $support in
+  */PromptSupport*) suffix=${support##*/PromptSupport} ;;
+  *) suffix= ;;
+esac
+# Resolve the link before "..": the shell would drop the link's own name instead.
+app="$(cd -P "$support" 2>/dev/null && pwd -P)/../../MacOS/bananaShell"
+if [ ! -x "$app" ]; then
+  echo "banana: open bananaShell first." >&2
+  exit 69
+fi
+exec "$app" --banana-command "$HOME/Library/Application Support/bananaShell/commands$suffix.sock" "$@"

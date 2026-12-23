@@ -6,7 +6,12 @@ case " $* " in
 esac
 # Hooks are session-scoped; user/project settings are never rewritten.
 export BANANA_CLAUDE_COMPLETED="${0%/*}/claude-completed.sh"
-settings='{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"/bin/sh \"$BANANA_CLAUDE_COMPLETED\"","timeout":5}]}]}}'
+export BANANA_CLAUDE_CONTEXT="${0%/*}/claude-context.sh"
+case ":$PATH:" in
+  *":${0%/*}/bin:"*) ;;
+  *) export PATH="$PATH:${0%/*}/bin" ;;
+esac
+settings='{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"/bin/sh \"$BANANA_CLAUDE_CONTEXT\"","timeout":5}]}],"Stop":[{"hooks":[{"type":"command","command":"/bin/sh \"$BANANA_CLAUDE_COMPLETED\"","timeout":5}]}]}}'
 # Preserve an existing status line while still installing completion notifications.
 custom_status=no
 for config in "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json" "$PWD/.claude/settings.json" "$PWD/.claude/settings.local.json"; do

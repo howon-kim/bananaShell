@@ -38,6 +38,8 @@ if [[ -n $BANANA_LIMITS_BASE && -x /usr/bin/jq ]]; then
     function grok { _banana_cursor_launch grok "$@"; }
   fi
 fi
+# Last, so a program of the user's own with the same name comes first.
+if [[ -n $BANANA_STARTUP_DIR ]] && (( ! ${path[(Ie)$BANANA_STARTUP_DIR/bin]} )); then path+=("$BANANA_STARTUP_DIR/bin"); fi
 unset _banana_user_dotdir BANANA_STARTUP_DIR BANANA_THEME_STATE BANANA_THEME_FIFO
 _banana_original=$PROMPT
 _banana_original_right=$RPROMPT
