@@ -421,7 +421,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 0.6;
+				MARKETING_VERSION = 0.7;
 				PRODUCT_BUNDLE_IDENTIFIER = local.bananaShell;
 				SDKROOT = macosx;
 				SWIFT_INCLUDE_PATHS = "$(inherited) \"$(SRCROOT)/Vendor/BananaZstd/Sources/BananaZstd/include\"";
@@ -444,7 +444,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 0.6;
+				MARKETING_VERSION = 0.7;
 				PRODUCT_BUNDLE_IDENTIFIER = local.bananaShell;
 				SDKROOT = macosx;
 				SWIFT_INCLUDE_PATHS = "$(inherited) \"$(SRCROOT)/Vendor/BananaZstd/Sources/BananaZstd/include\"";
