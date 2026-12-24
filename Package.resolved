@@ -1,6 +1,15 @@
 {
   "pins" : [
     {
+      "identity" : "bananaui",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/howon-kim/BananaUI.git",
+      "state" : {
+        "revision" : "277cb601f611213304483b764be9a240ecce0d2c",
+        "version" : "0.1.1"
+      }
+    },
+    {
       "identity" : "h",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/rarestype/h",

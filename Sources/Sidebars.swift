@@ -1,4 +1,5 @@
 import Combine
+import BananaUI
 import SwiftUI
 import AppKit
 import QuartzCore
@@ -871,7 +872,7 @@ struct FavoriteTabs: View {
             .allowsHitTesting(false))
         .background(drag.target == .group(state.id, board.id) ? sessionAccent.opacity(0.14) : .clear,
                     in: Capsule())
-        .contextMenu { groupMenu(board) }
+        .shellContextMenu { groupMenu(board) }
         .modifier(ReorderableTab(item: .group(state.id, board.id)) { source in
             guard case let .group(_, dragged) = source else { return false }
             return state.activityBoards.reorderGroup(dragged, to: board.id)
@@ -939,22 +940,27 @@ struct FavoriteTabs: View {
          .animation(TabMotion.hover, value: revealed)
     }
 
-    @ViewBuilder private func groupMenu(_ board: ActivityBoard) -> some View {
-        Button("Edit Name and Icon…") { renaming = board }
-        Menu("Terminal Colors") {
-            let choices: [(String?, String)] = [(nil, "Same as Theme"), (TerminalTheme.defaultScheme, "bananaShell Default")]
-                + themes.installed.filter { $0.scheme != nil }.map { ($0.id, $0.name) }
-            ForEach(choices.indices, id: \.self) { index in
-                let choice = choices[index]
-                Button { state.activityBoards.setColorScheme(board.id, to: choice.0) } label: {
-                    if board.colorScheme == choice.0 { Label(choice.1, systemImage: "checkmark") } else { Text(choice.1) }
-                }
-            }
-            Divider()
-            Button("Get More Colors…") { NSApp.sendAction(Selector(("showThemeMarketplace:")), to: nil, from: nil) }
+    private func groupMenu(_ board: ActivityBoard) -> [BananaMenuSection] {
+        typealias Line = BananaMenuPage.Line
+        func color(_ id: String?, _ name: String, _ dot: Color) -> Line {
+            Line(title: name, dot: dot, isSelected: board.colorScheme == id) { state.activityBoards.setColorScheme(board.id, to: id) }
         }
-        Button("Move Group to New Window") { detach(board.id, NSEvent.mouseLocation) }
-        Button("Close Group") { closeBoard(board.id) }
+        // A scheme's blue tells it apart better than its background, which is often near black.
+        let colors = [color(nil, "Same as Theme", .accentColor),
+                      color(TerminalTheme.defaultScheme, "bananaShell Default", .secondary)]
+            + themes.installed.compactMap { theme in theme.scheme.map { color(theme.id, theme.name, $0.ansiColor(4)) } }
+        let page = BananaMenuPage.lines(title: "Terminal Colors", colors, footer: Line(title: "Get More Colors…", symbol: "plus") {
+            NSApp.sendAction(Selector(("showThemeMarketplace:")), to: nil, from: nil)
+        })
+        return [
+            .rows([
+                .init(title: "Edit Name and Icon…", symbol: "pencil", command: .perform { renaming = board }),
+                .init(title: "Terminal Colors", symbol: "paintpalette", value: board.colorScheme == nil ? nil : colors.first(where: \.isSelected)?.title,
+                      command: .open(page)),
+                .init(title: "Move Group to New Window", symbol: "macwindow.on.rectangle", command: .perform { detach(board.id, NSEvent.mouseLocation) })
+            ]),
+            .actions([.init(title: "Close Group", symbol: "xmark", destructive: true) { closeBoard(board.id) }])
+        ]
     }
 
     private var primaryRow: some View {
@@ -2215,6 +2221,26 @@ struct ActivityPanel: View {
             drag.payload?.isPage == false && drag.payload?.slots.contains(tab.shortcutSlot) == true))
     }
 
+    private func cardMenu(_ tab: TabActivity, focused: Bool) -> [BananaMenuSection] {
+        let groups = state.activityBoards.boards.filter { $0.id != board.id }.map { target in
+            BananaMenuPage.Line(title: target.title, symbol: "square.grid.2x2") {
+                if focused { blur() }
+                state.activityBoards.move(tab.shortcutSlot, to: target.id)
+            }
+        }
+        return [
+            .actions([
+                .init(title: "Select All Terminals on Page", symbol: "checkmark.rectangle.stack", enabled: board.visibleSlots.count > 1) {
+                    state.selectTerminals(board.visibleSlots.compactMap { state.tab(slot: $0)?.id })
+                    focus(tab)
+                },
+                .init(title: "Clear Selection", symbol: "xmark.rectangle", enabled: !state.selectedTerminals.isEmpty) { state.clearSelection() }
+            ]),
+            .rows(groups.isEmpty ? [] : [.init(title: "Move to Group", symbol: "arrow.right.square",
+                                               command: .open(.lines(title: "Move to Group", groups)))])
+        ]
+    }
+
     private func card(_ tab: TabActivity, size: CGSize) -> some View {
         let surface = tileSurfaceColor
         let lightSurface = Self.isLightColor(surface)
@@ -2238,20 +2264,7 @@ struct ActivityPanel: View {
             expandAction: { expand(tab.id) },
             closeAction: { close(tab.id) },
             tabName: tab.name,
-            contextMenuContent: {
-                Button("Select All Terminals on Page") {
-                    state.selectTerminals(board.visibleSlots.compactMap { state.tab(slot: $0)?.id })
-                    focus(tab)
-                }.disabled(board.visibleSlots.count < 2)
-                Button("Clear Selection") { state.clearSelection() }.disabled(state.selectedTerminals.isEmpty)
-                Divider()
-                ForEach(state.activityBoards.boards.filter { $0.id != board.id }) { target in
-                    Button("Move to " + target.title) {
-                        if focused { blur() }
-                        state.activityBoards.move(tab.shortcutSlot, to: target.id)
-                    }
-                }
-            },
+            contextMenu: { cardMenu(tab, focused: focused) },
             terminalContent: {
                 if state.selected == .activity, let terminal = terminalView(tab.id) {
                     ActivityTerminal(terminal: terminal, size: ActivityTileLayout.terminalSize(for: size), isVisible: {
@@ -2285,7 +2298,7 @@ struct ActivityPanel: View {
 
 /// Floating spatial terminal tile: theme-matched background, translucent top pill header,
 /// hover-revealed window controls, specular top highlight, and soft accent focus halo.
-private struct ActivityTileCard<Title: View, MenuContent: View, TerminalContent: View, DropOverlay: View>: View {
+private struct ActivityTileCard<Title: View, TerminalContent: View, DropOverlay: View>: View {
     let surface: Color
     let lightSurface: Bool
     let focused: Bool
@@ -2299,7 +2312,7 @@ private struct ActivityTileCard<Title: View, MenuContent: View, TerminalContent:
     let expandAction: () -> Void
     let closeAction: () -> Void
     let tabName: String
-    @ViewBuilder let contextMenuContent: () -> MenuContent
+    let contextMenu: () -> [BananaMenuSection]
     @ViewBuilder let terminalContent: () -> TerminalContent
     @ViewBuilder let dropOverlay: () -> DropOverlay
 
@@ -2359,7 +2372,7 @@ private struct ActivityTileCard<Title: View, MenuContent: View, TerminalContent:
                     endPoint: .bottom
                 )
             }
-            .contextMenu { contextMenuContent() }
+            .shellContextMenu(contextMenu)
 
             terminalContent()
         }

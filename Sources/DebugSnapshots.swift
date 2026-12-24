@@ -56,7 +56,7 @@ enum DebugSnapshots {
             }
             exit(0)
         }
-        let modes = ["--render-marketplace", "--render-tabbar", "--render-settings", "--render-prompt-options", "--render-extensions", "--render-terminal", "--render-terminalbar", "--render-maximized", "--render-layout", "--render-group-editor", "--render-calibration", "--render-api-key", "--render-key-request"]
+        let modes = ["--render-marketplace", "--render-tabbar", "--render-settings", "--render-prompt-options", "--render-extensions", "--render-terminal", "--render-terminalbar", "--render-maximized", "--render-layout", "--render-group-editor", "--render-calibration", "--render-api-key", "--render-key-request", "--render-menu"]
         // Never fall through to the app: it would open the saved windows a second time.
         if let unknown = args.dropFirst().first(where: { $0.hasPrefix("--render-") && !modes.contains($0) }) {
             print("Unknown mode " + unknown)
@@ -132,6 +132,8 @@ enum DebugSnapshots {
                 MaximizedTerminalHeader(state: state, restore: { _ in }, close: { _ in }).frame(height: ActivityTileLayout.header)
                 Color(nsColor: PromptSetup.background(forShell: "/bin/zsh"))
             }.frame(maxWidth: .infinity, maxHeight: .infinity).background(Color(nsColor: PromptSetup.background(forShell: "/bin/zsh")))))
+        } else if mode == "--render-menu" {
+            host = menuHost(selection ?? "group")
         } else if mode == "--render-layout" {
             // A custom layout: one wide terminal beside a stack of five.
             let state = WorkspaceState()
@@ -229,7 +231,8 @@ enum DebugSnapshots {
         window.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow)) - 1)
         window.setFrameOrigin(NSScreen.main?.visibleFrame.origin ?? .zero)
         window.orderFront(nil)
-        RunLoop.main.run(until: Date().addingTimeInterval(2.5))
+        RunLoop.main.run(until: Date().addingTimeInterval(mode == "--render-menu" ? 0.8 : 2.5))
+        if mode == "--render-menu" { checkMenu(selection ?? "group", in: window, output: output) }
         typealias Capture = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?
         guard let handle = dlopen("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics", RTLD_NOW),
               let symbol = dlsym(handle, "CGWindowListCreateImage"),
@@ -238,6 +241,106 @@ enum DebugSnapshots {
         let rep = NSBitmapImageRep(cgImage: image)
         do { try rep.representation(using: .png, properties: [:])?.write(to: output) } catch { exit(1) }
         exit(0)
+    }
+
+    private static let menuState = WorkspaceState()
+
+    /// `--render-menu out.png WxH group|colors|card|terminal`: right-clicks a view with a real
+    /// event, draws the menu over it, then checks how the menu closes and that a choice runs.
+    @MainActor private static func menuHost(_ kind: String) -> NSView {
+        let state = menuState
+        state.tabs = (0..<3).map { TabActivity(id: $0 + 1, shortcutSlot: $0, programIcon: nil, name: "zsh", status: "", directory: "~", busy: false, limits: []) }
+        state.activityBoards = ActivityBoards(board: ActivityBoard(id: 1, grid: ActivityGrid(.columns, [1, 2]), slots: [0, 1, 2]))
+        state.activityBoards.add()
+        state.activityBoards.select(1)
+        state.selected = .activity
+        if kind == "terminal" {
+            let view = ComposingProcessTerminalView(frame: NSRect(x: 0, y: 0, width: 600, height: 400))
+            view.contextActions = TerminalContextActions(showMenu: { ContextMenuPanel.open($0, for: $1, in: $2) },
+                                                         wantsMouse: { false }, directory: { "/tmp" }, clearScrollback: { print("cleared") },
+                                                         inCopyMode: { false })
+            return view
+        }
+        let surface = Color(nsColor: shellSurface)
+        if kind == "card" {
+            return NSHostingView(rootView: ThemedRoot(content: ActivityPanel(state: state, terminalView: { _ in nil }, close: { _ in }, create: { _ in },
+                                                                             showPage: { _ in }, releaseFocus: {}, expand: { _ in }).background(surface)))
+        }
+        return NSHostingView(rootView: ThemedRoot(content: VStack(spacing: 0) {
+            FavoriteTabs(state: state, select: { _ in }).frame(height: 40)
+            surface
+        }.background(surface)))
+    }
+
+    @MainActor private static func checkMenu(_ kind: String, in window: NSWindow, output: URL) {
+        func pump(_ seconds: Double) {
+            let end = Date().addingTimeInterval(seconds)
+            while Date() < end {
+                if let event = NSApp.nextEvent(matching: .any, until: Date().addingTimeInterval(0.02), inMode: .default, dequeue: true) { NSApp.sendEvent(event) }
+            }
+        }
+        func click(_ type: NSEvent.EventType, _ point: NSPoint, in target: NSWindow) {
+            guard let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                 windowNumber: target.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) else { return }
+            NSApp.postEvent(event, atStart: false)
+        }
+        // The first event pass finishes launching, which hides windows shown before it.
+        pump(0.1)
+        window.orderFront(nil)
+        let height = window.frame.height
+        let spot = NSPoint(x: kind == "terminal" ? 200 : 60, y: height - (kind == "terminal" ? 120 : kind == "card" ? 26 : 20))
+        func open() {
+            click(.rightMouseDown, spot, in: window)
+            click(.rightMouseUp, spot, in: window)
+            for _ in 0..<50 where ContextMenuPanel.current == nil { pump(0.02) }
+            ContextMenuPanel.current?.level = window.level
+            ContextMenuPanel.current?.order(.above, relativeTo: window.windowNumber)
+            pump(0.5)
+        }
+        /// Clicks the middle of a line, counted from the top of the menu.
+        func choose(_ line: CGFloat) {
+            guard let menu = ContextMenuPanel.current else { return }
+            let point = NSPoint(x: menu.frame.width / 2, y: menu.frame.height - 24 - 10 - 30 * (line + 0.5))
+            click(.leftMouseDown, point, in: menu)
+            click(.leftMouseUp, point, in: menu)
+            pump(0.4)
+        }
+        open()
+        guard let menu = ContextMenuPanel.current else { print("FAIL the menu did not open"); exit(1) }
+        if kind == "colors" { choose(1) }
+        typealias Capture = @convention(c) (CGRect, CFArray, UInt32) -> Unmanaged<CGImage>?
+        if let handle = dlopen("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics", RTLD_NOW),
+           let symbol = dlsym(handle, "CGWindowListCreateImageFromArray") {
+            var ids = [menu, window].map { UnsafeRawPointer(bitPattern: UInt($0.windowNumber)) }
+            if let list = CFArrayCreate(nil, &ids, ids.count, nil),
+               let image = unsafeBitCast(symbol, to: Capture.self)(.null, list, 0)?.takeRetainedValue() {
+                try? NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: output)
+            }
+        }
+        var failed = false
+        func check(_ name: String, _ passed: Bool) { print(passed ? "PASS" : "FAIL", name); if !passed { failed = true } }
+        click(.leftMouseDown, NSPoint(x: window.frame.width - 10, y: 10), in: window)
+        click(.leftMouseUp, NSPoint(x: window.frame.width - 10, y: 10), in: window)
+        pump(0.4)
+        check("a click outside closes it", ContextMenuPanel.current == nil)
+        open()
+        check("it opens again", ContextMenuPanel.current != nil)
+        if let menu = ContextMenuPanel.current,
+           let escape = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: menu.windowNumber,
+                                         context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53) {
+            NSApp.postEvent(escape, atStart: false)
+            pump(0.4)
+            check("Escape closes it", ContextMenuPanel.current == nil)
+        }
+        if kind == "card" {
+            open(); choose(0)
+            check("a choice runs", menuState.selectedTerminals.count == 3 && ContextMenuPanel.current == nil)
+        }
+        if kind == "colors" {
+            open(); choose(1); choose(2.2)
+            check("a color is set", menuState.activityBoards.boards[0].colorScheme == TerminalTheme.defaultScheme && ContextMenuPanel.current == nil)
+        }
+        exit(failed ? 1 : 0)
     }
 }
 #endif

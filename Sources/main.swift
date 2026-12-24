@@ -1,6 +1,7 @@
 import AppKit
 import Combine
 import SwiftTerm
+import BananaUI
 import SwiftUI
 import Carbon
 import CoreText
@@ -1138,6 +1139,7 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
             let persistentID = session.persistentID
             terminal.leaveScrollback = { server.leaveCopyMode(persistentID) }
             terminal.contextActions = TerminalContextActions(
+                showMenu: { ContextMenuPanel.open($0, for: $1, in: $2) },
                 wantsMouse: { server.wantsMouse(persistentID) },
                 directory: { [weak session] in session?.directory },
                 clearScrollback: { server.clearScrollback(persistentID) },
@@ -1800,6 +1802,7 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
 }
 
 // After every top-level global above is initialized (fonts, colors).
+BananaMenuTheme.useBananaShell()
 #if DEBUG
 MainActor.assumeIsolated { DebugSnapshots.renderIfRequested() }
 #endif

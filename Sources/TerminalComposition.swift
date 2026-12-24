@@ -250,7 +250,7 @@ final class ComposingProcessTerminalView: LocalProcessTerminalView {
         if event.keyCode == 53 { scheduleScrollbackCheck() } else { returnToLiveScreen() }
     }
 
-    /// Session actions for the native context menu. tmux's own menus are
+    /// Session actions for the context menu. tmux's own menus are
     /// disabled; programs that track the mouse still receive right-clicks.
     var contextActions: TerminalContextActions?
     private var showingMenu = false
@@ -279,46 +279,40 @@ final class ComposingProcessTerminalView: LocalProcessTerminalView {
     private func showContextMenu(for event: NSEvent) -> Bool {
         guard let actions = contextActions, !actions.wantsMouse() else { return false }
         window?.makeFirstResponder(self)
-        let menu = NSMenu()
-        menu.autoenablesItems = false
-        func add(_ title: String, _ symbol: String, enabled: Bool = true, _ action: @escaping () -> Void) {
-            let item = NSMenuItem(title: title, action: #selector(TerminalMenuAction.run), keyEquivalent: "")
-            let target = TerminalMenuAction(action)
-            item.target = target
-            item.representedObject = target
-            item.isEnabled = enabled
-            item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
-            menu.addItem(item)
-        }
-        add("Copy", "doc.on.doc", enabled: selectionActive) { [weak self] in self?.copy(self as Any) }
-        add("Paste", "doc.on.clipboard", enabled: Self.canPaste(from: .general)) { [weak self] in
-            guard let self else { return }
-            self.paste(self)
-        }
-        menu.addItem(.separator())
         let directory = actions.directory()
-        add("Copy Folder Path", "link", enabled: directory != nil) {
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(directory ?? "", forType: .string)
-        }
-        add("Show Folder in Finder", "folder", enabled: directory != nil) {
-            if let directory { NSWorkspace.shared.open(URL(fileURLWithPath: directory, isDirectory: true)) }
-        }
-        menu.addItem(.separator())
-        add("Clear Scrollback", "eraser") { [weak self] in
-            actions.clearScrollback()
-            self?.clearScrollback()
-        }
-        menu.addItem(.separator())
-        add("Save Diagnostics", "stethoscope") { [weak self] in
-            // Let the menu fade out first so the screen image shows only the terminal.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-                guard let self else { return }
-                TerminalDiagnostics.save(view: self, tmux: actions.diagnostics)
-            }
-        }
+        let groups: [[TerminalMenuItem]] = [
+            [
+                .init(title: "Copy", symbol: "doc.on.doc", enabled: selectionActive) { [weak self] in self?.copy(self as Any) },
+                .init(title: "Paste", symbol: "doc.on.clipboard", enabled: Self.canPaste(from: .general)) { [weak self] in
+                    guard let self else { return }
+                    self.paste(self)
+                }
+            ],
+            [
+                .init(title: "Copy Folder Path", symbol: "link", enabled: directory != nil) {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(directory ?? "", forType: .string)
+                },
+                .init(title: "Show Folder in Finder", symbol: "folder", enabled: directory != nil) {
+                    if let directory { NSWorkspace.shared.open(URL(fileURLWithPath: directory, isDirectory: true)) }
+                }
+            ],
+            [
+                .init(title: "Clear Scrollback", symbol: "eraser") { [weak self] in
+                    actions.clearScrollback()
+                    self?.clearScrollback()
+                },
+                .init(title: "Save Diagnostics", symbol: "stethoscope") { [weak self] in
+                    // Let the menu fade out first so the screen image shows only the terminal.
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                        guard let self else { return }
+                        TerminalDiagnostics.save(view: self, tmux: actions.diagnostics)
+                    }
+                }
+            ]
+        ]
         showingMenu = true
-        NSMenu.popUpContextMenu(menu, with: event, for: self)
+        actions.showMenu(groups, event, self)
         return true
     }
 
@@ -410,7 +404,16 @@ final class ComposingProcessTerminalView: LocalProcessTerminalView {
     }
 }
 
+struct TerminalMenuItem {
+    let title: String
+    let symbol: String
+    var enabled = true
+    let action: () -> Void
+}
+
 struct TerminalContextActions {
+    /// Shows the menu, in groups, where the event happened in the view.
+    var showMenu: ([[TerminalMenuItem]], NSEvent, NSView) -> Void = { _, _, _ in }
     /// True while the program in the session tracks the mouse (it gets the click).
     var wantsMouse: () -> Bool
     var directory: () -> String?
@@ -488,10 +491,4 @@ struct TerminalContextActions {
                           width: inWindow.width * scale, height: inWindow.height * scale).integral
         return image.cropping(to: crop) ?? image
     }
-}
-
-private final class TerminalMenuAction: NSObject {
-    private let action: () -> Void
-    init(_ action: @escaping () -> Void) { self.action = action }
-    @objc func run() { action() }
 }

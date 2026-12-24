@@ -1,3 +1,4 @@
+import BananaUI
 import Combine
 import SwiftUI
 import AppKit
@@ -475,10 +476,12 @@ struct PublicKeyPanel: View {
         } action: {
             PanelActionButton(symbol: "pencil", title: "Edit " + key.name) { editor = .api(key) }
         }
-         .contextMenu {
-             Button("Edit API Key…") { editor = .api(key) }
-             Button("Delete API Key…", role: .destructive) { removingAPIKey = key }
-         }
+        .shellContextMenu {
+            [.actions([
+                .init(title: "Edit API Key…", symbol: "pencil") { editor = .api(key) },
+                .init(title: "Delete API Key…", symbol: "trash", destructive: true) { removingAPIKey = key }
+            ])]
+        }
     }
 
     @ViewBuilder private func sidebarRow(_ key: PublicIdentity) -> some View {

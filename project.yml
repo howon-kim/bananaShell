@@ -9,6 +9,9 @@ packages:
   Sparkle:
     url: https://github.com/sparkle-project/Sparkle.git
     exactVersion: 2.10.1
+  BananaUI:
+    url: https://github.com/howon-kim/BananaUI.git
+    minorVersion: 0.1.1
 targets:
   bananaShell:
     type: application
@@ -31,6 +34,7 @@ targets:
     dependencies:
       - package: SwiftTerm
       - package: Sparkle
+      - package: BananaUI
     settings:
       base:
         SWIFT_INCLUDE_PATHS: '$(inherited) "$(SRCROOT)/Vendor/BananaZstd/Sources/BananaZstd/include"'

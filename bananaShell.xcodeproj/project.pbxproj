@@ -7,6 +7,8 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		BA7A0A120000000000000001 /* BananaUI in Frameworks */ = {isa = PBXBuildFile; productRef = BA7A0A120000000000000011 /* BananaUI */; };
+		BA7A0A120000000000000002 /* ContextMenu.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA7A0A120000000000000003 /* ContextMenu.swift */; };
 		AB0911070000000000000001 /* ClaudeCompletion.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0911070000000000000002 /* ClaudeCompletion.swift */; };
 		E6D0C58C1C1318792CBDCDA2 /* ClaudeLimits.swift in Sources */ = {isa = PBXBuildFile; fileRef = 220389154B05736101413CF5 /* ClaudeLimits.swift */; };
 		AB0911070000000000000007 /* NotchTerminal.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0911070000000000000008 /* NotchTerminal.swift */; };
@@ -64,6 +66,7 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		BA7A0A120000000000000003 /* ContextMenu.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContextMenu.swift; sourceTree = "<group>"; };
 		BB0A11070000000000000001 /* BananaSans-450.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "BananaSans-450.ttf"; sourceTree = "<group>"; };
 		BB0A11070000000000000003 /* BananaSans-550.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "BananaSans-550.ttf"; sourceTree = "<group>"; };
 		BB0A11070000000000000005 /* BananaSans-650.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "BananaSans-650.ttf"; sourceTree = "<group>"; };
@@ -127,6 +130,7 @@
 			files = (
 				220A6D859F5F1E3017AB4716 /* SwiftTerm in Frameworks */,
 				AB091107000000000000000B /* Sparkle in Frameworks */,
+				BA7A0A120000000000000001 /* BananaUI in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -172,6 +176,7 @@
 				AB0911070000000000000008 /* NotchTerminal.swift */,
 				AB091107000000000000000A /* Updates.swift */,
 				AB0911070000000000000018 /* MainMenu.swift */,
+				BA7A0A120000000000000003 /* ContextMenu.swift */,
 			);
 			path = Sources;
 			sourceTree = "<group>";
@@ -246,6 +251,7 @@
 			packageProductDependencies = (
 				983AB667F0631675E6D10BD9 /* SwiftTerm */,
 				AB091107000000000000000C /* Sparkle */,
+				BA7A0A120000000000000011 /* BananaUI */,
 			);
 			productName = bananaShell;
 			productReference = CF87135E3F244AE0B5D9A30F /* bananaShell.app */;
@@ -274,6 +280,7 @@
 			packageReferences = (
 				8F1AA57A78C1000F0AB31DED /* XCRemoteSwiftPackageReference "SwiftTerm" */,
 				AB091107000000000000000D /* XCRemoteSwiftPackageReference "Sparkle" */,
+				BA7A0A120000000000000021 /* XCRemoteSwiftPackageReference "BananaUI" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 3C45381DD1B4094A356054D8 /* Products */;
@@ -350,6 +357,7 @@
 				AB0911070000000000000007 /* NotchTerminal.swift in Sources */,
 				AB0911070000000000000009 /* Updates.swift in Sources */,
 				AB0911070000000000000017 /* MainMenu.swift in Sources */,
+				BA7A0A120000000000000002 /* ContextMenu.swift in Sources */,
 				A9B2E723B4A6B29819DAD5D1 /* main.swift in Sources */,
 				2127A8BF4C3B6182BBF8C9C7 /* zstddeclib.c in Sources */,
 			);
@@ -563,6 +571,14 @@
 				revision = be5c0a8b2ce3692ffaad1c3460720dbc16a5bf1f;
 			};
 		};
+		BA7A0A120000000000000021 /* XCRemoteSwiftPackageReference "BananaUI" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/howon-kim/BananaUI.git";
+			requirement = {
+				kind = upToNextMinorVersion;
+				minimumVersion = 0.1.1;
+			};
+		};
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
@@ -575,6 +591,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = 8F1AA57A78C1000F0AB31DED /* XCRemoteSwiftPackageReference "SwiftTerm" */;
 			productName = SwiftTerm;
+		};
+		BA7A0A120000000000000011 /* BananaUI */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = BA7A0A120000000000000021 /* XCRemoteSwiftPackageReference "BananaUI" */;
+			productName = BananaUI;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

@@ -1,6 +1,15 @@
 {
-  "originHash" : "0990ca7c5e4f124cd5240435240c7118ac85fcbc4380f6246af7d5f738d096af",
+  "originHash" : "735f2acc42f249d5db7b4f115074204c7b2db8047a3471d03cdf02da6e3eae88",
   "pins" : [
+    {
+      "identity" : "bananaui",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/howon-kim/BananaUI.git",
+      "state" : {
+        "revision" : "277cb601f611213304483b764be9a240ecce0d2c",
+        "version" : "0.1.1"
+      }
+    },
     {
       "identity" : "h",
       "kind" : "remoteSourceControl",
