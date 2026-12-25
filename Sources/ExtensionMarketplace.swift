@@ -335,11 +335,9 @@ struct ExtensionMarketplaceView: View {
 
     /// The sidebar's categories where there is no room for it.
     private func categoryMenu(_ groups: [Group], current: ExtensionCategory?) -> some View {
-        Picker("Category", selection: Binding(get: { current }, set: { category = $0 })) {
-            Text("All").tag(ExtensionCategory?.none)
-            ForEach(groups, id: \.category) { Text($0.category.rawValue).tag(Optional($0.category)) }
-        }
-        .labelsHidden().fixedSize()
+        ShellMenuPicker(title: "Category", showsTitle: false, selection: Binding(get: { current }, set: { category = $0 }),
+                        options: [(value: nil, title: "All")] + groups.map { (value: $0.category, title: $0.category.rawValue) })
+            .fixedSize()
     }
 
     private var header: some View {

@@ -24,63 +24,211 @@ extension View {
     }
 }
 
-extension BananaMenuPage {
-    struct Line {
-        let title: String
-        var symbol: String? = nil
-        var dot: Color? = nil
-        var isSelected = false
-        let action: () -> Void
+/// One line of a list to choose from.
+struct ShellMenuLine {
+    let title: String
+    /// A bundled program logo, shown in place of the symbol.
+    var logo: String? = nil
+    var symbol: String? = nil
+    var dot: Color? = nil
+    /// Shown at the end of the line.
+    var value: String? = nil
+    var isSelected = false
+    let action: () -> Void
+}
+
+/// A list that scrolls when it is long, with an optional line kept below it.
+private struct ShellMenuList: View {
+    let lines: [ShellMenuLine]
+    var footer: ShellMenuLine? = nil
+    let close: () -> Void
+
+    private static func listHeight(_ count: Int) -> CGFloat { min(CGFloat(count), 9) * BananaMenuMetrics.rowHeight }
+    static func height(_ lines: [ShellMenuLine], footer: ShellMenuLine?) -> CGFloat {
+        listHeight(lines.count) + (footer == nil ? 0 : BananaMenuMetrics.dividerHeight + BananaMenuMetrics.rowHeight)
     }
 
-    /// A list that scrolls when it is long, with an optional line kept below it.
-    static func lines(title: String, _ lines: [Line], footer: Line? = nil) -> BananaMenuPage {
-        let row = BananaMenuMetrics.rowHeight
-        let list = min(CGFloat(lines.count) * row, row * 9)
-        let extra = footer == nil ? 0 : BananaMenuMetrics.dividerHeight + row
-        // 36: the title line and the gap under it.
-        return BananaMenuPage(title: title, height: list + extra + 36) { accent, close in
-            func button(_ line: Line) -> some View {
-                BananaMenuRowButton(title: line.title, symbol: line.symbol, dot: line.dot,
-                                    isSelected: line.isSelected, accent: accent) { close(); line.action() }
-            }
-            return AnyView(VStack(spacing: 0) {
+    var body: some View {
+        VStack(spacing: 0) {
+            ScrollViewReader { proxy in
                 ScrollView {
-                    VStack(spacing: 0) { ForEach(lines.indices, id: \.self) { button(lines[$0]) } }
-                }.frame(height: list)
-                if let footer { BananaMenuDivider(); button(footer) }
-            })
+                    VStack(spacing: 0) { ForEach(lines.indices, id: \.self) { button(lines[$0]).id($0) } }
+                }
+                .onAppear { if let chosen = lines.firstIndex(where: \.isSelected) { proxy.scrollTo(chosen) } }
+            }
+            .frame(height: Self.listHeight(lines.count))
+            if let footer { BananaMenuDivider(); button(footer) }
+        }
+    }
+
+    private func button(_ line: ShellMenuLine) -> some View {
+        let logo = line.logo.flatMap { ProgramLogos.image(named: $0) == nil ? nil : $0 }
+        return BananaMenuRowButton(title: line.title, symbol: logo == nil ? line.symbol : nil, dot: logo == nil ? line.dot : .clear, value: line.value,
+                                   isSelected: line.isSelected, accent: .accentColor) {
+            close()
+            line.action()
+        }
+        .overlay(alignment: .leading) {
+            // Over the row's 18 pt icon column, which the clear dot keeps open.
+            if let logo {
+                ProgramLogo(name: logo, size: 14).foregroundStyle(Color.accentColor)
+                    .frame(width: 18).padding(.leading, 8).allowsHitTesting(false)
+            }
         }
     }
 }
 
-/// Takes only right-clicks and Control-clicks; everything else reaches the view below.
+extension BananaMenuPage {
+    static func lines(title: String, _ lines: [ShellMenuLine], footer: ShellMenuLine? = nil) -> BananaMenuPage {
+        // 36: the title line and the gap under it.
+        BananaMenuPage(title: title, height: ShellMenuList.height(lines, footer: footer) + 36) { _, close in
+            AnyView(ShellMenuList(lines: lines, footer: footer, close: close))
+        }
+    }
+}
+
+/// A button that opens a menu under itself.
+struct ShellMenuButton<Label: View>: View {
+    let sections: () -> [BananaMenuSection]
+    @ViewBuilder let label: () -> Label
+    @State private var anchor = MenuAnchor()
+
+    var body: some View {
+        Button { if let view = anchor.view { ContextMenuPanel.open(sections(), below: view) } } label: { label() }
+            .background(MenuAnchorView(anchor: anchor))
+    }
+}
+
+/// Shows the current choice; its menu lists the others.
+struct ShellMenuPicker<Value: Hashable>: View {
+    let title: String
+    var showsTitle = true
+    @Binding var selection: Value
+    let options: [(value: Value, title: String)]
+    @State private var anchor = MenuAnchor()
+    @Environment(\.isEnabled) private var isEnabled
+
+    private var current: String { options.first { $0.value == selection }?.title ?? "None" }
+
+    var body: some View {
+        HStack(spacing: 6) {
+            if showsTitle { Text(title).bananaTypography(.caption).foregroundStyle(.secondary) }
+            Button {
+                guard let view = anchor.view else { return }
+                ContextMenuPanel.open(options.map { option in
+                    ShellMenuLine(title: option.title, isSelected: option.value == selection) { selection = option.value }
+                }, below: view)
+            } label: {
+                HStack(spacing: 6) {
+                    Text(current).bananaTypography(.caption).lineLimit(1)
+                    Image(systemName: "chevron.up.chevron.down").font(.system(size: 8, weight: .semibold)).foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 9).frame(height: 24)
+                .background(Color.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: SurfaceRadius.control))
+            }
+            .buttonStyle(HoverButtonStyle())
+            .background(MenuAnchorView(anchor: anchor))
+            .accessibilityLabel(title).accessibilityValue(current)
+        }
+        .opacity(isEnabled ? 1 : 0.42)
+    }
+}
+
+private final class MenuAnchor { weak var view: NSView? }
+
+private struct MenuAnchorView: NSViewRepresentable {
+    let anchor: MenuAnchor
+    func makeNSView(context: Context) -> NSView { let view = NSView(); anchor.view = view; return view }
+    func updateNSView(_ view: NSView, context: Context) { anchor.view = view }
+}
+
+/// Marks where a menu opens. Only `ContextMenuClicks` can find it, so everything else reaches the view below.
 private struct ContextMenuArea: NSViewRepresentable {
     let sections: () -> [BananaMenuSection]
 
     final class Area: NSView {
         var sections: () -> [BananaMenuSection] = { [] }
-
-        override func hitTest(_ point: NSPoint) -> NSView? {
-            guard let event = NSApp.currentEvent, Self.opensMenu(event) else { return nil }
-            return super.hitTest(point)
-        }
-        private static func opensMenu(_ event: NSEvent) -> Bool {
-            event.type == .rightMouseDown || (event.type == .leftMouseDown && event.modifierFlags.contains(.control))
-        }
-        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-        override var mouseDownCanMoveWindow: Bool { false }
-        override func rightMouseDown(with event: NSEvent) { open(event) }
-        override func mouseDown(with event: NSEvent) { open(event) }
-
-        private func open(_ event: NSEvent) {
-            guard let window else { return }
-            ContextMenuPanel.open(sections(), at: window.convertPoint(toScreen: event.locationInWindow), over: window)
-        }
+        override func hitTest(_ point: NSPoint) -> NSView? { ContextMenuClicks.probing ? super.hitTest(point) : nil }
     }
 
     func makeNSView(context: Context) -> Area { Area() }
     func updateNSView(_ view: Area, context: Context) { view.sections = sections }
+}
+
+/// Finds what a right-click or Control-click landed on before AppKit does: the toolbar holds
+/// the group tabs and would show its own menu over them, and text fields would show the system's.
+@MainActor enum ContextMenuClicks {
+    fileprivate static var probing = false
+    private static var monitor: Any?
+
+    static func install() {
+        guard monitor == nil else { return }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.rightMouseDown, .leftMouseDown]) { event in
+            MainActor.assumeIsolated { take(event) } ? nil : event
+        }
+    }
+
+    private static func take(_ event: NSEvent) -> Bool {
+        guard event.type == .rightMouseDown || event.modifierFlags.contains(.control),
+              let window = event.window, !(window is ContextMenuPanel), !(window is NSSavePanel), window.attachedSheet == nil,
+              let frame = window.contentView?.superview else { return false }
+        // The window's own hit test, so nothing opens for a view that is covered.
+        probing = true
+        let hit = frame.hitTest(frame.superview?.convert(event.locationInWindow, from: nil) ?? event.locationInWindow)
+        probing = false
+        let point = window.convertPoint(toScreen: event.locationInWindow)
+        if let area = hit as? ContextMenuArea.Area {
+            ContextMenuPanel.open(area.sections(), at: point, over: window)
+            return true
+        }
+        if let hit, let text = textView(for: hit, in: window) {
+            ContextMenuPanel.open(textMenu(text), at: point, over: window)
+            return true
+        }
+        // SwiftUI's selectable text is a view of its own that only takes the standard actions.
+        if let hit, String(describing: type(of: hit)).contains("TextInteraction"), hit.responds(to: #selector(NSText.copy(_:))) {
+            window.makeFirstResponder(hit)
+            let copy = NSMenuItem(title: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "")
+            let selected = (hit as? NSUserInterfaceValidations)?.validateUserInterfaceItem(copy)
+                ?? (hit as? NSMenuItemValidation)?.validateMenuItem(copy) ?? true
+            var actions = [BananaMenuAction(title: "Copy", symbol: "doc.on.doc", enabled: selected) { hit.perform(#selector(NSText.copy(_:)), with: nil) }]
+            if hit.responds(to: #selector(NSText.selectAll(_:))) {
+                actions.append(.init(title: "Select All", symbol: "selection.pin.in.out") { hit.perform(#selector(NSText.selectAll(_:)), with: nil) })
+            }
+            ContextMenuPanel.open([.actions(actions)], at: point, over: window)
+            return true
+        }
+        // Between the tabs, the toolbar would offer Icon Only and Icon and Text.
+        if window.toolbar != nil, let hit, let content = window.contentView, !hit.isDescendant(of: content) {
+            ContextMenuPanel.current?.dismiss()
+            return true
+        }
+        return false
+    }
+
+    private static func textView(for view: NSView, in window: NSWindow) -> NSTextView? {
+        // A terminal shows Korean and Japanese being typed in a text view of its own.
+        if sequence(first: view, next: \.superview).contains(where: { $0 is ComposingProcessTerminalView }) { return nil }
+        if let text = view as? NSTextView { return text }
+        guard let field = view as? NSTextField, field.isEnabled, field.isEditable || field.isSelectable else { return nil }
+        if field.currentEditor() == nil { window.makeFirstResponder(field) }
+        return field.currentEditor() as? NSTextView
+    }
+
+    private static func textMenu(_ text: NSTextView) -> [BananaMenuSection] {
+        let secret = text.delegate is NSSecureTextField
+        let selected = text.selectedRange().length > 0
+        var actions: [BananaMenuAction] = []
+        if text.isEditable {
+            actions.append(.init(title: "Cut", symbol: "scissors", enabled: selected && !secret) { text.cut(nil) })
+        }
+        actions.append(.init(title: "Copy", symbol: "doc.on.doc", enabled: selected && !secret) { text.copy(nil) })
+        if text.isEditable {
+            actions.append(.init(title: "Paste", symbol: "doc.on.clipboard",
+                                 enabled: NSPasteboard.general.string(forType: .string)?.isEmpty == false) { text.pasteAsPlainText(nil) })
+        }
+        return [.actions(actions), .actions([.init(title: "Select All", symbol: "selection.pin.in.out", enabled: !text.string.isEmpty) { text.selectAll(nil) }])]
+    }
 }
 
 /// Shows a menu in a panel of its own. The app's windows are made of several hosting
@@ -88,21 +236,49 @@ private struct ContextMenuArea: NSViewRepresentable {
 /// Like a system menu, nothing behind it scrolls, highlights or takes the closing click.
 @MainActor final class ContextMenuPanel: NSPanel {
     private(set) static var current: ContextMenuPanel?
+    /// False in debug renders, which must not take the keyboard or see clicks meant for other apps.
+    static var takesKeyboard = true
     /// Room around the menu for its shadow.
     private static let margin: CGFloat = 24
     private weak var previousKey: NSWindow?
     private var monitor: Any?
+    private var outsideMonitor: Any?
     private var observers: [NSObjectProtocol] = []
 
-    override var canBecomeKey: Bool { true }
+    override var canBecomeKey: Bool { Self.takesKeyboard }
     override var canBecomeMain: Bool { false }
 
     static func open(_ sections: [BananaMenuSection], at point: NSPoint, over parent: NSWindow) {
+        guard sections.contains(where: { !$0.isEmpty }) else { current?.dismiss(); return }
+        open(height: BananaMenuSection.maximumHeight(for: sections), at: point, over: parent) { card, close in
+            AnyView(BananaMenuSections(sections: sections, accent: .accentColor, card: card, close: close))
+        }
+    }
+
+    static func open(_ sections: [BananaMenuSection], below view: NSView) {
+        guard let (point, window) = spot(below: view) else { return }
+        open(sections, at: point, over: window)
+    }
+
+    static func open(_ lines: [ShellMenuLine], below view: NSView) {
+        guard !lines.isEmpty, let (point, window) = spot(below: view) else { return }
+        open(height: ShellMenuList.height(lines, footer: nil) + BananaMenuMetrics.inset * 2, at: point, over: window) { _, close in
+            AnyView(ShellMenuList(lines: lines, close: close))
+        }
+    }
+
+    private static func spot(below view: NSView) -> (NSPoint, NSWindow)? {
+        guard let window = view.window else { return nil }
+        let frame = window.convertToScreen(view.convert(view.bounds, to: nil))
+        return (NSPoint(x: frame.minX, y: frame.minY - 4), window)
+    }
+
+    private static func open(height: CGFloat, at point: NSPoint, over parent: NSWindow,
+                             content: @escaping (Color, @escaping () -> Void) -> AnyView) {
         current?.dismiss()
-        guard sections.contains(where: { !$0.isEmpty }),
-              let area = (NSScreen.screens.first { $0.frame.contains(point) } ?? parent.screen ?? NSScreen.main)?.visibleFrame
+        guard let area = (NSScreen.screens.first { $0.frame.contains(point) } ?? parent.screen ?? NSScreen.main)?.visibleFrame
         else { return }
-        let size = CGSize(width: BananaMenuMetrics.width, height: BananaMenuSection.maximumHeight(for: sections))
+        let size = CGSize(width: BananaMenuMetrics.width, height: height)
         let placement = BananaMenuPlacement.resolve(clickPoint: CGPoint(x: point.x - area.minX, y: area.maxY - point.y),
                                                     menuSize: size, containerSize: area.size)
         let x = area.minX + placement.leadingPadding
@@ -117,13 +293,13 @@ private struct ContextMenuArea: NSViewRepresentable {
         panel.appearance = parent.effectiveAppearance
         panel.animationBehavior = .none
         panel.contentView = MenuHost(rootView: ThemedRoot(content: ContextMenuContent(
-            sections: sections, placement: placement, close: { [weak panel] in panel?.dismiss() })
+            content: content, placement: placement, close: { [weak panel] in panel?.dismiss() })
             .padding(margin)))
         panel.previousKey = NSApp.keyWindow
         parent.addChildWindow(panel, ordered: .above)
         panel.level = max(parent.level, .popUpMenu)
         current = panel
-        panel.makeKeyAndOrderFront(nil)
+        if takesKeyboard { panel.makeKeyAndOrderFront(nil) } else { panel.orderFront(nil) }
         panel.watch()
     }
 
@@ -139,8 +315,17 @@ private struct ContextMenuArea: NSViewRepresentable {
         observers = [NSWindow.didResignKeyNotification, NSApplication.didResignActiveNotification].map { name in
             NotificationCenter.default.addObserver(forName: name, object: name == NSWindow.didResignKeyNotification ? self : nil,
                                                    queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.dismiss() }
+                MainActor.assumeIsolated {
+                    // While another app is active, as with the notch terminal, it can take the
+                    // keyboard back at once; only a click elsewhere closes the menu then.
+                    if name == NSWindow.didResignKeyNotification, !NSApp.isActive { return }
+                    self?.dismiss()
+                }
             }
+        }
+        guard Self.takesKeyboard else { return }
+        outsideMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] _ in
+            MainActor.assumeIsolated { self?.dismiss() }
         }
     }
 
@@ -175,8 +360,9 @@ private struct ContextMenuArea: NSViewRepresentable {
     func dismiss() {
         guard Self.current === self else { return }
         Self.current = nil
-        if let monitor { NSEvent.removeMonitor(monitor) }
+        [monitor, outsideMonitor].compactMap { $0 }.forEach(NSEvent.removeMonitor)
         monitor = nil
+        outsideMonitor = nil
         observers.forEach(NotificationCenter.default.removeObserver)
         observers = []
         ignoresMouseEvents = true
@@ -199,7 +385,7 @@ private struct ContextMenuArea: NSViewRepresentable {
 }
 
 private struct ContextMenuContent: View {
-    let sections: [BananaMenuSection]
+    let content: (Color, @escaping () -> Void) -> AnyView
     let placement: BananaMenuPlacement
     let close: () -> Void
     @State private var shown = false
@@ -209,7 +395,7 @@ private struct ContextMenuContent: View {
     var body: some View {
         let card = BananaMenuTheme.current.card(colorScheme)
         BananaContextMenu(accent: .accentColor, card: card) {
-            BananaMenuSections(sections: sections, accent: .accentColor, card: card, close: close)
+            content(card, close)
         }
         .scaleEffect(shown || reduceMotion ? 1 : 0.95, anchor: placement.scaleAnchor)
         .opacity(shown ? 1 : 0)

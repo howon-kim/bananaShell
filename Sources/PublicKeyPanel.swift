@@ -381,11 +381,11 @@ struct PublicKeyPanel: View {
                 HStack {
                     PageTitle(title: "Keys", subtitle: "SSH public keys · API keys in Keychain")
                     Spacer()
-                    Menu {
-                        Button("Generate SSH Key…") { editor = .ssh }
-                        Button("Import SSH Public Key…") { importKey() }
-                        Divider()
-                        Button("Add API Key or .p8 File…") { editor = .api(nil) }
+                    ShellMenuButton {
+                        [.actions([
+                            .init(title: "Generate SSH Key…", symbol: "key") { editor = .ssh },
+                            .init(title: "Import SSH Public Key…", symbol: "square.and.arrow.down") { importKey() }
+                        ]), .actions([.init(title: "Add API Key or .p8 File…", symbol: "lock.doc") { editor = .api(nil) }])]
                     } label: { Label("Add Key", systemImage: "plus") }
                         .fixedSize()
                 }

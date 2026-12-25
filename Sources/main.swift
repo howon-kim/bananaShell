@@ -503,6 +503,7 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
         let toolbar = NSToolbar(identifier: "bananaShell.titlebar")
         toolbar.delegate = self
         toolbar.displayMode = .iconOnly
+        if #available(macOS 15, *) { toolbar.allowsDisplayModeCustomization = false }
         window.toolbar = toolbar
         window.contentMinSize = NSSize(width: 440, height: 200)
         let bar = themedHost(rootView: TerminalToolbar(state: workspace, select: { [weak self] in self?.select($0) },
@@ -1813,5 +1814,6 @@ MainActor.assumeIsolated {
     app.delegate = delegate
     app.setActivationPolicy(.regular)
     MainMenu.install(in: app, target: delegate)
+    ContextMenuClicks.install()
     app.run()
 }

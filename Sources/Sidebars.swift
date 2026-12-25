@@ -941,7 +941,7 @@ struct FavoriteTabs: View {
     }
 
     private func groupMenu(_ board: ActivityBoard) -> [BananaMenuSection] {
-        typealias Line = BananaMenuPage.Line
+        typealias Line = ShellMenuLine
         func color(_ id: String?, _ name: String, _ dot: Color) -> Line {
             Line(title: name, dot: dot, isSelected: board.colorScheme == id) { state.activityBoards.setColorScheme(board.id, to: id) }
         }
@@ -2223,7 +2223,8 @@ struct ActivityPanel: View {
 
     private func cardMenu(_ tab: TabActivity, focused: Bool) -> [BananaMenuSection] {
         let groups = state.activityBoards.boards.filter { $0.id != board.id }.map { target in
-            BananaMenuPage.Line(title: target.title, symbol: "square.grid.2x2") {
+            ShellMenuLine(title: target.title, logo: target.icon, symbol: target.appPage?.icon ?? "square.grid.2x2",
+                          value: target.number.map(String.init)) {
                 if focused { blur() }
                 state.activityBoards.move(tab.shortcutSlot, to: target.id)
             }

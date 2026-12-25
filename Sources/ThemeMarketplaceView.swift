@@ -1,3 +1,4 @@
+import BananaUI
 import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
@@ -413,15 +414,21 @@ struct ThemeMarketplaceView: View {
             }
             Spacer(minLength: 8)
             MarketplaceSearchField(prompt: "Search themes", text: $search)
-            Menu {
-                Picker("Engine", selection: $engineFilter) { ForEach(Engine.allCases, id: \.self) { Text($0.rawValue) } }
-                Picker("Tone", selection: $tone) { ForEach(Tone.allCases, id: \.self) { Text($0.rawValue) } }
-                Picker("Sort", selection: $order) { ForEach(Order.allCases, id: \.self) { Text($0.rawValue) } }
+            ShellMenuButton {
+                [.rows([filterRow("Engine", "terminal", $engineFilter), filterRow("Tone", "circle.lefthalf.filled", $tone),
+                        filterRow("Sort", "arrow.up.arrow.down", $order)])]
             } label: {
                 Image(systemName: filtersActive ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
             }
-            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("Filter and sort")
+            .buttonStyle(.borderless).fixedSize().help("Filter and sort").accessibilityLabel("Filter and sort")
         }
+    }
+
+    private func filterRow<Value: RawRepresentable & CaseIterable & Equatable>(_ title: String, _ symbol: String, _ choice: Binding<Value>) -> BananaMenuRow
+        where Value.RawValue == String {
+        .init(title: title, symbol: symbol, value: choice.wrappedValue.rawValue, command: .open(.lines(title: title, Value.allCases.map { value in
+            ShellMenuLine(title: value.rawValue, isSelected: value == choice.wrappedValue) { choice.wrappedValue = value }
+        })))
     }
 
     private var filtersActive: Bool { engineFilter != .any || tone != .any || order != .featured }
@@ -490,20 +497,14 @@ struct ThemeMarketplaceView: View {
     }
 
     private var appearancePanel: some View {
-        let options = store.installed
+        let options = [(value: "", title: "None")] + store.installed.map { (value: $0.id, title: $0.name) }
         return HStack(spacing: 12) {
             Image(systemName: "circle.lefthalf.filled").foregroundStyle(Color.accentColor)
             Toggle("Match macOS light and dark", isOn: $automatic).toggleStyle(.switch).controlSize(.small)
                 .onChange(of: automatic) { _ in store.followAppearance() }
             Spacer()
-            Picker("Light", selection: $lightTheme) {
-                Text("None").tag("")
-                ForEach(options) { Text($0.name).tag($0.id) }
-            }.disabled(!automatic).fixedSize()
-            Picker("Dark", selection: $darkTheme) {
-                Text("None").tag("")
-                ForEach(options) { Text($0.name).tag($0.id) }
-            }.disabled(!automatic).fixedSize()
+            ShellMenuPicker(title: "Light", selection: $lightTheme, options: options).disabled(!automatic).fixedSize()
+            ShellMenuPicker(title: "Dark", selection: $darkTheme, options: options).disabled(!automatic).fixedSize()
         }
         .controlSize(.small)
         .onChange(of: lightTheme) { _ in store.followAppearance() }

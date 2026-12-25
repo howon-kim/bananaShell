@@ -1,3 +1,4 @@
+import BananaUI
 import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
@@ -244,14 +245,11 @@ struct APIKeyDetail: View {
                             subtitle: record.kind + (record.service.isEmpty ? "" : " · " + record.service),
                             added: record.createdAt, historyID: record.id.uuidString)
                 .overlay(alignment: .topTrailing) {
-                    Menu {
-                        if record.privateKey != nil {
-                            Button("Export .p8…", action: export)
-                            Divider()
-                        }
-                        Button("Delete API Key…", role: .destructive, action: delete)
-                    } label: { Image(systemName: "ellipsis").frame(width: 20, height: 24) }
-                        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                    ShellMenuButton {
+                        [.actions((record.privateKey == nil ? [] : [.init(title: "Export .p8…", symbol: "square.and.arrow.up", action: export)])
+                            + [.init(title: "Delete API Key…", symbol: "trash", destructive: true, action: delete)])]
+                    } label: { Image(systemName: "ellipsis").frame(width: 24, height: 24).contentShape(Rectangle()) }
+                        .buttonStyle(HoverButtonStyle())
                         .help("API key actions").accessibilityLabel("API key actions")
                 }
             Divider()

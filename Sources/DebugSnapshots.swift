@@ -245,7 +245,7 @@ enum DebugSnapshots {
 
     private static let menuState = WorkspaceState()
 
-    /// `--render-menu out.png WxH group|colors|card|terminal`: right-clicks a view with a real
+    /// `--render-menu out.png WxH group|colors|card|groups|terminal|text|toolbar`: right-clicks a view with a real
     /// event, draws the menu over it, then checks how the menu closes and that a choice runs.
     @MainActor private static func menuHost(_ kind: String) -> NSView {
         let state = menuState
@@ -262,7 +262,26 @@ enum DebugSnapshots {
             return view
         }
         let surface = Color(nsColor: shellSurface)
-        if kind == "card" {
+        if kind == "text" {
+            return NSHostingView(rootView: ThemedRoot(content: VStack(alignment: .leading, spacing: 0) {
+                TextField("", text: .constant("typed text")).frame(height: 40)
+                Text("text to copy").textSelection(.enabled).frame(height: 40)
+                SecureField("", text: .constant("secret")).frame(height: 40)
+                ShellMenuPicker(title: "Dark", selection: .constant(3), options: (0..<30).map { (value: $0, title: "Theme \($0)") }).frame(height: 40)
+                Spacer()
+            }.padding(.horizontal, 20).frame(maxWidth: .infinity, alignment: .leading).background(surface)))
+        }
+        if kind == "groups" {
+            // The card's list of groups to move to: a logo, a missing one, a name and none.
+            for (id, icon, title) in [(2, "fastapi", "Dozoo"), (3, "claude", "BananaShell"), (4, "no-such-logo", "Moomu"),
+                                      (5, nil, "HabitPlate"), (6, nil, nil)] as [(Int, String?, String?)] {
+                if id > 2 { state.activityBoards.add() }
+                state.activityBoards.setIcon(id, to: icon)
+                if let title { state.activityBoards.rename(id, to: title) }
+            }
+            state.activityBoards.select(1)
+        }
+        if kind == "card" || kind == "groups" {
             return NSHostingView(rootView: ThemedRoot(content: ActivityPanel(state: state, terminalView: { _ in nil }, close: { _ in }, create: { _ in },
                                                                              showPage: { _ in }, releaseFocus: {}, expand: { _ in }).background(surface)))
         }
@@ -287,9 +306,45 @@ enum DebugSnapshots {
         // The first event pass finishes launching, which hides windows shown before it.
         pump(0.1)
         window.orderFront(nil)
+        ContextMenuClicks.install()
+        ContextMenuPanel.takesKeyboard = false
+        var window = window
+        var tab: NSPoint?
+        let holder = ToolbarHolder()
+        if kind == "toolbar", let bar = window.contentView {
+            // The group tabs where the app has them: in the window's toolbar.
+            let size = window.frame.size, level = window.level, origin = window.frame.origin
+            window.contentView = nil
+            window.orderOut(nil)
+            window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled, .closable, .fullSizeContentView],
+                              backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.appearance = NSAppearance(named: .darkAqua)
+            window.titlebarAppearsTransparent = true
+            window.titleVisibility = .hidden
+            window.toolbarStyle = .unified
+            window.contentView = NSView()
+            holder.view = bar
+            bar.widthAnchor.constraint(greaterThanOrEqualToConstant: 400).isActive = true
+            bar.heightAnchor.constraint(equalToConstant: 40).isActive = true
+            let toolbar = NSToolbar(identifier: "check")
+            toolbar.delegate = holder
+            toolbar.displayMode = .iconOnly
+            window.toolbar = toolbar
+            window.level = level
+            window.setFrameOrigin(origin)
+            window.orderFront(nil)
+            pump(0.5)
+            let frame = bar.convert(bar.bounds, to: nil)
+            print("tabs at", frame, "in window", window.frame.size)
+            tab = NSPoint(x: frame.minX + 60, y: frame.maxY - 20)
+        }
         let height = window.frame.height
-        let spot = NSPoint(x: kind == "terminal" ? 200 : 60, y: height - (kind == "terminal" ? 120 : kind == "card" ? 26 : 20))
+        let spot = tab ?? NSPoint(x: kind == "terminal" ? 200 : 60, y: height - (kind == "terminal" ? 120 : kind == "card" || kind == "groups" ? 26 : 20))
         func open() {
+            // Launching can hide windows at any point early on.
+            for _ in 0..<20 where !window.isVisible { window.orderFront(nil); pump(0.1) }
+            if !window.isVisible { print("the test window stays hidden", NSApp.isHidden) }
             click(.rightMouseDown, spot, in: window)
             click(.rightMouseUp, spot, in: window)
             for _ in 0..<50 where ContextMenuPanel.current == nil { pump(0.02) }
@@ -308,6 +363,7 @@ enum DebugSnapshots {
         open()
         guard let menu = ContextMenuPanel.current else { print("FAIL the menu did not open"); exit(1) }
         if kind == "colors" { choose(1) }
+        if kind == "groups" { choose(2.6) }
         typealias Capture = @convention(c) (CGRect, CFArray, UInt32) -> Unmanaged<CGImage>?
         if let handle = dlopen("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics", RTLD_NOW),
            let symbol = dlsym(handle, "CGWindowListCreateImageFromArray") {
@@ -336,11 +392,45 @@ enum DebugSnapshots {
             open(); choose(0)
             check("a choice runs", menuState.selectedTerminals.count == 3 && ContextMenuPanel.current == nil)
         }
+        if kind == "groups" {
+            open(); choose(2.6); choose(1.2)
+            check("a click on a line moves the terminal", menuState.activityBoards.boards[1].slots.count == 1 && ContextMenuPanel.current == nil)
+        }
         if kind == "colors" {
             open(); choose(1); choose(2.2)
             check("a color is set", menuState.activityBoards.boards[0].colorScheme == TerminalTheme.defaultScheme && ContextMenuPanel.current == nil)
         }
+        if kind == "toolbar" {
+            click(.rightMouseDown, NSPoint(x: window.frame.width - 20, y: spot.y), in: window)
+            click(.rightMouseUp, NSPoint(x: window.frame.width - 20, y: spot.y), in: window)
+            pump(0.4)
+            check("empty toolbar space opens nothing", ContextMenuPanel.current == nil)
+        }
+        if kind == "text" {
+            for (name, row, type) in [("selectable text", 60.0, NSEvent.EventType.rightMouseDown), ("a password field", 100, .rightMouseDown),
+                                      ("a picker", 140, .leftMouseDown)] {
+                let point = NSPoint(x: name == "a picker" ? 70 : 40, y: height - row)
+                click(type, point, in: window)
+                click(type == .leftMouseDown ? .leftMouseUp : .rightMouseUp, point, in: window)
+                pump(0.4)
+                check(name + " opens the menu", ContextMenuPanel.current != nil)
+                ContextMenuPanel.current?.dismiss()
+                pump(0.2)
+            }
+        }
         exit(failed ? 1 : 0)
+    }
+
+    private final class ToolbarHolder: NSObject, NSToolbarDelegate {
+        var view: NSView?
+        private let id = NSToolbarItem.Identifier("tabs")
+        func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { [id] }
+        func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { [id] }
+        func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier identifier: NSToolbarItem.Identifier, willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
+            let item = NSToolbarItem(itemIdentifier: identifier)
+            item.view = view
+            return item
+        }
     }
 }
 #endif
