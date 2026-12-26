@@ -83,6 +83,24 @@ with tempfile.TemporaryDirectory(prefix='banana completion ') as temp:
     assert collect() == []
     del env['CLAUDE_CODE_SESSION_KIND'], env['CLAUDE_JOB_DIR']
     assert collect() == ['limits-12345678-1234-1234-1234-123456789ABC-4242']
+    # Numbers are dated when they change, not each time an idle Claude sends them again.
+    usage = root / 'limits-dated'
+    env['BANANA_CLAUDE_LIMITS'] = str(usage)
+    def store(five, week):
+        limits = {name: {'used_percentage': used, 'resets_at': 9} for name, used in (('five_hour', five), ('seven_day', week)) if used is not None}
+        subprocess.run(['/bin/sh', str(support / 'claude-limits.sh')], input=json.dumps({'rate_limits': limits} if limits else {}),
+                       text=True, env=env, check=True)
+        return json.loads(usage.read_text())
+    assert 'updated_at' not in store(None, None)
+    first = store(50, 80)['updated_at']
+    assert store(50, 80)['updated_at'] == first and store(None, 80)['updated_at'] == first
+    after = store(1, 0)
+    assert after['updated_at'] > first and after['seven_day'] == {'used_percentage': 0, 'resets_at': 9}
+    usage.write_text(json.dumps({'five_hour': {'used_percentage': None, 'resets_at': None}, 'seven_day': {'used_percentage': 84, 'resets_at': 9}}))
+    assert 'updated_at' not in store(None, 84) and 'updated_at' in store(None, 85)
+    usage.write_text('')
+    assert 'updated_at' in store(None, 85)
+    usage.unlink()
     env['BANANA_COMPLETION_SOURCE'] = 'test'
     hook(json.dumps({'hook_event_name':'Stop'}))
     assert any(json.loads(f.read_text())['source'] == 'test' for f in (root / 'completions').glob('*.json'))

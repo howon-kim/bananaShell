@@ -24,6 +24,15 @@ import Foundation
         precondition(rows(snapshot(nil, (36, 1_090_000)), live) == fresh)
         precondition(rows(snapshot((99, 990_000), (40, 1_090_030)), live) == fresh)
         precondition(rows(live, snapshot((10, 1_003_600), (36, 1_090_000))) == fresh)
+        // After a usage reset the week is the same but the newest numbers are lower.
+        func dated(_ snapshot: ClaudeLimits.Snapshot, _ time: Double) -> ClaudeLimits.Snapshot {
+            snapshot.merging(["updated_at": time]) { $1 }
+        }
+        let reset = dated(snapshot((61, 1_003_600), (8, 1_090_000)), 999_000)
+        let afterReset = "5h 39% left (resets in 1h) · 7d 92% left (resets in 1d 1h)"
+        precondition(rows(snapshot(nil, (84, 1_090_000)), reset) == afterReset)
+        precondition(rows(dated(live, 998_000), reset) == afterReset)
+        precondition(rows(reset, dated(live, 998_000), snapshot(nil, (84, 1_090_000))) == afterReset)
         // Another account's numbers never leak in.
         precondition(rows(snapshot(nil, (36, 1_050_000)), live) == "7d 64% left (resets in 13h 54m)")
         // After the week ends, follow the others only when they agree on an account.
@@ -32,6 +41,6 @@ import Foundation
         precondition(rows(old, live, snapshot(nil, (1, 1_050_000))) == "")
         // No weekly limit: an API key, or no reply yet.
         precondition(rows(snapshot(nil, nil), live) == "")
-        print("Plan usage checks passed: idle terminals, expired windows, separate accounts, missing limits.")
+        print("Plan usage checks passed: idle terminals, expired windows, separate accounts, usage resets, missing limits.")
     }
 }

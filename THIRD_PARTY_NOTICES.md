@@ -23,4 +23,8 @@ respective owners. All product names, logos and brands are trademarks of their
 owners; their use here identifies the program running in a terminal and implies
 no endorsement.
 
+The general signs there (marked `md-` in `SOURCES.txt`) are from
+[Material Design Icons](https://github.com/Templarian/MaterialDesign) by
+Pictogrammers, under the Apache License 2.0.
+
 tmux is not bundled; bananaShell runs the copy installed on your system.

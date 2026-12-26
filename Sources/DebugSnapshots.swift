@@ -79,6 +79,7 @@ enum DebugSnapshots {
             // A window's group bar with three groups; the last argument picks the selected tab.
             let state = WorkspaceState()
             state.activityBoards.setIcon(1, to: "claude")
+            state.activityBoards.rename(1, to: "LingoBrowser")
             state.activityBoards.add()
             state.activityBoards.setIcon(2, to: "grok")
             state.activityBoards.add()
@@ -172,7 +173,10 @@ enum DebugSnapshots {
                 }
             }.frame(maxWidth: .infinity, maxHeight: .infinity).background(Color(nsColor: shellSurface))))
         } else if mode == "--render-group-editor" {
-            host = NSHostingView(rootView: ThemedRoot(content: EditBoardSheet(board: ActivityBoard(id: 1, icon: "claude")) { _, _ in }
+            // The last argument picks the logo, "none", or "search:" and what to search for.
+            let search = selection.flatMap { $0.hasPrefix("search:") ? String($0.dropFirst(7)) : nil }
+            let icon = selection == "none" ? nil : search == nil ? selection ?? "claude" : "go"
+            host = NSHostingView(rootView: ThemedRoot(content: EditBoardSheet(board: ActivityBoard(id: 1, icon: icon), search: search ?? "") { _, _ in }
                 .background(Color(nsColor: shellSurface))))
         } else if mode == "--render-calibration" {
             // The last argument picks the circle (0 to 4), "hint" or "done".

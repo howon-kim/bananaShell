@@ -4,7 +4,7 @@ import SwiftUI
 // MARK: - Items
 
 /// What an extension is for. The sidebar and the page list these in order.
-private enum ExtensionCategory: String, CaseIterable {
+enum ExtensionCategory: String, CaseIterable {
     case monitoring = "Usage", typing = "Typing", colors = "Command Colors", history = "History and Folders",
          vim = "Vim", help = "Command Help", building = "Building", other = "More"
 
@@ -36,7 +36,7 @@ private enum ExtensionCategory: String, CaseIterable {
 }
 
 /// One row in the marketplace: a zsh extension or a built-in terminal feature.
-private enum ExtensionItem: Hashable, Identifiable {
+enum ExtensionItem: Hashable, Identifiable {
     case plugin(ShellPlugin)
     case usage
     case resources
@@ -200,6 +200,11 @@ struct ExtensionMarketplaceView: View {
         case .plugin(let plugin): return catalog.installed.contains(plugin)
         case .usage, .resources, .groupResources: return true
         }
+    }
+
+    private func formula(for item: ExtensionItem) -> HomebrewFormula? {
+        if case .plugin(let plugin) = item { return catalog.formulae[plugin] }
+        return nil
     }
 
     private func hasUpdate(_ plugin: ShellPlugin) -> Bool {
@@ -525,9 +530,7 @@ struct ExtensionMarketplaceView: View {
                 }
                 Text(summary(item)).bananaTypography(.secondary).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 inspectorActions(item)
-                if case .plugin(let plugin) = item {
-                    ExtensionPreview(plugin: plugin, formula: catalog.formulae[plugin]).id(plugin)
-                }
+                ExtensionPreview(item: item, formula: formula(for: item)).id(item)
                 VStack(alignment: .leading, spacing: 8) { details(item) }
                 links(item)
             }

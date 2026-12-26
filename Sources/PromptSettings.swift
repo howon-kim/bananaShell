@@ -533,6 +533,28 @@ struct PromptOptionsView: View {
 }
 
 // Every AppKit hosting view is a separate SwiftUI root, including the title bar.
+private struct ThemeAccentKey: EnvironmentKey {
+    static let defaultValue = InterfaceAccent.mint
+}
+
+extension EnvironmentValues {
+    /// The accent `ThemedRoot` set, as a plain color whose brightness can be read.
+    var themeAccent: Color {
+        get { self[ThemeAccentKey.self] }
+        set { self[ThemeAccentKey.self] = newValue }
+    }
+}
+
+extension Color {
+    /// Near-black or white, whichever contrasts more on this color.
+    var readableInk: Color {
+        guard let rgb = NSColor(self).usingColorSpace(.sRGB) else { return .white }
+        func linear(_ value: CGFloat) -> CGFloat { value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4) }
+        let luminance = 0.2126 * linear(rgb.redComponent) + 0.7152 * linear(rgb.greenComponent) + 0.0722 * linear(rgb.blueComponent)
+        return luminance > 0.18 ? Color(white: 0.09) : .white
+    }
+}
+
 struct ThemedRoot<Content: View>: View {
     let content: Content
     @AppStorage("powerline") private var enabled = false
@@ -563,7 +585,7 @@ struct ThemedRoot<Content: View>: View {
 
     var body: some View {
         let accent = color
-        content.accentColor(accent).tint(accent)
+        content.accentColor(accent).tint(accent).environment(\.themeAccent, accent)
             // Text without a font of its own reads as body. Only the font: kerning set
             // here would also tighten monospaced code and paths below.
             .font(.bananaRole(.body))

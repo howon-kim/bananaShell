@@ -11,7 +11,7 @@ enum ProgramLogos {
     }
     private static let cache: NSCache<NSString, CachedImage> = {
         let cache = NSCache<NSString, CachedImage>()
-        cache.countLimit = 64
+        cache.countLimit = 400
         return cache
     }()
     private static let bundle: Bundle = {
@@ -34,13 +34,35 @@ enum ProgramLogos {
         return image
     }
 
-    /// Every bundled logo: AI tools first, then the rest by title.
-    static let all: [String] = {
-        let names = Set((bundle.urls(forResourcesWithExtension: "svg", subdirectory: "ProgramLogos") ?? [])
+    /// Every bundled logo by what it is for: general signs and AI tools in a chosen order, the rest by title.
+    /// Logos in no list here are Tools.
+    static let categories: [(title: String, logos: [String])] = {
+        var rest = Set((bundle.urls(forResourcesWithExtension: "svg", subdirectory: "ProgramLogos") ?? [])
             .map { $0.deletingPathExtension().lastPathComponent })
-        let first = ["claude", "openai", "grok", "gemini", "cursor", "githubcopilot", "opencode", "amp", "cline", "goose",
-                     "kimi", "kiro", "mistral", "ollama", "openclaw", "openhands", "qwen", "codebuddy"].filter(names.contains)
-        return first + names.subtracting(first).sorted { title($0).localizedCaseInsensitiveCompare(title($1)) == .orderedAscending }
+        func take(_ names: String) -> [String] {
+            names.split(whereSeparator: \.isWhitespace).map(String.init).filter { rest.remove($0) != nil }
+        }
+        func byTitle(_ names: [String]) -> [String] {
+            names.sorted { title($0).localizedCaseInsensitiveCompare(title($1)) == .orderedAscending }
+        }
+        let ai = take("claude openai grok gemini cursor githubcopilot opencode amp cline goose kimi kiro mistral ollama openclaw openhands qwen codebuddy")
+        let languages = take("bun dart deno dotnet elixir gcc go java julia kotlin lua node perl php python ruby rust scala swift typescript zig c cplusplus csharp fsharp clojure haskell erlang crystal nim ocaml fortran objectivec r solidity bash javascript wasm matlab vala")
+        let web = take("angularjs astro django fastapi flask flutter hugo laravel nextjs nuxtjs rollup ruby_on_rails vite webpack react vuejs svelte solidjs qwik ember gatsby nestjs express fastify tailwindcss bootstrap sass html5 css3 jquery graphql threejs storybook electron tauri symfony spring phoenix wordpress drupal redux webflow woocommerce eleventy trpc ionic")
+        let data = take("firebase influxdb jupyter mariadb mongodb mysql postgresql prisma redis sqlite supabase elasticsearch neo4j couchdb dynamodb rabbitmq kafka spark pandas numpy pytorch tensorflow keras opencv kaggle rstudio streamlit")
+        let cloud = take("ansible argocd aws azure cloudflare consul digitalocean docker googlecloud helm heroku kubernetes netlify nomad packer podman pulumi railway terraform vagrant vault vercel nginx apache jenkins circleci githubactions bitbucket grafana prometheus rancher k3s openstack traefik sentry opentelemetry kibana")
+        let general = take("""
+            home office store factory school hospital bank warehouse briefcase folder archive inbox file notebook book bookmark clipboard calendar
+            clock mail chat phone cellphone laptop monitor tablet watch television printer keyboard mouse headphones microphone speaker camera image
+            video movie music palette brush pencil_sign ruler scissors code console api database server chip robot brain bug wrench
+            hammer tools cog tune puzzle toolbox web cloud wifi lock key shield fingerprint cart cash credit_card wallet chart
+            pie_chart tag gift receipt map compass map_pin car bus train subway airplane bicycle ship rocket earth star heart
+            flag bell lightbulb fire flash target trophy crown diamond sun moon snowflake umbrella leaf tree flower water paw
+            cat dog fish bird coffee food pizza cake beer apple_fruit gamepad dice cards basketball soccer dumbbell run meditation
+            account team baby ghost alien skull emoticon flask_lab atom telescope microscope dna pill stethoscope newspaper translate anchor infinity
+            cube
+            """)
+        return [("General", general), ("AI", ai), ("Languages", byTitle(languages)), ("Web", byTitle(web)), ("Data", byTitle(data)),
+                ("Cloud", byTitle(cloud)), ("Tools", byTitle(Array(rest)))].filter { !$0.1.isEmpty }
     }()
 
     private static let titles = [
@@ -50,9 +72,20 @@ enum ProgramLogos {
         "gcc": "GCC", "github": "GitHub", "gitlab": "GitLab", "googlecloud": "Google Cloud", "influxdb": "InfluxDB",
         "mariadb": "MariaDB", "mongodb": "MongoDB", "mysql": "MySQL", "nextjs": "Next.js", "nixos": "NixOS",
         "node": "Node.js", "npm": "npm", "nuxtjs": "Nuxt", "php": "PHP", "pnpm": "pnpm", "postgresql": "PostgreSQL",
-        "powershell": "PowerShell", "ruby_on_rails": "Ruby on Rails", "sqlite": "SQLite", "ssh": "SSH", "typescript": "TypeScript"
+        "powershell": "PowerShell", "ruby_on_rails": "Ruby on Rails", "sqlite": "SQLite", "ssh": "SSH", "typescript": "TypeScript",
+        "androidstudio": "Android Studio", "api": "API", "archlinux": "Arch Linux", "circleci": "CircleCI", "couchdb": "CouchDB",
+        "cplusplus": "C++", "csharp": "C#", "css3": "CSS", "dna": "DNA", "dynamodb": "DynamoDB", "flask_lab": "Lab Flask",
+        "fsharp": "F#", "gimp": "GIMP", "githubactions": "GitHub Actions", "graphql": "GraphQL", "html5": "HTML",
+        "intellij": "IntelliJ IDEA", "javascript": "JavaScript", "jquery": "jQuery", "json": "JSON", "k3s": "K3s",
+        "matlab": "MATLAB", "nestjs": "NestJS", "numpy": "NumPy", "objectivec": "Objective-C", "ocaml": "OCaml",
+        "opencv": "OpenCV", "openstack": "OpenStack", "opentelemetry": "OpenTelemetry", "pandas": "pandas", "pencil_sign": "Pencil",
+        "pycharm": "PyCharm", "pytorch": "PyTorch", "rabbitmq": "RabbitMQ", "redhat": "Red Hat", "ros": "ROS",
+        "rstudio": "RStudio", "solidjs": "SolidJS", "sonarqube": "SonarQube", "sublime": "Sublime Text",
+        "tailwindcss": "Tailwind CSS", "tensorflow": "TensorFlow", "threejs": "Three.js", "trpc": "tRPC",
+        "unrealengine": "Unreal Engine", "vscode": "VS Code", "vuejs": "Vue", "wasm": "WebAssembly",
+        "webstorm": "WebStorm", "woocommerce": "WooCommerce", "wordpress": "WordPress"
     ]
-    static func title(_ name: String) -> String { titles[name] ?? name.capitalized }
+    static func title(_ name: String) -> String { titles[name] ?? name.replacingOccurrences(of: "_", with: " ").capitalized }
 }
 
 /// A program's logo in the current foreground color; nothing when it is not bundled.
@@ -423,7 +456,7 @@ extension AppPage {
 private let sessionAccent = Color.accentColor
 
 enum WorkspaceTabMetrics {
-    static let height: CGFloat = 26
+    static let height: CGFloat = 28
     static let trayPadding: CGFloat = 3
     static let trayHeight: CGFloat = height + trayPadding * 2
 }
@@ -767,11 +800,12 @@ struct FavoriteTabs: View {
         }
         .buttonStyle(HoverButtonStyle())
         .sheet(item: $renaming) { board in
-            EditBoardSheet(board: board) { name, icon in
+            // A sheet does not inherit the theme's accent.
+            ThemedRoot(content: EditBoardSheet(board: board) { name, icon in
                 // An untouched default name stays automatic.
                 if name != board.title { state.activityBoards.rename(board.id, to: name) }
                 state.activityBoards.setIcon(board.id, to: icon)
-            }
+            })
         }
     }
 
@@ -824,7 +858,7 @@ struct FavoriteTabs: View {
 
     /// The group's name, over what its terminals use together when that readout is on.
     private func groupName(_ board: ActivityBoard, selected: Bool, resources: ProcessResources?) -> some View {
-        VStack(alignment: .leading, spacing: -2) {
+        VStack(alignment: .leading, spacing: 0) {
             Text(verbatim: board.title).tabTypography(selected ? .selectedGroup : .title(selected: false)).lineLimit(1)
             if let resources {
                 // Room for the widest usual reading, so the tabs beside it stay still as the numbers change.
@@ -836,7 +870,7 @@ struct FavoriteTabs: View {
             }
         }
         // Lifts the small second line off the tab's bottom edge.
-        .padding(.bottom, resources == nil ? 0 : 2)
+        .padding(.bottom, resources == nil ? 0 : 1)
     }
 
     // The tab is in parts: older Swift compilers can't type-check it as one expression.
@@ -1700,66 +1734,235 @@ struct EditBoardSheet: View {
     let board: ActivityBoard
     let save: (String, String?) -> Void
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.themeAccent) private var accent
     @State private var name: String
     @State private var icon: String?
-    @State private var search = ""
-    @FocusState private var focused: Bool
+    @State private var search: String
+    /// Nil shows every category.
+    @State private var category: String?
+    @FocusState private var focus: Field?
 
-    init(board: ActivityBoard, save: @escaping (String, String?) -> Void) {
+    private enum Field { case name, search }
+
+    init(board: ActivityBoard, search: String = "", save: @escaping (String, String?) -> Void) {
         self.board = board
         self.save = save
         _name = State(initialValue: board.title)
         _icon = State(initialValue: board.icon)
+        _search = State(initialValue: search)
     }
 
-    private var matches: [String] {
-        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
-        return query.isEmpty ? ProgramLogos.all
-            : ProgramLogos.all.filter { $0.localizedCaseInsensitiveContains(query) || ProgramLogos.title($0).localizedCaseInsensitiveContains(query) }
-    }
+    private static let library = Color(nsColor: .controlBackgroundColor)
+    private static let field = Color.primary.opacity(0.09)
+    private static let iconCount = ProgramLogos.categories.reduce(0) { $0 + $1.logos.count }
+    /// Low enough for a small screen; the list takes what is left.
+    private static var height: CGFloat { min(700, (NSScreen.main?.visibleFrame.height ?? 800) - 60) }
 
-    private func choice<Content: View>(_ value: String?, title: String, @ViewBuilder content: () -> Content) -> some View {
-        let selected = icon == value
-        return Button { icon = value } label: {
-            content().frame(width: 34, height: 34)
-                .background(selected ? sessionAccent.opacity(0.22) : Color.primary.opacity(0.05),
-                            in: RoundedRectangle(cornerRadius: SurfaceRadius.tab))
-                .overlay(RoundedRectangle(cornerRadius: SurfaceRadius.tab).strokeBorder(selected ? sessionAccent : .clear, lineWidth: 1.5))
-                .contentShape(Rectangle())
+    private var trimmedName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var canSave: Bool { !trimmedName.isEmpty && (trimmedName != board.title || icon != board.icon) }
+    private var query: String { search.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    private var sections: [(title: String, logos: [String])] {
+        guard !query.isEmpty else { return ProgramLogos.categories.filter { category == nil || $0.title == category } }
+        // The exact name first, then names that start with the search.
+        func rank(_ logo: String) -> Int {
+            let title = ProgramLogos.title(logo)
+            if title.localizedCaseInsensitiveCompare(query) == .orderedSame { return 0 }
+            return title.range(of: query, options: [.caseInsensitive, .anchored]) != nil ? 1 : 2
         }
-        .buttonStyle(.plain).help(title).accessibilityLabel(title)
-        .accessibilityAddTraits(selected ? .isSelected : [])
+        let found = ProgramLogos.categories.flatMap(\.logos).filter {
+            $0.localizedCaseInsensitiveContains(query) || ProgramLogos.title($0).localizedCaseInsensitiveContains(query)
+        }
+        guard !found.isEmpty else { return [] }
+        let ranked = (0...2).flatMap { step in found.filter { rank($0) == step } }
+        return [(found.count == 1 ? "1 result" : "\(found.count) results", ranked)]
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Edit Group").bananaTypography(.headline)
-            TextField("Group name", text: $name).focused($focused)
-            HStack(spacing: 6) {
-                Text("Icon")
-                Text(verbatim: icon.map(ProgramLogos.title) ?? "None").foregroundStyle(.secondary)
-                Spacer()
-                TextField("Search icons", text: $search).frame(width: 140)
+        VStack(spacing: 0) {
+            titleBar
+            preview
+            Divider()
+            VStack(spacing: 10) {
+                searchField
+                if query.isEmpty { categoryRow }
             }
-            ScrollView {
-                LazyVGrid(columns: Array(repeating: GridItem(.fixed(34), spacing: 6), count: 8), spacing: 6) {
-                    if search.isEmpty {
-                        choice(nil, title: "No icon") { Image(systemName: "nosign").foregroundStyle(.secondary) }
+            .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 6)
+            .background(Self.library)
+            iconList
+        }
+        .frame(width: 460, height: Self.height)
+        // A step above the library, which some systems draw in the window's own color.
+        .background(Color.primary.opacity(0.05)).background(Color(nsColor: .windowBackgroundColor))
+        .onAppear { focus = .name }
+    }
+
+    private var titleBar: some View {
+        HStack {
+            Button { dismiss() } label: {
+                Image(systemName: "xmark").font(.system(size: 12, weight: .semibold))
+                    .frame(width: 32, height: 32).background(Self.field, in: Circle())
+            }
+            .buttonStyle(HoverButtonStyle(cornerRadius: 16))
+            .keyboardShortcut(.cancelAction).help("Cancel").accessibilityLabel("Cancel")
+            Spacer()
+            Text("Edit Group").bananaTypography(.secondary).foregroundStyle(.secondary)
+                .accessibilityAddTraits(.isHeader)
+            Spacer()
+            Button { save(trimmedName, icon); dismiss() } label: {
+                Image(systemName: "checkmark").font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(canSave ? accent.readableInk : Color.secondary)
+                    .frame(width: 32, height: 32).background(canSave ? accent : Self.field, in: Circle())
+            }
+            .buttonStyle(HoverButtonStyle(cornerRadius: 16))
+            .keyboardShortcut(.defaultAction).disabled(!canSave).help("Save").accessibilityLabel("Save")
+        }.padding([.horizontal, .top], 14)
+    }
+
+    /// The icon and name as they will be, with the name edited in place.
+    private var preview: some View {
+        VStack(spacing: 0) {
+            let tile = RoundedRectangle(cornerRadius: 24, style: .continuous)
+            if let icon {
+                ProgramLogo(name: icon, size: 48).foregroundStyle(accent.readableInk)
+                    .frame(width: 88, height: 88)
+                    .background {
+                        tile.fill(accent)
+                            .overlay(tile.fill(LinearGradient(colors: [.white.opacity(0.14), .black.opacity(0.06)],
+                                                              startPoint: .top, endPoint: .bottom)))
+                            .overlay(tile.strokeBorder(LinearGradient(colors: [.white.opacity(0.32), .black.opacity(0.12)],
+                                                                      startPoint: .top, endPoint: .bottom)))
+                            .shadow(color: .black.opacity(0.22), radius: 10, y: 6)
                     }
-                    ForEach(matches, id: \.self) { logo in
-                        choice(logo, title: ProgramLogos.title(logo)) { ProgramLogo(name: logo, size: 18) }
+            } else {
+                tile.strokeBorder(Color.primary.opacity(0.3), style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
+                    .frame(width: 88, height: 88).accessibilityHidden(true)
+            }
+            // Room for the pencil beside a long name.
+            nameField.padding(.top, 14).padding(.horizontal, 60)
+            Group {
+                if let icon {
+                    Button { self.icon = nil } label: {
+                        HStack(spacing: 7) {
+                            Text(verbatim: ProgramLogos.title(icon)).bananaTypography(.secondary)
+                            Image(systemName: "xmark").font(.system(size: 9, weight: .semibold))
+                        }.padding(.horizontal, 11).frame(height: 26)
+                    }
+                    .buttonStyle(HoverButtonStyle(cornerRadius: 13))
+                    .help("Remove icon").accessibilityLabel("Remove icon, " + ProgramLogos.title(icon))
+                } else {
+                    Text("No icon").bananaTypography(.secondary).frame(height: 26)
+                }
+            }.foregroundStyle(.secondary).padding(.top, 2)
+        }.padding(.top, 12).padding(.bottom, 20)
+    }
+
+    private var nameField: some View {
+        // The hidden copy makes the field as wide as the name. Fields draw without kerning.
+        Text(verbatim: name.isEmpty ? "Group name" : name).font(.bananaRole(.pageTitle)).lineLimit(1).hidden()
+            .padding(.horizontal, 16).frame(minWidth: 120).frame(height: 42)
+            .overlay {
+                TextField("Group name", text: $name).textFieldStyle(.plain).bananaTypography(.pageTitle)
+                    .multilineTextAlignment(.center).focused($focus, equals: .name).padding(.horizontal, 8)
+            }
+            .background(focus == .name ? Self.field : .clear, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .strokeBorder(focus == .name ? accent : .clear, lineWidth: 2).allowsHitTesting(false)
+            }
+            .overlay(alignment: .trailing) {
+                if focus != .name {
+                    Button { focus = .name } label: {
+                        Image(systemName: "pencil").font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
+                            .frame(width: 26, height: 26)
+                    }
+                    .buttonStyle(HoverButtonStyle()).help("Rename").accessibilityHidden(true).offset(x: 26)
+                }
+            }
+    }
+
+    private var searchField: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass").font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            TextField("Search \(Self.iconCount) icons", text: $search).textFieldStyle(.plain).focused($focus, equals: .search)
+            if !search.isEmpty {
+                Button { search = "" } label: {
+                    Image(systemName: "xmark").font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
+                        .frame(width: 24, height: 24)
+                }
+                .buttonStyle(HoverButtonStyle(cornerRadius: 12)).help("Clear search").accessibilityLabel("Clear search")
+            }
+        }
+        .padding(.leading, 12).padding(.trailing, 6).frame(height: 36)
+        .background(Self.field, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(focus == .search ? accent : .clear, lineWidth: 2).allowsHitTesting(false)
+        }
+    }
+
+    private var categoryRow: some View {
+        HStack(spacing: 0) {
+            ForEach([nil] + ProgramLogos.categories.map { Optional($0.title) }, id: \.self) { item in
+                let selected = category == item
+                if item != nil { Spacer(minLength: 0) }
+                Button { category = item } label: {
+                    Text(verbatim: item ?? "All").bananaTypography(.caption).fixedSize()
+                        .foregroundStyle(selected ? Color.primary : Color.secondary)
+                        .padding(.horizontal, 9).frame(height: 28)
+                        .background(selected ? Self.field : .clear, in: Capsule())
+                }
+                .buttonStyle(HoverButtonStyle(cornerRadius: 14))
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }
+    }
+
+    private var iconList: some View {
+        ScrollView {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 5), spacing: 4, pinnedViews: .sectionHeaders) {
+                ForEach(sections, id: \.title) { section in
+                    Section {
+                        ForEach(section.logos, id: \.self, content: iconButton)
+                    } header: {
+                        Text(verbatim: section.title).bananaTypography(.caption).foregroundStyle(.secondary)
+                            .padding(.horizontal, 4).padding(.vertical, 7)
+                            .frame(maxWidth: .infinity, alignment: .leading).background(Self.library)
+                            .accessibilityAddTraits(.isHeader)
                     }
                 }
-                if matches.isEmpty { Text("No matching icons").foregroundStyle(.secondary).padding(.top, 20) }
-            }.frame(height: 194)
-            HStack {
-                Spacer()
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Save") { save(name, icon); dismiss() }
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }.padding(.horizontal, 16).padding(.bottom, 28)
+            if sections.isEmpty {
+                Text("No icons match “\(query)”").foregroundStyle(.secondary).padding(.top, 60)
             }
-        }.padding(20).frame(width: 370).onAppear { focused = true }
+        }
+        // Another category or search starts at the top.
+        .id("\(category ?? "")/\(query)")
+        .frame(maxHeight: .infinity)
+        .overlay(alignment: .bottom) {
+            LinearGradient(colors: [Self.library.opacity(0), Self.library], startPoint: .top, endPoint: .bottom)
+                .frame(height: 36).allowsHitTesting(false)
+        }
+        .background(Self.library)
+    }
+
+    private func iconButton(_ logo: String) -> some View {
+        let selected = icon == logo
+        let tile = RoundedRectangle(cornerRadius: SurfaceRadius.panel, style: .continuous)
+        return Button { icon = logo } label: {
+            VStack(spacing: 6) {
+                ProgramLogo(name: logo, size: 24)
+                Text(verbatim: ProgramLogos.title(logo)).bananaTypography(.caption, size: 11).lineLimit(1)
+                    .foregroundStyle(selected ? Color.primary : Color.secondary)
+            }
+            .frame(maxWidth: .infinity).frame(height: 64)
+            .background(selected ? accent.opacity(0.16) : .clear, in: tile)
+            .overlay(tile.strokeBorder(selected ? accent : .clear, lineWidth: 1.5))
+        }
+        .buttonStyle(HoverButtonStyle(cornerRadius: SurfaceRadius.panel))
+        .help(ProgramLogos.title(logo)).accessibilityLabel(ProgramLogos.title(logo))
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 
@@ -2452,7 +2655,7 @@ private struct LayoutDivider: View {
 
 /// Plan limits and CPU as small bars, with memory as a number: it has no limit to measure against.
 /// A limit's bar shows what is left, so it empties like a battery; the CPU bar fills up to one full core.
-private struct TerminalUsageMeters: View {
+struct TerminalUsageMeters: View {
     let limits: [ClaudeLimits.Remaining]
     let resources: ProcessResources?
     let ink: Color

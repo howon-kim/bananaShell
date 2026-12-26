@@ -61,9 +61,11 @@ enum ClaudeLimits {
     /// Plan usage counts for the whole account, but an idle Claude keeps the
     /// numbers of its last reply. Takes the latest numbers any terminal of the
     /// same account has. The moment the week resets identifies the account.
-    /// File dates say nothing here: an idle Claude rewrites its old numbers.
+    /// File dates say nothing here: an idle Claude rewrites its old numbers, so the
+    /// collector notes when they last changed in `updated_at`.
     static func latest(_ own: Snapshot, among all: [Snapshot], now: Date = Date()) -> Snapshot {
         func week(_ snapshot: Snapshot) -> Double? { number(snapshot, "seven_day", "resets_at") }
+        func updated(_ snapshot: Snapshot) -> Double { (snapshot["updated_at"] as? NSNumber)?.doubleValue ?? 0 }
         // Without a weekly limit, such as with an API key, nothing is shared.
         guard var account = week(own) else { return own }
         if account <= now.timeIntervalSince1970 {
@@ -76,10 +78,13 @@ enum ClaudeLimits {
         var result = own
         for window in ["five_hour", "seven_day"] {
             let candidates = peers.filter { number($0, window, "resets_at") != nil && number($0, window, "used_percentage") != nil }
-            // The latest window, then its highest use: use only grows until the reset.
+            // The latest window, then the newest numbers: a usage reset lowers them while the
+            // window stays the same. Undated numbers are older; among them, the highest use.
             let best = candidates.max { a, b in
                 let (first, second) = (number(a, window, "resets_at")!, number(b, window, "resets_at")!)
                 if abs(first - second) >= 120 { return first < second }
+                let (firstDate, secondDate) = (updated(a), updated(b))
+                if firstDate != secondDate { return firstDate < secondDate }
                 return number(a, window, "used_percentage")! < number(b, window, "used_percentage")!
             }
             if let best { result[window] = best[window] }
