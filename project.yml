@@ -11,7 +11,7 @@ packages:
     exactVersion: 2.10.1
   BananaUI:
     url: https://github.com/howon-kim/BananaUI.git
-    minorVersion: 0.1.1
+    minorVersion: 0.1.3
 targets:
   bananaShell:
     type: application

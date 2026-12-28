@@ -397,11 +397,12 @@ enum DebugSnapshots {
             check("a choice runs", menuState.selectedTerminals.count == 3 && ContextMenuPanel.current == nil)
         }
         if kind == "groups" {
-            open(); choose(2.6); choose(1.2)
+            // The page unfolds from its row: a title line and a divider, then its lines.
+            open(); choose(2.6); choose(4.1)
             check("a click on a line moves the terminal", menuState.activityBoards.boards[1].slots.count == 1 && ContextMenuPanel.current == nil)
         }
         if kind == "colors" {
-            open(); choose(1); choose(2.2)
+            open(); choose(1); choose(3.6)
             check("a color is set", menuState.activityBoards.boards[0].colorScheme == TerminalTheme.defaultScheme && ContextMenuPanel.current == nil)
         }
         if kind == "toolbar" {

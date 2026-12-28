@@ -250,7 +250,8 @@ private struct ContextMenuArea: NSViewRepresentable {
 
     static func open(_ sections: [BananaMenuSection], at point: NSPoint, over parent: NSWindow) {
         guard sections.contains(where: { !$0.isEmpty }) else { current?.dismiss(); return }
-        open(height: BananaMenuSection.maximumHeight(for: sections), at: point, over: parent) { card, close in
+        open(height: BananaMenuSection.maximumHeight(for: sections), unfolded: BananaMenuSection.unfoldedHeight(for: sections),
+             at: point, over: parent) { card, close in
             AnyView(BananaMenuSections(sections: sections, accent: .accentColor, card: card, close: close))
         }
     }
@@ -273,14 +274,16 @@ private struct ContextMenuArea: NSViewRepresentable {
         return (NSPoint(x: frame.minX, y: frame.minY - 4), window)
     }
 
-    private static func open(height: CGFloat, at point: NSPoint, over parent: NSWindow,
+    /// `unfolded` is the room a submenu wants below the menu's top; it gets what the screen has.
+    private static func open(height: CGFloat, unfolded: CGFloat = 0, at point: NSPoint, over parent: NSWindow,
                              content: @escaping (Color, @escaping () -> Void) -> AnyView) {
         current?.dismiss()
         guard let area = (NSScreen.screens.first { $0.frame.contains(point) } ?? parent.screen ?? NSScreen.main)?.visibleFrame
         else { return }
-        let size = CGSize(width: BananaMenuMetrics.width, height: height)
+        var size = CGSize(width: BananaMenuMetrics.width, height: height)
         let placement = BananaMenuPlacement.resolve(clickPoint: CGPoint(x: point.x - area.minX, y: area.maxY - point.y),
                                                     menuSize: size, containerSize: area.size)
+        if !placement.opensUp { size.height = max(height, min(unfolded, area.height - placement.verticalPadding - 8)) }
         let x = area.minX + placement.leadingPadding
         let y = placement.opensUp ? area.minY + placement.verticalPadding : area.maxY - placement.verticalPadding - size.height
         let panel = ContextMenuPanel(contentRect: NSRect(x: x, y: y, width: size.width, height: size.height).insetBy(dx: -margin, dy: -margin),
@@ -401,6 +404,7 @@ private struct ContextMenuContent: View {
         .opacity(shown ? 1 : 0)
         // A page shorter than the panel keeps the corner that was clicked.
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: placement.alignment)
+        .bananaMenuBounds(margin: 0)
         .onAppear {
             withAnimation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.86)) { shown = true }
         }
