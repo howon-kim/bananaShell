@@ -5,8 +5,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/howon-kim/BananaUI.git",
       "state" : {
-        "revision" : "c2a3278b0052e147aec81497a4252cd0b4774874",
-        "version" : "0.1.4"
+        "revision" : "0f717c0db9d8c9331b1c48732219fd66f87c940c",
+        "version" : "0.1.5"
       }
     },
     {

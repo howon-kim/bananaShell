@@ -21,6 +21,10 @@ enum ClaudeLimits {
         let period: String
         let label: String
         let percent: Double?
+        /// Name of the window in full: "5-hour" or "Weekly".
+        var name = ""
+        /// Such as "resets in 2h", when known.
+        var reset: String? = nil
     }
 
     static func remaining(_ rows: [String]) -> [Remaining] {
@@ -29,12 +33,14 @@ enum ClaudeLimits {
             let name = String(row[..<separator.lowerBound])
             let period = name == "5-hour" ? "5h" : name == "Weekly" ? "7d" : name
             let parts = row[separator.upperBound...].components(separatedBy: " · ")
+            let reset = parts.first { $0.hasPrefix("resets in ") }
             guard let left = parts.first(where: { $0.hasSuffix("% left") }) else {
-                return Remaining(period: period, label: "—", percent: nil)
+                return Remaining(period: period, label: "—", percent: nil, name: name, reset: reset)
             }
             let label = String(left.dropLast(" left".count))
             // Some regions write the decimals after a comma.
-            return Remaining(period: period, label: label, percent: Double(label.dropLast().replacingOccurrences(of: ",", with: ".")))
+            return Remaining(period: period, label: label, percent: Double(label.dropLast().replacingOccurrences(of: ",", with: ".")),
+                             name: name, reset: reset)
         }
     }
 

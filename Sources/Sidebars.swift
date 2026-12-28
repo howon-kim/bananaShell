@@ -171,6 +171,8 @@ struct TabActivity: Identifiable, Equatable {
     /// The same reading, counted toward the group's total. Nil when that readout is off.
     var groupResources: ProcessResources? = nil
     var branch: String? = nil
+    /// Its shell's process, whose tree the usage menu lists.
+    var pid: pid_t? = nil
 
     /// Leaf folder name when it adds context beyond both the tab's title and its group's name.
     func distinctFolder(inGroup groupTitle: String?) -> String? {
@@ -2420,6 +2422,8 @@ struct ActivityPanel: View {
         .accessibilityAction(named: Text("Expand terminal")) { expand(tab.id) }
         .accessibilityAction(named: Text("Toggle selection")) { toggleSelection(tab) }
         .help(tab.details)
+        .modifier(TerminalUsageButton(tab: tab, resize: .init(title: "Expand Terminal", symbol: "arrow.up.left.and.arrow.down.right") { expand(tab.id) },
+                                      close: { close(tab.id) }))
         .modifier(TabDragSource(lifted: drag.payload?.sourceWindow == state.id &&
             drag.payload?.isPage == false && drag.payload?.slots.contains(tab.shortcutSlot) == true))
     }
@@ -2685,7 +2689,7 @@ struct TerminalUsageMeters: View {
     }
 
     /// Orange when a limit runs low, red when it is nearly used up.
-    private static func tint(left percent: Double?) -> Color? {
+    static func tint(left percent: Double?) -> Color? {
         guard let percent, percent <= 25 else { return nil }
         return percent <= 10 ? .red : .orange
     }
@@ -2703,6 +2707,74 @@ struct TerminalUsageMeters: View {
             // Room for three digits, so the title beside it stays still as the numbers change.
             Text(verbatim: value).foregroundStyle(tint ?? ink.opacity(0.62)).frame(minWidth: 25, alignment: .trailing)
         }
+    }
+}
+
+/// Where a title shows the terminal's usage, for `TerminalUsageButton`.
+private struct UsageAnchorKey: PreferenceKey {
+    static let defaultValue: Anchor<CGRect>? = nil
+    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) { value = value ?? nextValue() }
+}
+
+/// Makes the usage in a `TerminalTitleLabel` open a menu with the details. It lies over
+/// the title's own click and drag areas, so it goes on after them.
+private struct TerminalUsageButton: ViewModifier {
+    let tab: TabActivity
+    let resize: BananaMenuAction
+    let close: () -> Void
+    @State private var anchor = MenuAnchor()
+    @State private var hovered = false
+
+    func body(content: Content) -> some View {
+        content.overlayPreferenceValue(UsageAnchorKey.self) { usage in
+            GeometryReader { proxy in
+                if let usage {
+                    let frame = proxy[usage].insetBy(dx: -5, dy: -2)
+                    Button { if let view = anchor.view { ContextMenuPanel.open(sections, below: view, alignment: .trailing, width: 276) } } label: {
+                        RoundedRectangle(cornerRadius: SurfaceRadius.control)
+                            .fill(Color.primary.opacity(hovered ? 0.08 : 0))
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .background(MenuAnchorView(anchor: anchor))
+                    .onHover { hovered = $0 }
+                    .help(tab.details)
+                    .accessibilityLabel("Usage details for " + tab.name)
+                    .frame(width: frame.width, height: frame.height)
+                    .offset(x: frame.minX, y: frame.minY)
+                }
+            }
+        }
+    }
+
+    private var sections: [BananaMenuSection] {
+        var meters = ClaudeLimits.remaining(tab.limits).map { limit in
+            BananaMenuMeter(title: limit.name, detail: limit.reset, value: limit.percent == nil ? limit.label : limit.label + " left",
+                            progress: (limit.percent ?? 0) / 100, tint: TerminalUsageMeters.tint(left: limit.percent))
+        }
+        if let resources = tab.resources {
+            meters.append(.init(title: "CPU", value: resources.cpuLabel, progress: resources.cpuPercent / 100, tint: resources.isHot ? .orange : nil))
+        }
+        let processes = tab.pid.map(ProcessResourceSampler.processes(from:)) ?? []
+        let memory = ProcessResources.memoryLabel(processes.reduce(0) { $0 + $1.memory })
+        let path = tab.directory.hasPrefix("Started in: ") ? String(tab.directory.dropFirst("Started in: ".count)) : tab.directory
+        return [
+            .header(.init(title: tab.label, subtitle: path, symbol: "terminal", badge: tab.busy ? "Running" : nil,
+                          badgeColor: .green, monospacedSubtitle: true)),
+            .meters(meters),
+            .rows(processes.isEmpty ? [] : [.init(title: "Processes", symbol: "cpu", value: "\(processes.count) · " + memory, command: .open(.details(
+                title: "Processes", processes.map {
+                    .init(id: String($0.pid), title: $0.name, value: ProcessResources.memoryLabel($0.memory), monospacedTitle: true)
+                })))]),
+            .actions([
+                .init(title: "Copy Path", symbol: "doc.on.doc") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString((path as NSString).expandingTildeInPath, forType: .string)
+                },
+                resize
+            ]),
+            .actions([.init(title: "Close Terminal", symbol: "xmark", destructive: true, action: close)])
+        ]
     }
 }
 
@@ -2820,12 +2892,15 @@ struct TerminalTitleLabel: View {
             if width >= 300 && !compactUsage.isEmpty {
                 TerminalUsageMeters(limits: ClaudeLimits.remaining(tab.limits),
                                     resources: tab.resourceSummary == nil ? nil : tab.resources, ink: ink)
+                    .anchorPreference(key: UsageAnchorKey.self, value: .bounds) { $0 }
                     .layoutPriority(0.8).help(fullUsage)
                     .accessibilityElement(children: .ignore).accessibilityLabel(fullUsage)
             } else if width >= 180 && !compactUsage.isEmpty {
                 Text(verbatim: compactUsage)
                     .tabTypography(.detail)
-                    .foregroundStyle(ink.opacity(0.54)).lineLimit(1).layoutPriority(0.8).help(fullUsage)
+                    .foregroundStyle(ink.opacity(0.54)).lineLimit(1)
+                    .anchorPreference(key: UsageAnchorKey.self, value: .bounds) { $0 }
+                    .layoutPriority(0.8).help(fullUsage)
             } else if width >= 400 && !tab.status.isEmpty {
                 Text(verbatim: tab.status).tabTypography(.detail).foregroundStyle(ink.opacity(0.5)).lineLimit(1)
             }
@@ -2868,6 +2943,8 @@ struct MaximizedTerminalHeader: View {
                         .accessibilityElement(children: .combine)
                         .accessibilityAction { focus(id) }
                         .accessibilityAction(named: Text("Restore terminal")) { restore(id) }
+                        .modifier(TerminalUsageButton(tab: tab, resize: .init(title: "Restore to Grid", symbol: "arrow.down.right.and.arrow.up.left") { restore(id) },
+                                                      close: { close(id) }))
                     Button { restore(id) } label: {
                         TabActionIcon(symbol: "arrow.down.right.and.arrow.up.left", width: 20, height: 22, font: .caption)
                             .foregroundStyle(ink.opacity(0.65))

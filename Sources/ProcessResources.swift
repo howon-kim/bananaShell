@@ -20,8 +20,10 @@ struct ProcessResources: Sendable, Equatable {
 
     var cpuLabel: String { String(Int(cpuPercent.rounded())) + "%" }
 
-    var memoryLabel: String {
-        let mb = Double(memoryBytes) / 1_048_576
+    var memoryLabel: String { Self.memoryLabel(memoryBytes) }
+
+    static func memoryLabel(_ bytes: UInt64) -> String {
+        let mb = Double(bytes) / 1_048_576
         if mb < 1024 { return String(Int(mb.rounded())) + " MB" }
         return String(format: "%.1f GB", mb / 1024)
     }
@@ -92,6 +94,16 @@ final class ProcessResourceSampler: @unchecked Sendable {
     private static func percent(from last: Reading?, root: pid_t, cpu: UInt64, now: UInt64) -> Double {
         guard let last, last.root == root, now > last.time, cpu >= last.cpu else { return 0 }
         return Double(cpu - last.cpu) / Double(now - last.time) * 100
+    }
+
+    /// The processes a terminal runs now, its shell included, largest memory first.
+    static func processes(from root: pid_t) -> [(pid: pid_t, name: String, memory: UInt64)] {
+        tree(from: root, children: children()).compactMap { pid in
+            guard let usage = usage(pid) else { return nil }
+            var buffer = [CChar](repeating: 0, count: 1024)
+            let name = proc_name(pid, &buffer, UInt32(buffer.count)) > 0 ? String(cString: buffer) : "Process \(pid)"
+            return (pid, name, usage.memory)
+        }.sorted { $0.memory == $1.memory ? $0.pid < $1.pid : $0.memory > $1.memory }
     }
 
     static func tree(from root: pid_t, children: [pid_t: [pid_t]]) -> [pid_t] {

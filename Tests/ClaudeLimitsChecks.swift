@@ -18,7 +18,8 @@ import Foundation
         precondition(rows(live) == fresh)
         precondition(ClaudeLimits.compactSummary(ClaudeLimits.rows(live, now: now)) == "5h 5% · 7d 28%")
         precondition(ClaudeLimits.remaining(["5-hour: 5.5% left · resets in 1h", "Weekly: resets in 2d"])
-            == [.init(period: "5h", label: "5.5%", percent: 5.5), .init(period: "7d", label: "—", percent: nil)])
+            == [.init(period: "5h", label: "5.5%", percent: 5.5, name: "5-hour", reset: "resets in 1h"),
+                .init(period: "7d", label: "—", percent: nil, name: "Weekly", reset: "resets in 2d")])
         precondition(ClaudeLimits.remaining(["Weekly: 7,5% left"]).first?.percent == 7.5)
         // An idle terminal, with an expired or missing 5-hour window, catches up.
         precondition(rows(snapshot(nil, (36, 1_090_000)), live) == fresh)

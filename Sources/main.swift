@@ -1378,7 +1378,8 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
                                directory: (session.hasReportedDirectory ? "" : "Started in: ") + (session.directory as NSString).abbreviatingWithTildeInPath,
                                busy: status?.busy ?? false, limits: status?.limits ?? [],
                                resources: showsResources ? status?.resources : nil,
-                               groupResources: showsGroupResources ? status?.resources : nil, branch: session.branch)
+                               groupResources: showsGroupResources ? status?.resources : nil, branch: session.branch,
+                               pid: session.pane?.pid)
         }
         if workspace.tabs != rows { workspace.tabs = rows }
         if case .shell(let id) = workspace.selected, let session = sessions.first(where: { $0.id == id }) {

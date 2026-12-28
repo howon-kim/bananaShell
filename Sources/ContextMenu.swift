@@ -137,9 +137,9 @@ struct ShellMenuPicker<Value: Hashable>: View {
     }
 }
 
-private final class MenuAnchor { weak var view: NSView? }
+final class MenuAnchor { weak var view: NSView? }
 
-private struct MenuAnchorView: NSViewRepresentable {
+struct MenuAnchorView: NSViewRepresentable {
     let anchor: MenuAnchor
     func makeNSView(context: Context) -> NSView { let view = NSView(); anchor.view = view; return view }
     func updateNSView(_ view: NSView, context: Context) { anchor.view = view }
@@ -259,33 +259,55 @@ private struct ContextMenuArea: NSViewRepresentable {
         }
     }
 
-    static func open(_ sections: [BananaMenuSection], below view: NSView) {
-        guard let (point, window) = spot(below: view) else { return }
-        open(sections, at: point, over: window)
+    static func open(_ sections: [BananaMenuSection], below view: NSView, alignment: HorizontalAlignment = .leading,
+                     width: CGFloat = BananaMenuMetrics.width) {
+        guard sections.contains(where: { !$0.isEmpty }) else { current?.dismiss(); return }
+        guard let (anchor, window) = spot(of: view) else { return }
+        open(width: width, height: BananaMenuSection.maximumHeight(for: sections), unfolded: BananaMenuSection.unfoldedHeight(for: sections),
+             below: anchor, alignment: alignment, over: window) { card, close in
+            AnyView(BananaMenuSections(sections: sections, accent: .accentColor, card: card, close: close))
+        }
     }
 
     static func open(_ lines: [ShellMenuLine], below view: NSView) {
-        guard !lines.isEmpty, let (point, window) = spot(below: view) else { return }
-        open(height: ShellMenuList.height(lines, footer: nil) + BananaMenuMetrics.inset * 2, at: point, over: window) { _, close in
+        guard !lines.isEmpty, let (anchor, window) = spot(of: view) else { return }
+        open(height: ShellMenuList.height(lines, footer: nil) + BananaMenuMetrics.inset * 2, below: anchor, over: window) { _, close in
             AnyView(ShellMenuList(lines: lines, close: close))
         }
     }
 
-    private static func spot(below view: NSView) -> (NSPoint, NSWindow)? {
+    private static func spot(of view: NSView) -> (NSRect, NSWindow)? {
         guard let window = view.window else { return nil }
-        let frame = window.convertToScreen(view.convert(view.bounds, to: nil))
-        return (NSPoint(x: frame.minX, y: frame.minY - 4), window)
+        return (window.convertToScreen(view.convert(view.bounds, to: nil)), window)
     }
 
     /// `unfolded` is the room a submenu wants below the menu's top; it gets what the screen has.
     private static func open(height: CGFloat, unfolded: CGFloat = 0, at point: NSPoint, over parent: NSWindow,
                              content: @escaping (Color, @escaping () -> Void) -> AnyView) {
+        open(width: BananaMenuMetrics.width, height: height, unfolded: unfolded, near: point, over: parent, place: { size, area in
+            BananaMenuPlacement.resolve(clickPoint: CGPoint(x: point.x - area.minX, y: area.maxY - point.y),
+                                        menuSize: size, containerSize: area.size)
+        }, content: content)
+    }
+
+    /// Below what was clicked, or above it when the screen has no room.
+    private static func open(width: CGFloat = BananaMenuMetrics.width, height: CGFloat, unfolded: CGFloat = 0, below anchor: NSRect,
+                             alignment: HorizontalAlignment = .leading, over parent: NSWindow,
+                             content: @escaping (Color, @escaping () -> Void) -> AnyView) {
+        open(width: width, height: height, unfolded: unfolded, near: NSPoint(x: anchor.midX, y: anchor.midY), over: parent, place: { size, area in
+            BananaMenuPlacement.resolve(anchor: CGRect(x: anchor.minX - area.minX, y: area.maxY - anchor.maxY, width: anchor.width, height: anchor.height),
+                                        menuSize: size, containerSize: area.size, alignment: alignment, gap: 4)
+        }, content: content)
+    }
+
+    private static func open(width: CGFloat, height: CGFloat, unfolded: CGFloat, near point: NSPoint, over parent: NSWindow,
+                             place: (CGSize, NSRect) -> BananaMenuPlacement,
+                             content: @escaping (Color, @escaping () -> Void) -> AnyView) {
         current?.dismiss()
         guard let area = (NSScreen.screens.first { $0.frame.contains(point) } ?? parent.screen ?? NSScreen.main)?.visibleFrame
         else { return }
-        var size = CGSize(width: BananaMenuMetrics.width, height: height)
-        let placement = BananaMenuPlacement.resolve(clickPoint: CGPoint(x: point.x - area.minX, y: area.maxY - point.y),
-                                                    menuSize: size, containerSize: area.size)
+        var size = CGSize(width: width, height: height)
+        let placement = place(size, area)
         if !placement.opensUp { size.height = max(height, min(unfolded, area.height - placement.verticalPadding - 8)) }
         let x = area.minX + placement.leadingPadding
         let y = placement.opensUp ? area.minY + placement.verticalPadding : area.maxY - placement.verticalPadding - size.height
@@ -299,7 +321,7 @@ private struct ContextMenuArea: NSViewRepresentable {
         panel.appearance = parent.effectiveAppearance
         panel.animationBehavior = .none
         panel.contentView = MenuHost(rootView: ThemedRoot(content: ContextMenuContent(
-            content: content, placement: placement, close: { [weak panel] in panel?.dismiss() })
+            content: content, width: width, placement: placement, close: { [weak panel] in panel?.dismiss() })
             .padding(margin)))
         panel.previousKey = NSApp.keyWindow
         parent.addChildWindow(panel, ordered: .above)
@@ -392,6 +414,7 @@ private struct ContextMenuArea: NSViewRepresentable {
 
 private struct ContextMenuContent: View {
     let content: (Color, @escaping () -> Void) -> AnyView
+    let width: CGFloat
     let placement: BananaMenuPlacement
     let close: () -> Void
     @State private var shown = false
@@ -400,7 +423,7 @@ private struct ContextMenuContent: View {
 
     var body: some View {
         let card = BananaMenuTheme.current.card(colorScheme)
-        BananaContextMenu(accent: .accentColor, card: card) {
+        BananaContextMenu(width: width, accent: .accentColor, card: card) {
             content(card, close)
         }
         .scaleEffect(shown || reduceMotion ? 1 : 0.95, anchor: placement.scaleAnchor)
