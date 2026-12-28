@@ -174,10 +174,14 @@ struct TabActivity: Identifiable, Equatable {
     /// Its shell's process, whose tree the usage menu lists.
     var pid: pid_t? = nil
 
+    /// Its folder, without the note that it has not been reported yet.
+    var path: String {
+        directory.hasPrefix("Started in: ") ? String(directory.dropFirst("Started in: ".count)) : directory
+    }
+
     /// Leaf folder name when it adds context beyond both the tab's title and its group's name.
     func distinctFolder(inGroup groupTitle: String?) -> String? {
-        var clean = directory
-        if clean.hasPrefix("Started in: ") { clean.removeFirst("Started in: ".count) }
+        let clean = path
         guard !clean.isEmpty else { return nil }
         let leaf = clean == "/" ? "/" : clean.split(separator: "/").last.map(String.init) ?? clean
         if clean.caseInsensitiveCompare(label) == .orderedSame
@@ -2424,6 +2428,7 @@ struct ActivityPanel: View {
         .help(tab.details)
         .modifier(TerminalUsageButton(tab: tab, resize: .init(title: "Expand Terminal", symbol: "arrow.up.left.and.arrow.down.right") { expand(tab.id) },
                                       close: { close(tab.id) }))
+        .modifier(TerminalBranchButton(tab: tab))
         .modifier(TabDragSource(lifted: drag.payload?.sourceWindow == state.id &&
             drag.payload?.isPage == false && drag.payload?.slots.contains(tab.shortcutSlot) == true))
     }
@@ -2716,35 +2721,99 @@ private struct UsageAnchorKey: PreferenceKey {
     static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) { value = value ?? nextValue() }
 }
 
-/// Makes the usage in a `TerminalTitleLabel` open a menu with the details. It lies over
+/// Where a title shows the terminal's branch, for `TerminalBranchButton`.
+private struct BranchAnchorKey: PreferenceKey {
+    static let defaultValue: Anchor<CGRect>? = nil
+    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) { value = value ?? nextValue() }
+}
+
+/// Makes a part of a `TerminalTitleLabel` a button that opens a menu under it. It lies over
 /// the title's own click and drag areas, so it goes on after them.
-private struct TerminalUsageButton: ViewModifier {
-    let tab: TabActivity
-    let resize: BananaMenuAction
-    let close: () -> Void
+private struct TitleMenuButton<Key: PreferenceKey>: ViewModifier where Key.Value == Anchor<CGRect>? {
+    var outset = CGSize.zero
+    let radius: CGFloat
+    let help: String
+    let label: String
+    let open: (NSView) -> Void
     @State private var anchor = MenuAnchor()
     @State private var hovered = false
 
     func body(content: Content) -> some View {
-        content.overlayPreferenceValue(UsageAnchorKey.self) { usage in
+        content.overlayPreferenceValue(Key.self) { part in
             GeometryReader { proxy in
-                if let usage {
-                    let frame = proxy[usage].insetBy(dx: -5, dy: -2)
-                    Button { if let view = anchor.view { ContextMenuPanel.open(sections, below: view, alignment: .trailing, width: 276) } } label: {
-                        RoundedRectangle(cornerRadius: SurfaceRadius.control)
+                if let part {
+                    let frame = proxy[part].insetBy(dx: -outset.width, dy: -outset.height)
+                    Button { if let view = anchor.view { open(view) } } label: {
+                        RoundedRectangle(cornerRadius: radius)
                             .fill(Color.primary.opacity(hovered ? 0.08 : 0))
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .background(MenuAnchorView(anchor: anchor))
                     .onHover { hovered = $0 }
-                    .help(tab.details)
-                    .accessibilityLabel("Usage details for " + tab.name)
+                    .help(help)
+                    .accessibilityLabel(label)
                     .frame(width: frame.width, height: frame.height)
                     .offset(x: frame.minX, y: frame.minY)
                 }
             }
         }
+    }
+
+}
+
+/// Makes the branch in a `TerminalTitleLabel` open a menu to switch to another one.
+private struct TerminalBranchButton: ViewModifier {
+    let tab: TabActivity
+
+    func body(content: Content) -> some View {
+        content.modifier(TitleMenuButton<BranchAnchorKey>(radius: 9.5, help: "Switch branch",
+                                                          label: "Switch branch, now " + (tab.branch ?? "")) { view in
+            let directory = (tab.path as NSString).expandingTildeInPath
+            Self.run({ try GitBranches.list(in: directory) }, failure: "Could not list the branches", over: view) { [weak view] branches in
+                guard let view else { return }
+                ContextMenuPanel.open(branches.map { branch in
+                    ShellMenuLine(title: branch.name, symbol: branch.isRemote ? "cloud" : "arrow.triangle.branch",
+                                  value: branch.isElsewhere ? "In a worktree" : branch.age,
+                                  isSelected: branch.isCurrent, enabled: !branch.isElsewhere) { [weak view] in
+                        guard !branch.isCurrent else { return }
+                        // The title follows with the next status reading.
+                        Self.run({ try GitBranches.change(to: branch, in: directory) }, failure: "Could not switch to “\(branch.name)”", over: view) { _ in }
+                    }
+                }, below: view, width: 340)
+            }
+        })
+    }
+
+    /// Git runs in the background: a large repository takes a while to switch.
+    private static func run<Value: Sendable>(_ work: @escaping @Sendable () throws -> Value, failure: String, over view: NSView?,
+                                             then: @escaping @MainActor (Value) -> Void) {
+        let window = view?.window
+        Task { @MainActor [weak window] in
+            do {
+                let value = try await Task.detached(priority: .userInitiated, operation: work).value
+                then(value)
+            } catch {
+                let alert = NSAlert()
+                alert.messageText = failure
+                alert.informativeText = error.localizedDescription
+                if let window, window.attachedSheet == nil { alert.beginSheetModal(for: window) { _ in } } else { alert.runModal() }
+            }
+        }
+    }
+}
+
+/// Makes the usage in a `TerminalTitleLabel` open a menu with the details.
+private struct TerminalUsageButton: ViewModifier {
+    let tab: TabActivity
+    let resize: BananaMenuAction
+    let close: () -> Void
+
+    func body(content: Content) -> some View {
+        content.modifier(TitleMenuButton<UsageAnchorKey>(outset: CGSize(width: 5, height: 2), radius: SurfaceRadius.control, help: tab.details,
+                                                         label: "Usage details for " + tab.name) { view in
+            ContextMenuPanel.open(sections, below: view, alignment: .trailing, width: 276)
+        })
     }
 
     private var sections: [BananaMenuSection] {
@@ -2754,7 +2823,7 @@ private struct TerminalUsageButton: ViewModifier {
         }
         let processes = tab.pid.map { ProcessResourceSampler.shared.processes(from: $0) } ?? []
         let total = tab.resources?.compact ?? ProcessResources.memoryLabel(processes.reduce(0) { $0 + $1.memory })
-        let path = tab.directory.hasPrefix("Started in: ") ? String(tab.directory.dropFirst("Started in: ".count)) : tab.directory
+        let path = tab.path
         return [
             .header(.init(title: tab.label, subtitle: path, symbol: "terminal", badge: tab.busy ? "Running" : nil,
                           badgeColor: .green, monospacedSubtitle: true)),
@@ -2868,6 +2937,7 @@ struct TerminalTitleLabel: View {
                 .padding(.horizontal, 6)
                 .frame(height: 19)
                 .background(ink.opacity(lightSurface ? 0.055 : 0.065), in: Capsule(style: .continuous))
+                .anchorPreference(key: BranchAnchorKey.self, value: .bounds) { $0 }
                 .layoutPriority(0.4)
             }
 
@@ -2943,6 +3013,7 @@ struct MaximizedTerminalHeader: View {
                         .accessibilityAction(named: Text("Restore terminal")) { restore(id) }
                         .modifier(TerminalUsageButton(tab: tab, resize: .init(title: "Restore to Grid", symbol: "arrow.down.right.and.arrow.up.left") { restore(id) },
                                                       close: { close(id) }))
+                        .modifier(TerminalBranchButton(tab: tab))
                     Button { restore(id) } label: {
                         TabActionIcon(symbol: "arrow.down.right.and.arrow.up.left", width: 20, height: 22, font: .caption)
                             .foregroundStyle(ink.opacity(0.65))

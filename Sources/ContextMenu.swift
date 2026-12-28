@@ -34,6 +34,7 @@ struct ShellMenuLine {
     /// Shown at the end of the line.
     var value: String? = nil
     var isSelected = false
+    var enabled = true
     let action: () -> Void
 }
 
@@ -66,11 +67,34 @@ private struct ShellMenuList: View {
 
     private func button(_ line: ShellMenuLine) -> some View {
         let logo = line.logo.flatMap { ProgramLogos.image(named: $0) == nil ? nil : $0 }
-        return BananaMenuRowButton(title: line.title, symbol: logo == nil ? line.symbol : nil, dot: logo == nil ? line.dot : .clear, value: line.value,
-                                   isSelected: line.isSelected, accent: .accentColor) {
+        // Values line up at the end, so the chosen line has its checkmark in place of its icon.
+        let checksInFront = line.isSelected && line.value != nil && logo == nil
+        return BananaMenuRowButton(title: line.value == nil ? line.title : "", symbol: checksInFront ? "checkmark" : logo == nil ? line.symbol : nil,
+                                   dot: logo == nil ? line.dot : .clear, isSelected: line.isSelected && !checksInFront, accent: .accentColor) {
             close()
             line.action()
         }
+        .overlay {
+            // Drawn here so that a long title gives way to the value, and keeps its end.
+            if let value = line.value {
+                HStack(spacing: 9) {
+                    Text(verbatim: line.title).font(BananaMenuTheme.current.font(12.5, line.isSelected ? .semibold : .medium))
+                        .truncationMode(.middle)
+                    Spacer(minLength: 4)
+                    Text(verbatim: value).font(BananaMenuTheme.current.font(11.5, .regular)).foregroundStyle(.secondary).fixedSize()
+                }
+                .lineLimit(1)
+                // After the row's inset, its icon column and their gap.
+                .padding(.leading, 35).padding(.trailing, line.isSelected && !checksInFront ? 28 : 8)
+                .allowsHitTesting(false)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(line.title).accessibilityValue(line.value ?? "")
+        .accessibilityAddTraits(line.isSelected ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAction { close(); line.action() }
+        .disabled(!line.enabled)
+        .opacity(line.enabled ? 1 : 0.42)
         .overlay(alignment: .leading) {
             // Over the row's 18 pt icon column, which the clear dot keeps open.
             if let logo {
@@ -269,9 +293,9 @@ private struct ContextMenuArea: NSViewRepresentable {
         }
     }
 
-    static func open(_ lines: [ShellMenuLine], below view: NSView) {
+    static func open(_ lines: [ShellMenuLine], below view: NSView, width: CGFloat = BananaMenuMetrics.width) {
         guard !lines.isEmpty, let (anchor, window) = spot(of: view) else { return }
-        open(height: ShellMenuList.height(lines, footer: nil) + BananaMenuMetrics.inset * 2, below: anchor, over: window) { _, close in
+        open(width: width, height: ShellMenuList.height(lines, footer: nil) + BananaMenuMetrics.inset * 2, below: anchor, over: window) { _, close in
             AnyView(ShellMenuList(lines: lines, close: close))
         }
     }

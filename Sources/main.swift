@@ -242,6 +242,8 @@ private struct TerminalStatus: Sendable {
     let icon: String?
     var limits: [String]
     let resources: ProcessResources?
+    /// Read each time: a switch in the terminal does not change its folder.
+    let branch: String?
 
     static func capture(_ panes: [PersistentTerminal.Pane], directory: URL, server: PersistentTerminal? = nil) -> [UUID: TerminalStatus] {
         let showsUsage = TerminalReadouts.showsUsage
@@ -264,7 +266,7 @@ private struct TerminalStatus: Sendable {
             if icon == "claude" { claudeUsage[pane.id] = usage }
             let limits = usage.map { ClaudeLimits.rows($0) } ?? []
             return (pane.id, TerminalStatus(pane: pane, busy: busy, status: status, icon: icon, limits: limits,
-                                             resources: resources[pane.id]))
+                                             resources: resources[pane.id], branch: CompletionOrigin.branch(in: pane.directory)))
         }, uniquingKeysWith: { first, _ in first })
         let all = Array(claudeUsage.values)
         for (id, usage) in claudeUsage { captured[id]?.limits = ClaudeLimits.rows(ClaudeLimits.latest(usage, among: all)) }
@@ -1363,13 +1365,12 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
         let hostName = ProcessInfo.processInfo.hostName
         for session in sessions {
             if let pane = statuses[session.persistentID]?.pane, session.pane != pane {
-                let directoryChanged = session.directory != pane.directory || !session.hasReportedDirectory
                 session.pane = pane
                 session.directory = pane.directory
                 session.hasReportedDirectory = true
-                if directoryChanged { session.branch = CompletionOrigin.branch(in: pane.directory) }
                 session.title = pane.title.isEmpty || pane.title == hostName ? pane.directory : pane.title
             }
+            if let status = statuses[session.persistentID] { session.branch = status.branch }
         }
         let showsResources = TerminalReadouts.showsResources, showsGroupResources = TerminalReadouts.showsGroupResources
         let rows = sessions.map { session in

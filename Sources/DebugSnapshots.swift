@@ -249,7 +249,7 @@ enum DebugSnapshots {
 
     private static let menuState = WorkspaceState()
 
-    /// `--render-menu out.png WxH group|colors|card|groups|usage|processes|terminal|text|toolbar`: right-clicks a view with a real
+    /// `--render-menu out.png WxH group|colors|card|groups|usage|processes|branches|terminal|text|toolbar`: right-clicks a view with a real
     /// event, draws the menu over it, then checks how the menu closes and that a choice runs.
     @MainActor private static func menuHost(_ kind: String) -> NSView {
         let state = menuState
@@ -296,7 +296,13 @@ enum DebugSnapshots {
                                         limits: ["5-hour: 79% left · resets in 2h", "Weekly: 8% left · resets in 3d"],
                                         resources: ProcessResources(cpuPercent: 42, memoryBytes: 187_700_000, processCount: 3), pid: getppid())
         }
-        if ["card", "groups", "usage", "processes"].contains(kind) {
+        if kind == "branches" {
+            // The branches of the repository this was started in, which the check switches.
+            let folder = FileManager.default.currentDirectoryPath
+            state.tabs[0] = TabActivity(id: 1, shortcutSlot: 0, programIcon: nil, name: "zsh", status: "", directory: folder, busy: false,
+                                        limits: [], branch: CompletionOrigin.branch(in: folder))
+        }
+        if ["card", "groups", "usage", "processes", "branches"].contains(kind) {
             return NSHostingView(rootView: ThemedRoot(content: ActivityPanel(state: state, terminalView: { _ in nil }, close: { _ in }, create: { _ in },
                                                                              showPage: { _ in }, releaseFocus: {}, expand: { _ in }).background(surface)))
         }
@@ -355,14 +361,14 @@ enum DebugSnapshots {
             tab = NSPoint(x: frame.minX + 60, y: frame.maxY - 20)
         }
         let height = window.frame.height
-        let usage = kind == "usage" || kind == "processes"
-        let spot = tab ?? (usage ? NSPoint(x: window.frame.width / 2 - 90, y: height - 18) : nil) ?? NSPoint(x: kind == "terminal" ? 200 : 60, y: height - (kind == "terminal" ? 120 : kind == "card" || kind == "groups" ? 26 : 20))
+        let usage = kind == "usage" || kind == "processes", branches = kind == "branches"
+        let spot = tab ?? (usage ? NSPoint(x: window.frame.width / 2 - 90, y: height - 18) : branches ? NSPoint(x: 105, y: height - 27) : nil) ?? NSPoint(x: kind == "terminal" ? 200 : 60, y: height - (kind == "terminal" ? 120 : kind == "card" || kind == "groups" ? 26 : 20))
         func open() {
             // Launching can hide windows at any point early on.
             for _ in 0..<20 where !window.isVisible { window.orderFront(nil); pump(0.1) }
             if !window.isVisible { print("the test window stays hidden", NSApp.isHidden) }
-            click(usage ? .leftMouseDown : .rightMouseDown, spot, in: window)
-            click(usage ? .leftMouseUp : .rightMouseUp, spot, in: window)
+            click(usage || branches ? .leftMouseDown : .rightMouseDown, spot, in: window)
+            click(usage || branches ? .leftMouseUp : .rightMouseUp, spot, in: window)
             for _ in 0..<50 where ContextMenuPanel.current == nil { pump(0.02) }
             ContextMenuPanel.current?.level = window.level
             ContextMenuPanel.current?.order(.above, relativeTo: window.windowNumber)
@@ -409,6 +415,10 @@ enum DebugSnapshots {
         if kind == "card" {
             open(); choose(0)
             check("a choice runs", menuState.selectedTerminals.count == 3 && ContextMenuPanel.current == nil)
+        }
+        if kind == "branches" {
+            open(); choose(0); pump(1)
+            print("now on", CompletionOrigin.branch(in: FileManager.default.currentDirectoryPath) ?? "no branch")
         }
         if kind == "groups" {
             // The page unfolds from its row: a title line and a divider, then its lines.
