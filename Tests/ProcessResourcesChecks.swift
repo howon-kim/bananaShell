@@ -41,6 +41,10 @@ enum ProcessResourcesChecks {
         precondition(spinnerUsed > 0.5, "spinner got no CPU time")
         precondition(second.cpuPercent >= spinnerUsed * 0.9 && second.cpuPercent < spinnerUsed + 30 && second.cpuPercent < 250,
                      "tree measured \(second.cpuPercent)% while the spinner used \(spinnerUsed)%")
+        // The list puts the spinner first, with the CPU use it has on its own.
+        let listed = sampler.processes(from: me)
+        precondition(listed.first?.pid == spinner.processIdentifier && listed.contains { $0.pid == me })
+        precondition(abs((listed.first?.cpu ?? 0) - spinnerUsed) < 10)
         print("Process resource checks passed: a busy child measured \(second.summary).")
     }
 }

@@ -286,7 +286,11 @@ enum DebugSnapshots {
             state.activityBoards.select(1)
         }
         if kind == "usage" || kind == "processes" {
-            // A busy agent, listing this process's own tree.
+            // A busy agent, listing this process's own tree, which works between two samples.
+            _ = ProcessResourceSampler.shared.sample([(UUID(), getppid())])
+            let end = Date().addingTimeInterval(0.2)
+            while Date() < end {}
+            _ = ProcessResourceSampler.shared.sample([(UUID(), getppid())])
             state.tabs[0] = TabActivity(id: 1, shortcutSlot: 0, programIcon: "claude", name: "✳ Fix the release script", status: "claude running",
                                         directory: "~/Github/bananaShell", busy: true,
                                         limits: ["5-hour: 79% left · resets in 2h", "Weekly: 8% left · resets in 3d"],
@@ -376,8 +380,8 @@ enum DebugSnapshots {
         guard let menu = ContextMenuPanel.current else { print("FAIL the menu did not open"); exit(1) }
         if kind == "colors" { choose(1) }
         if kind == "groups" { choose(2.6) }
-        // Below the header (46) and three meters.
-        if kind == "processes" { choose(6.4) }
+        // Below the header (46) and two meters.
+        if kind == "processes" { choose(5.13) }
         typealias Capture = @convention(c) (CGRect, CFArray, UInt32) -> Unmanaged<CGImage>?
         if let handle = dlopen("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics", RTLD_NOW),
            let symbol = dlsym(handle, "CGWindowListCreateImageFromArray") {

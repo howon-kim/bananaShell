@@ -2748,23 +2748,21 @@ private struct TerminalUsageButton: ViewModifier {
     }
 
     private var sections: [BananaMenuSection] {
-        var meters = ClaudeLimits.remaining(tab.limits).map { limit in
+        let meters = ClaudeLimits.remaining(tab.limits).map { limit in
             BananaMenuMeter(title: limit.name, detail: limit.reset, value: limit.percent == nil ? limit.label : limit.label + " left",
                             progress: (limit.percent ?? 0) / 100, tint: TerminalUsageMeters.tint(left: limit.percent))
         }
-        if let resources = tab.resources {
-            meters.append(.init(title: "CPU", value: resources.cpuLabel, progress: resources.cpuPercent / 100, tint: resources.isHot ? .orange : nil))
-        }
-        let processes = tab.pid.map(ProcessResourceSampler.processes(from:)) ?? []
-        let memory = ProcessResources.memoryLabel(processes.reduce(0) { $0 + $1.memory })
+        let processes = tab.pid.map { ProcessResourceSampler.shared.processes(from: $0) } ?? []
+        let total = tab.resources?.compact ?? ProcessResources.memoryLabel(processes.reduce(0) { $0 + $1.memory })
         let path = tab.directory.hasPrefix("Started in: ") ? String(tab.directory.dropFirst("Started in: ".count)) : tab.directory
         return [
             .header(.init(title: tab.label, subtitle: path, symbol: "terminal", badge: tab.busy ? "Running" : nil,
                           badgeColor: .green, monospacedSubtitle: true)),
             .meters(meters),
-            .rows(processes.isEmpty ? [] : [.init(title: "Processes", symbol: "cpu", value: "\(processes.count) · " + memory, command: .open(.details(
-                title: "Processes", processes.map {
-                    .init(id: String($0.pid), title: $0.name, value: ProcessResources.memoryLabel($0.memory), monospacedTitle: true)
+            .rows(processes.isEmpty ? [] : [.init(title: "Processes", symbol: "cpu", value: total, command: .open(.details(
+                title: "Processes (\(processes.count))", processes.map { process in
+                    let cpu = process.cpu.map { ProcessResources.cpuLabel($0) + " · " } ?? ""
+                    return .init(id: String(process.pid), title: process.name, value: cpu + ProcessResources.memoryLabel(process.memory), monospacedTitle: true)
                 })))]),
             .actions([
                 .init(title: "Copy Path", symbol: "doc.on.doc") {

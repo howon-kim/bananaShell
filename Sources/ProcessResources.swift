@@ -18,7 +18,9 @@ struct ProcessResources: Sendable, Equatable {
     var isNotable: Bool { cpuPercent >= Self.notableCPU }
     var isHot: Bool { cpuPercent >= Self.hotCPU }
 
-    var cpuLabel: String { String(Int(cpuPercent.rounded())) + "%" }
+    var cpuLabel: String { Self.cpuLabel(cpuPercent) }
+
+    static func cpuLabel(_ percent: Double) -> String { String(Int(percent.rounded())) + "%" }
 
     var memoryLabel: String { Self.memoryLabel(memoryBytes) }
 
@@ -55,6 +57,8 @@ final class ProcessResourceSampler: @unchecked Sendable {
     private struct Reading { let root: pid_t; let cpu: UInt64; let time: UInt64 }
     private let lock = NSLock()
     private var previous: [UUID: Reading] = [:]
+    /// Each process's own CPU time and use, as of the last sample.
+    private var processes: [pid_t: (cpu: UInt64, time: UInt64, percent: Double)] = [:]
 
     private static let timebase: (numer: UInt64, denom: UInt64) = {
         var info = mach_timebase_info_data_t()
@@ -70,6 +74,7 @@ final class ProcessResourceSampler: @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
         var result: [UUID: ProcessResources] = [:]
         var next: [UUID: Reading] = [:]
+        var measured: [pid_t: (cpu: UInt64, time: UInt64, percent: Double)] = [:]
         for (id, root) in roots where root > 0 {
             let tree = Self.tree(from: root, children: children)
             var cpu: UInt64 = 0, memory: UInt64 = 0, counted = 0
@@ -78,6 +83,11 @@ final class ProcessResourceSampler: @unchecked Sendable {
                 cpu &+= usage.cpu
                 memory &+= usage.memory
                 counted += 1
+                var percent = 0.0
+                if let last = processes[pid], now > last.time, usage.own >= last.cpu {
+                    percent = Double(usage.own - last.cpu) / Double(now - last.time) * 100
+                }
+                measured[pid] = (usage.own, now, percent)
             }
             guard counted > 0 else { continue }
             result[id] = ProcessResources(cpuPercent: Self.percent(from: previous[id], root: root, cpu: cpu, now: now),
@@ -85,6 +95,7 @@ final class ProcessResourceSampler: @unchecked Sendable {
             next[id] = Reading(root: root, cpu: cpu, time: now)
         }
         previous = next
+        processes = measured
         return result
     }
 
@@ -96,14 +107,23 @@ final class ProcessResourceSampler: @unchecked Sendable {
         return Double(cpu - last.cpu) / Double(now - last.time) * 100
     }
 
-    /// The processes a terminal runs now, its shell included, largest memory first.
-    static func processes(from root: pid_t) -> [(pid: pid_t, name: String, memory: UInt64)] {
-        tree(from: root, children: children()).compactMap { pid in
-            guard let usage = usage(pid) else { return nil }
+    /// The processes a terminal runs now, its shell included, busiest first and then by memory.
+    /// `cpu` is nil for one that no sample has measured.
+    func processes(from root: pid_t) -> [(pid: pid_t, name: String, cpu: Double?, memory: UInt64)] {
+        lock.lock()
+        let measured = processes
+        lock.unlock()
+        return Self.tree(from: root, children: Self.children()).compactMap { pid in
+            guard let usage = Self.usage(pid) else { return nil }
             var buffer = [CChar](repeating: 0, count: 1024)
             let name = proc_name(pid, &buffer, UInt32(buffer.count)) > 0 ? String(cString: buffer) : "Process \(pid)"
-            return (pid, name, usage.memory)
-        }.sorted { $0.memory == $1.memory ? $0.pid < $1.pid : $0.memory > $1.memory }
+            return (pid, name, measured[pid]?.percent, usage.memory)
+        }.sorted { a, b in
+            // By the CPU use shown, so idle processes stay in order of memory.
+            let (first, second) = ((a.cpu ?? 0).rounded(), (b.cpu ?? 0).rounded())
+            if first != second { return first > second }
+            return a.memory == b.memory ? a.pid < b.pid : a.memory > b.memory
+        }
     }
 
     static func tree(from root: pid_t, children: [pid_t: [pid_t]]) -> [pid_t] {
@@ -132,8 +152,8 @@ final class ProcessResourceSampler: @unchecked Sendable {
         return map
     }
 
-    /// Cumulative CPU nanoseconds, its reaped children included, and physical footprint.
-    static func usage(_ pid: pid_t) -> (cpu: UInt64, memory: UInt64)? {
+    /// Cumulative CPU nanoseconds, with its reaped children and on its `own`, and physical footprint.
+    static func usage(_ pid: pid_t) -> (cpu: UInt64, own: UInt64, memory: UInt64)? {
         var info = rusage_info_v2()
         let status = withUnsafeMutablePointer(to: &info) { pointer in
             pointer.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) {
@@ -141,10 +161,13 @@ final class ProcessResourceSampler: @unchecked Sendable {
             }
         }
         guard status == 0 else { return nil }
-        let ticks = info.ri_user_time &+ info.ri_system_time &+ info.ri_child_user_time &+ info.ri_child_system_time
         // On Apple silicon these times are in Mach ticks, not nanoseconds.
-        let cpu = ticks.multipliedReportingOverflow(by: timebase.numer)
-        return (cpu.overflow ? UInt64.max / 2 : cpu.partialValue / timebase.denom, info.ri_phys_footprint)
+        func nanoseconds(_ ticks: UInt64) -> UInt64 {
+            let time = ticks.multipliedReportingOverflow(by: timebase.numer)
+            return time.overflow ? UInt64.max / 2 : time.partialValue / timebase.denom
+        }
+        let own = info.ri_user_time &+ info.ri_system_time
+        return (nanoseconds(own &+ info.ri_child_user_time &+ info.ri_child_system_time), nanoseconds(own), info.ri_phys_footprint)
     }
 }
 
