@@ -576,7 +576,7 @@
 			repositoryURL = "https://github.com/howon-kim/BananaUI.git";
 			requirement = {
 				kind = upToNextMinorVersion;
-				minimumVersion = 0.1.3;
+				minimumVersion = 0.1.4;
 			};
 		};
 /* End XCRemoteSwiftPackageReference section */

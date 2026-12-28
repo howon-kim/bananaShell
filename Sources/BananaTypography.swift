@@ -57,6 +57,7 @@ enum BananaTypeface {
 }
 
 /// Text by what it is for. Values are the English column of banana-design's role table.
+/// Except kerning: bananaShell keeps the font's own spacing, as the table's reads too tight here.
 enum BananaTextRole {
     case largeTitle, pageTitle, sectionTitle, cardTitle, headline, body, subtitle, secondary, caption, badge, micro
 
@@ -69,17 +70,17 @@ enum BananaTextRole {
 
     var style: Style {
         switch self {
-        case .largeTitle: return Style(size: 30, weight: .bold, kerning: -1.10)
-        case .pageTitle: return Style(size: 26, weight: .w650, kerning: -0.95)
-        case .sectionTitle: return Style(size: 20, weight: .w650, kerning: -0.65)
-        case .cardTitle: return Style(size: 16, weight: .w650, kerning: -0.35)
-        case .headline: return Style(size: 15, weight: .semibold, kerning: -0.30)
-        case .body: return Style(size: 14, weight: .medium, kerning: -0.15)
-        case .subtitle: return Style(size: 13.5, weight: .regular, kerning: -0.20)
-        case .secondary: return Style(size: 13, weight: .regular, kerning: -0.12)
-        case .caption: return Style(size: 12, weight: .medium, kerning: -0.05)
+        case .largeTitle: return Style(size: 30, weight: .bold, kerning: 0)
+        case .pageTitle: return Style(size: 26, weight: .w650, kerning: 0)
+        case .sectionTitle: return Style(size: 20, weight: .w650, kerning: 0)
+        case .cardTitle: return Style(size: 16, weight: .w650, kerning: 0)
+        case .headline: return Style(size: 15, weight: .semibold, kerning: 0)
+        case .body: return Style(size: 14, weight: .medium, kerning: 0)
+        case .subtitle: return Style(size: 13.5, weight: .regular, kerning: 0)
+        case .secondary: return Style(size: 13, weight: .regular, kerning: 0)
+        case .caption: return Style(size: 12, weight: .medium, kerning: 0)
         case .badge: return Style(size: 11, weight: .semibold, kerning: 0)
-        case .micro: return Style(size: 10, weight: .w550, kerning: 0.10)
+        case .micro: return Style(size: 10, weight: .w550, kerning: 0)
         }
     }
 

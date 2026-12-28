@@ -53,10 +53,13 @@ private struct ShellMenuList: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(spacing: 0) { ForEach(lines.indices, id: \.self) { button(lines[$0]).id($0) } }
+                        .padding(.horizontal, BananaMenuMetrics.inset)
                 }
                 .onAppear { if let chosen = lines.firstIndex(where: \.isSelected) { proxy.scrollTo(chosen) } }
             }
             .frame(height: Self.listHeight(lines.count))
+            // Its lines take clicks up to the menu's edges.
+            .padding(.horizontal, -BananaMenuMetrics.inset)
             if let footer { BananaMenuDivider(); button(footer) }
         }
     }
@@ -406,7 +409,7 @@ private struct ContextMenuContent: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: placement.alignment)
         .bananaMenuBounds(margin: 0)
         .onAppear {
-            withAnimation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.86)) { shown = true }
+            withAnimation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 1)) { shown = true }
         }
     }
 }
