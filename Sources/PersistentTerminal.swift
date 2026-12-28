@@ -220,7 +220,12 @@ struct PersistentTerminal: Sendable {
             try launchctl(["bootout", serviceTarget])
         }
         try launchctl(["bootstrap", "gui/\(getuid())", file.path])
-        let deadline = Date(timeIntervalSinceNow: 3)
+        // Right after login launchd holds RunAtLoad jobs back for up to a minute
+        // ("domain in on-demand-only mode"). Kickstart runs the service now; it
+        // does nothing if the service already started. The wait below decides success.
+        try launchctl(["kickstart", serviceTarget], allowFailure: true)
+        // Launching can be slow while other apps reopen after a reboot.
+        let deadline = Date(timeIntervalSinceNow: 10)
         repeat {
             if try !run(["show-options", "-sv", "exit-empty"], allowMissingServer: true).isEmpty { return }
             Thread.sleep(forTimeInterval: 0.025)
