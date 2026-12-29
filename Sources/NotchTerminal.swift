@@ -1,4 +1,5 @@
 import AppKit
+import BananaUI
 import Carbon.HIToolbox
 import SwiftTerm
 import SwiftUI
@@ -429,7 +430,7 @@ private struct NotchHoverButton: View {
             .background(.white.opacity(configuration.isPressed ? 0.2 : selected ? 0.14 : hovered ? 0.08 : 0), in: shape)
             .contentShape(shape)
             .animation(.easeOut(duration: 0.12), value: hovered)
-            .background { IslandButtonHoverTracker { hovered = $0 } }
+            .background { BananaHoverTracker { hovered = $0 } }
     }
 }
 

@@ -4,12 +4,15 @@ import Carbon.HIToolbox
 import SwiftUI
 
 extension BananaMenuTheme {
-    /// Call before the first window: the shared menus take this app's type and surface.
+    /// Call before the first window: the shared menus and notch island take this app's type and surface.
     static func useBananaShell() {
         current = BananaMenuTheme(
             font: { size, weight in .bananaRole(weight == .semibold ? .badge : weight == .medium ? .caption : .secondary, size: size) },
             card: { $0 == .dark ? Color(nsColor: shellSurface) : defaultLightCard }
         )
+        BananaIslandTheme.current = BananaIslandTheme(font: { size, weight in
+            BananaTypeface.font(size: size, weight: weight == .bold ? .bold : weight == .semibold ? .semibold : .medium)
+        })
     }
 }
 

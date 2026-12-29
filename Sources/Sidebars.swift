@@ -2080,7 +2080,7 @@ private struct TerminalTabStrip: View {
         .overlay(Capsule().strokeBorder(Color.primary.opacity(active ? 0.11 : 0.06), lineWidth: 1).allowsHitTesting(false))
         .animation(TabMotion.hover, value: revealsClose(item))
         .frame(height: BrowserTabMetrics.height)
-        .background { IslandButtonHoverTracker { track(item, inside: $0) } }
+        .background { BananaHoverTracker { track(item, inside: $0) } }
         .modifier(TabDragSource(lifted: drag.payload?.isPage == true && sourcePage == page))
     }
 
@@ -2208,7 +2208,7 @@ private struct TerminalTabStrip: View {
                 .padding(.trailing, 5)
         }.frame(width: BrowserTabMetrics.width, height: BrowserTabMetrics.height)
          .browserTabFace(selected: selected)
-         .background { IslandButtonHoverTracker { track(item, inside: $0) } }
+         .background { BananaHoverTracker { track(item, inside: $0) } }
          .modifier(TabDragSource(lifted: draggedSlots.contains(tab.shortcutSlot)))
          .overlay(Capsule()
             .strokeBorder(state.hasUnseenAlerts(tab.id) ? AlertCountBadge.outline
