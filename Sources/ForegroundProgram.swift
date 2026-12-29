@@ -78,7 +78,7 @@ enum ForegroundProgram {
 
     // KERN_PROCARGS2: argc, executable path, padding, argv, environment.
     // Decode only the launcher and first two arguments; never inspect the environment.
-    private static func arguments(_ pid: pid_t) -> [String] {
+    static func arguments(_ pid: pid_t) -> [String] {
         var mib = [CTL_KERN, KERN_PROCARGS2, pid]
         var size = 0
         guard sysctl(&mib, 3, nil, &size, nil, 0) == 0, size > 4 else { return [] }

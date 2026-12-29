@@ -53,13 +53,12 @@ struct TerminalScrollbackChecks {
                               environment: Terminal.getEnvironmentVariables())
         window.makeFirstResponder(terminal)
         try wait("The program did not start") { fm.fileExists(atPath: received.path) }
-        pump(0.5)
+        // The program hands over to `cat` only after its last line, so the screen is settled.
         func text() -> String { (try? String(contentsOf: received, encoding: .utf8)) ?? "" }
         func scrollBack() throws {
             let wheel = CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: 5, wheel2: 0, wheel3: 0)!
             for _ in 0..<3 { terminal.scrollWheel(with: NSEvent(cgEvent: wheel)!); pump(0.05) }
             try wait("The wheel did not open the scrollback") { server.inCopyMode(id) }
-            pump(0.2)
         }
         func press(_ characters: String, code: UInt16, _ flags: NSEvent.ModifierFlags = []) {
             window.sendEvent(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: window.windowNumber,
@@ -82,7 +81,9 @@ struct TerminalScrollbackChecks {
         // A program's query is answered without moving the view the user scrolled to.
         try scrollBack()
         terminal.feed(text: "\u{1b}[6n")
-        pump(0.4)
+        // Nothing observable follows the reply, so watch for a second that the view stays put.
+        let replied = Date(timeIntervalSinceNow: 1)
+        while Date() < replied, server.inCopyMode(id) { pump(0.05) }
         guard server.inCopyMode(id) else { throw Failure(description: "A reply to a query must not leave the scrollback") }
 
         // Escape only returns; the program never sees it.
@@ -91,9 +92,11 @@ struct TerminalScrollbackChecks {
         guard let caret, caret.isHidden else { throw Failure(description: "The caret must hide while scrolled back") }
         press("\u{1b}", code: 53)
         try wait("Escape must return to the live screen") { !server.inCopyMode(id) }
-        pump(0.3)
-        guard text() == before else { throw Failure(description: "Escape must not reach the program: \(text().debugDescription)") }
-        guard !caret.isHidden else { throw Failure(description: "The caret must come back after Escape") }
+        // The program reads in order, so a marker typed afterwards arrives behind any stray Escape.
+        press("z", code: 6)
+        try wait("The marker did not reach the program") { text() == before + "z" }
+        guard text() == before + "z" else { throw Failure(description: "Escape must not reach the program: \(text().debugDescription)") }
+        try wait("The caret must come back after Escape") { !caret.isHidden }
         print("Terminal scrollback checks passed: typing returns to the live screen, Escape only returns, replies don't move the view.")
     }
 }

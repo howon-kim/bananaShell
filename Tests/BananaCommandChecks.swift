@@ -13,7 +13,22 @@ struct BananaCommandChecks {
         precondition(passed, "Check on line \(line) failed")
     }
 
+    /// Runs this check again as `banana keys run …`, the way a terminal does, and returns its output.
+    static func runAsBanana(_ arguments: [String], socket: String) throws -> (Int32, String) {
+        let process = Process(), output = Pipe()
+        process.executableURL = URL(fileURLWithPath: CommandLine.arguments[0])
+        process.arguments = [BananaCommand.argument, socket] + arguments
+        process.environment = ["PATH": "/usr/bin:/bin", "BANANA_CHECK_KEEP": "kept"]
+        process.standardOutput = output
+        process.standardError = output
+        try process.run()
+        let text = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        process.waitUntilExit()
+        return (process.terminationStatus, text)
+    }
+
     static func main() throws {
+        BananaCommand.runIfRequested()
         func parse(_ arguments: String...) throws -> BananaCommand.Request? { try BananaCommand.parse(arguments, directory: "/work") }
         try check(parse() == nil && parse("help") == nil && parse("keys") == nil)
         try check(parse("keys", "list") == .listKeys)
@@ -102,6 +117,33 @@ struct BananaCommandChecks {
         open.stop()
         precondition(!FileManager.default.fileExists(atPath: path))
         do { _ = try BananaCommand.send(envelope(.listKeys), to: path); preconditionFailure() } catch {}
-        print("Banana command checks passed: arguments, environment files, display, socket access and cancellation.")
+        // Running with a key: the value reaches only the command, as the chosen variable,
+        // and the command replaces the banana process with its own exit status.
+        let runFolder = FileManager.default.temporaryDirectory.appendingPathComponent("bcr-" + UUID().uuidString.prefix(8))
+        try FileManager.default.createDirectory(at: runFolder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: runFolder) }
+        let runSocket = runFolder.appendingPathComponent("s").path
+        let asked = DispatchSemaphore(value: 0)
+        nonisolated(unsafe) var askedFor: BananaCommand.Request?
+        let runner = BananaCommandServer(path: runSocket, accepts: { _ in true }) { envelope in
+            askedFor = envelope.request
+            asked.signal()
+            if case .useKey(let name, _, _) = envelope.request, name == "Missing" { return .failed("No saved key.") }
+            return .secret("value with 'quotes' and spaces")
+        }
+        try runner.start()
+        let probe = "import os,sys; print(os.environ.get('MY_KEY', ''), os.environ.get('BANANA_CHECK_KEEP', ''), os.getpid()); sys.exit(7)"
+        let (status, output) = try runAsBanana(["keys", "run", "OpenAI", "--env", "MY_KEY", "--", "/usr/bin/python3", "-c", probe], socket: runSocket)
+        precondition(status == 7, "The command's exit status was lost: \(status) \(output)")
+        let lines = output.split(separator: "\n")
+        precondition(lines.count == 1 && lines[0].hasPrefix("value with 'quotes' and spaces kept "), "\(output)")
+        precondition(asked.wait(timeout: .now()) == .success
+                     && askedFor == .useKey(name: "OpenAI", variable: "MY_KEY", command: ["/usr/bin/python3", "-c", probe]), "\(String(describing: askedFor))")
+        let (missing, refusal) = try runAsBanana(["keys", "run", "Missing", "--env", "MY_KEY", "--", "/bin/echo", "ran"], socket: runSocket)
+        precondition(missing == 1 && refusal.contains("No saved key.") && !refusal.contains("ran"), "\(refusal)")
+        let (unknown, notFound) = try runAsBanana(["keys", "run", "OpenAI", "--env", "MY_KEY", "--", "no-such-program-banana"], socket: runSocket)
+        precondition(unknown == 1 && notFound.contains("was not found"), "\(notFound)")
+        runner.stop()
+        print("Banana command checks passed: arguments, environment files, display, socket access, cancellation and running with a key.")
     }
 }

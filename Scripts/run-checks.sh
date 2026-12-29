@@ -4,6 +4,8 @@
 # Checks marked swiftterm link SwiftTerm.o and its module from an Xcode build, found in
 # SWIFTTERM_PRODUCTS (default: the Debug products of build/DerivedData, where CI builds).
 # Without that build they are skipped, unless SWIFTTERM_PRODUCTS is set, which makes them fail.
+# The Activity board check also needs BananaUI from the same folder and compiles every
+# app source except main.swift and Updates.swift, which the check replaces.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -14,8 +16,8 @@ zstd_include=Vendor/BananaZstd/Sources/BananaZstd/include
 zstd_object="$out/zstddeclib.o"
 swiftterm_products=${SWIFTTERM_PRODUCTS:-build/DerivedData/Build/Products/Debug}
 
-# Not run here: APIKeyStore (uses the keychain), WorkspacePerformance (a benchmark), and
-# ActivityBoard, whose source list no longer compiles on its own.
+# Not run here: WorkspacePerformance (a benchmark). APIKeyStore writes only disposable
+# entries to the keychain, under fresh service names.
 #
 # name|sources (the check file is added automatically)|extra: zstd or swiftterm
 checks=(
@@ -34,6 +36,8 @@ checks=(
   "ProcessResourcesChecks|Sources/ProcessResources.swift|"
   "ExtensionCatalogChecks|Sources/ExtensionCatalog.swift|zstd"
   "SSHKeyGenerationChecks|Sources/SSHKeys.swift|"
+  "APIKeyStoreChecks|Sources/APIKeyStore.swift|"
+  "ActivityBoardChecks||app"
   "TerminalCompositionChecks|Sources/TerminalComposition.swift|swiftterm"
   "TerminalSelectionChecks|Sources/TerminalComposition.swift|swiftterm"
   "TerminalScrollbackChecks|Sources/TerminalComposition.swift Sources/PersistentTerminal.swift|swiftterm"
@@ -51,8 +55,8 @@ for entry in "${checks[@]}"; do
   if [[ $extra == zstd ]]; then
     [[ -f $zstd_object ]] || clang -c -O2 -I "$zstd_include" Vendor/BananaZstd/Sources/BananaZstd/zstddeclib.c -o "$zstd_object"
     flags=(-I "$zstd_include" "$zstd_object")
-  elif [[ $extra == swiftterm ]]; then
-    if [[ ! -f $swiftterm_products/SwiftTerm.o ]]; then
+  elif [[ $extra == swiftterm || $extra == app ]]; then
+    if [[ ! -f $swiftterm_products/SwiftTerm.o || ( $extra == app && ! -e $swiftterm_products/BananaUI.swiftmodule ) ]]; then
       if [[ -n ${SWIFTTERM_PRODUCTS-} ]]; then
         echo "FAIL $name: no SwiftTerm.o in $swiftterm_products"
         failed+=("$name")
@@ -63,6 +67,11 @@ for entry in "${checks[@]}"; do
       continue
     fi
     flags=(-I "$swiftterm_products" "$swiftterm_products/SwiftTerm.o")
+    if [[ $extra == app ]]; then
+      [[ -f $zstd_object ]] || clang -c -O2 -I "$zstd_include" Vendor/BananaZstd/Sources/BananaZstd/zstddeclib.c -o "$zstd_object"
+      flags+=(-I "$zstd_include" "$zstd_object" "$swiftterm_products/BananaUI.o")
+      sources=$(echo Sources/*.swift | tr ' ' '\n' | grep -vxE 'Sources/(main|Updates)\.swift' | tr '\n' ' ')
+    fi
   fi
   echo "::group::$name"
   # shellcheck disable=SC2086
@@ -87,6 +96,19 @@ for check in claude_completion_checks.py agent_completion_checks.py cursor_usage
     failed+=("$check")
   fi
 done
+
+# Every Swift check must be listed above or named here, so a new one can't be forgotten.
+unlisted=()
+for file in Tests/*Checks.swift; do
+  name=$(basename "$file" .swift)
+  listed=0
+  for entry in "${checks[@]}"; do [[ ${entry%%|*} == "$name" ]] && listed=1; done
+  [[ $name == WorkspacePerformanceChecks ]] || ((listed)) || unlisted+=("$name")
+done
+if ((${#unlisted[@]})); then
+  echo "Not registered in Scripts/run-checks.sh: ${unlisted[*]}"
+  exit 1
+fi
 
 if ((${#skipped[@]})); then echo "Skipped: ${skipped[*]}"; fi
 if ((${#failed[@]})); then
