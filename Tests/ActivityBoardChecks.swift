@@ -1,13 +1,22 @@
-// Run with: swiftc -disable-sandbox -parse-as-library Sources/ActivityBoards.swift Sources/BananaTypography.swift Sources/TabTypography.swift Sources/Sidebars.swift Tests/ActivityBoardChecks.swift -o /tmp/banana-activity-board-checks && /tmp/banana-activity-board-checks
-// Standalone Activity UI harness; these stubs replace the app entry point.
+// Run with Scripts/run-checks.sh ActivityBoardChecks
+// Standalone Activity UI harness. It compiles the app's sources except main.swift and
+// Updates.swift; the declarations below replace those two files.
 import AppKit
+import Carbon.HIToolbox
 import SwiftUI
 
 let shellSurface = NSColor(white: 0.08, alpha: 1)
 func terminalFont(size: CGFloat) -> NSFont { .monospacedSystemFont(ofSize: size, weight: .regular) }
 enum ShellTabShortcuts {
     static let keys = Array("1234567890-=").map(String.init)
+    static let keyCodes = [kVK_ANSI_1, kVK_ANSI_2, kVK_ANSI_3, kVK_ANSI_4, kVK_ANSI_5, kVK_ANSI_6,
+                           kVK_ANSI_7, kVK_ANSI_8, kVK_ANSI_9, kVK_ANSI_0, kVK_ANSI_Minus, kVK_ANSI_Equal].map(UInt16.init)
     static func hint(at index: Int) -> String { keys.indices.contains(index) ? keys[index] : "" }
+}
+final class AppUpdates: NSObject {
+    static let shared = AppUpdates()
+    func start() {}
+    @objc func checkForUpdates(_ sender: Any?) {}
 }
 
 private final class ProbeTerminal: NSView {
@@ -74,7 +83,7 @@ struct ActivityBoardChecks {
         }
         weak var focusWindow: NSWindow?
         let panel = ActivityPanel(state: state, terminalView: { terminals[$0] }, close: { _ in }, create: { _ in },
-                                  releaseFocus: { focusWindow?.makeFirstResponder(nil) }, expand: { state.selected = .shell($0) })
+                                  showPage: { _ in }, releaseFocus: { focusWindow?.makeFirstResponder(nil) }, expand: { state.selected = .shell($0) })
         let host = NSHostingView(rootView: panel)
         let window = NSWindow(contentRect: NSRect(x: -3000, y: 0, width: 1000, height: 700),
                               styleMask: [.titled, .resizable], backing: .buffered, defer: false)
@@ -87,36 +96,62 @@ struct ActivityBoardChecks {
                 host.layoutSubtreeIfNeeded()
             }
         }
+        // A layout choice covers only the current page, so start from one terminal per
+        // page: choosing a layout then joins them back into one full page.
+        func fillPage(_ grid: ActivityGrid) {
+            while let shared = state.activityBoards.current.slots.first(where: { slot in
+                state.activityBoards.current.page(containing: slot).map { state.activityBoards.current.grid(on: $0) != .single } ?? false
+            }) { state.activityBoards.setGrid(.single, keeping: shared) }
+            state.activityBoards.setGrid(grid, keeping: 0)
+            precondition(state.activityBoards.current.visibleSlots.count == grid.capacity, "\(grid.title) shows \(state.activityBoards.current.visibleSlots)")
+        }
         func checkGrid(_ grid: ActivityGrid) {
             let n = grid.lineForm!.lines[0]
             settle()
-            for i in 0..<grid.capacity {
-                let t = terminals[i + 1]!
-                precondition(t.window === window)
-                let rect = t.convert(t.bounds, to: host)
-                precondition(rect.width > 100 && rect.height > 30)
-                let first = terminals[1]!.convert(terminals[1]!.bounds, to: host)
-                precondition(abs(rect.width - first.width) < 2 && abs(rect.height - first.height) < 2)
-                precondition(abs(rect.minX - first.minX - CGFloat(i % n) * (rect.width + 14)) < 3)
-                precondition(abs(abs(rect.minY - first.minY) - CGFloat(i / n) * (rect.height + 38)) < 3)
+            // Cards share one size, line up in rows and columns, and keep even gaps.
+            let rects: [NSRect] = (0..<grid.capacity).map { terminals[$0 + 1]!.convert(terminals[$0 + 1]!.bounds, to: host) }
+            let first = rects[0]
+            precondition(first.width > 100 && first.height > 30, "\(grid.title): cards are too small")
+            for (i, rect) in rects.enumerated() {
+                precondition(terminals[i + 1]!.window === window, "Terminal \(i + 1) is not in the window")
+                let sameSize: Bool = abs(rect.width - first.width) < 2 && abs(rect.height - first.height) < 2
+                precondition(sameSize, "\(grid.title): terminal \(i + 1) differs in size from the first")
+                let column = rects[i % n], row = rects[i / n * n]
+                precondition(abs(rect.minX - column.minX) < 3 && abs(rect.minY - row.minY) < 3,
+                             "\(grid.title): terminal \(i + 1) is outside its row or column")
             }
+            let columnGaps = (1..<n).map { rects[$0].minX - rects[$0 - 1].maxX }
+            let rowStarts = stride(from: 0, to: rects.count, by: n).map { rects[$0] }
+            let rowGaps = (1..<rowStarts.count).map { abs(rowStarts[$0].minY - rowStarts[$0 - 1].minY) - first.height }
+            // Rows leave room for each card's title bar, so only gaps in the same direction match.
+            precondition((columnGaps + rowGaps).allSatisfy { $0 > 0 } && columnGaps.allSatisfy { abs($0 - columnGaps[0]) < 3 }
+                         && rowGaps.allSatisfy { abs($0 - rowGaps[0]) < 3 },
+                         "\(grid.title): gaps differ: \(columnGaps) \(rowGaps)")
             precondition(terminals[grid.capacity + 1]!.window == nil)
         }
         for layout in ActivityGrid.presets {
-            state.activityBoards.setGrid(layout, keeping: 0)
+            fillPage(layout)
             checkGrid(layout)
         }
         // A custom layout places each terminal in its own frame: one tall card beside five.
-        state.activityBoards.setGrid(ActivityGrid(.columns, [1, 5]), keeping: 0)
+        fillPage(ActivityGrid(.columns, [1, 5]))
         settle()
         let tall = terminals[1]!.convert(terminals[1]!.bounds, to: host)
         let stacked = (2...6).map { terminals[$0]!.convert(terminals[$0]!.bounds, to: host) }
-        precondition(stacked.allSatisfy { $0.minX > tall.maxX && abs($0.width - tall.width) < 2 && $0.height < tall.height / 4 })
-        precondition(zip(stacked, stacked.dropFirst()).allSatisfy { abs($0.minY - $1.minY) > 30 })
+        let beside: Bool = stacked.allSatisfy { (card: NSRect) -> Bool in
+            card.minX > tall.maxX && abs(card.width - tall.width) < 2 && card.height < tall.height / 4
+        }
+        precondition(beside, "The five cards do not stack beside the tall one")
+        let separated: Bool = zip(stacked, stacked.dropFirst()).allSatisfy { (pair: (NSRect, NSRect)) -> Bool in
+            abs(pair.0.minY - pair.1.minY) > 30
+        }
+        precondition(separated, "Stacked cards overlap")
         precondition(terminals[7]!.window == nil)
         state.focusActivityTerminal.send(17)
         settle()
-        precondition(state.activityBoards.current.page == 1 && window.firstResponder === terminals[17])
+        let lastSlot = state.tabs.first { $0.id == 17 }!.shortcutSlot
+        precondition(state.activityBoards.current.page == state.activityBoards.current.page(containing: lastSlot)
+                     && window.firstResponder === terminals[17], "Focus did not move to terminal 17 on its page")
         state.focusActivityTerminal.send(17)
         settle()
         precondition(state.activityTerminal == nil && terminals[17]!.window === window && window.firstResponder !== terminals[17])
@@ -130,7 +165,9 @@ struct ActivityBoardChecks {
         precondition(state.activityBoards.current.slots == [0, 99])
         state.focusActivityTerminal.send(2)
         settle()
-        precondition(state.activityBoards.selected == 1 && state.activityBoards.current.grid == .sixteen)
+        // Focusing a terminal in another group selects that group and keeps its layout.
+        precondition(state.activityBoards.selected == 1 && state.activityBoards.current.grid == ActivityGrid(.columns, [1, 5]),
+                     "Focus did not switch to terminal 2's group")
         precondition(window.firstResponder === terminals[2] && terminals[1]!.window == nil)
 
         state.activityBoards.rename(1, to: "  Build & Deploy  ")
@@ -150,7 +187,9 @@ struct ActivityBoardChecks {
         precondition(restored.boards[1].slots == [0] && restored.current.slots.last == 17)
         let surviving = restored.boards[1]
         restored.close(1)
-        precondition(restored.selected == 2 && restored.boards == [surviving])
+        // Closing a group renumbers the groups after it.
+        precondition(restored.selected == 2 && restored.boards.map(\.id) == [surviving.id] && restored.boards[0].slots == surviving.slots
+                     && restored.boards[0].number == 1, "Closing group 1 did not leave group 2 as the first group")
         restored.reveal(0)
         restored.remove(0)
         precondition(restored.current.page == restored.current.pageCount - 1)
@@ -166,7 +205,7 @@ struct ActivityBoardChecks {
             var transient: ProbeTerminal? = ProbeTerminal()
             released = transient
             retainedHost = NSHostingView(rootView: ActivityPanel(state: transientState, terminalView: { _ in transient },
-                close: { _ in }, create: { _ in }, releaseFocus: {}, expand: { _ in }))
+                close: { _ in }, create: { _ in }, showPage: { _ in }, releaseFocus: {}, expand: { _ in }))
             window.contentView = retainedHost
             for _ in 0..<10 {
                 RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02))
@@ -244,11 +283,18 @@ struct ActivityBoardChecks {
         restored.activityBoards = try JSONDecoder().decode(ActivityBoards.self, from: data)
         precondition((0..<3).compactMap { restored.terminal(at: $0)?.id } == [104, 102, 201])
         precondition(restored.tabs.map(\.shortcutSlot) == [3, 15, 1, 40, 99])
-        // One terminal per page: numbers cover every terminal in the group, so
-        // each gets its own key instead of all of them showing the first one.
+        // One page laid out as one terminal keeps the page's own numbers.
         state.activityBoards.setGrid(.single, keeping: 3)
+        precondition(state.activityBoards.current.visibleSlots.count == 1 && !state.activityBoards.current.isAllSingle)
+        check(Array(state.activityBoards.current.visibleSlots))
+        // Every page one terminal: numbers cover the whole group, so each terminal
+        // gets its own key instead of all of them showing the first one.
+        // A layout choice covers one page, so choose it again on each terminal still sharing a page.
+        while let shared = state.activityBoards.current.slots.first(where: { slot in
+            state.activityBoards.current.page(containing: slot).map { state.activityBoards.current.grid(on: $0) != .single } ?? false
+        }) { state.activityBoards.setGrid(.single, keeping: shared) }
         let groupSlots = state.activityBoards.current.slots
-        precondition(groupSlots.count > 1 && state.activityBoards.current.visibleSlots.count == 1)
+        precondition(groupSlots.count > 1 && state.activityBoards.current.isAllSingle)
         check(groupSlots)
         state.activityBoards.add()
         check([])

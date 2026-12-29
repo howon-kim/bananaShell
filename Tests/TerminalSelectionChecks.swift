@@ -27,28 +27,35 @@ struct TerminalSelectionChecks {
             view.startProcess(executable: "/bin/sh", args: ["-c", "stty raw -echo; exec cat > '\(file.path)'"])
             return view
         }
-        func wait(_ seconds: Double) { RunLoop.main.run(until: Date(timeIntervalSinceNow: seconds)) }
+        func pause(_ seconds: Double) { RunLoop.main.run(until: Date(timeIntervalSinceNow: seconds)) }
+        /// Waits up to five seconds for a condition; a slow machine only makes the check slower.
+        func wait(_ message: @autoclosure () -> String, until condition: () -> Bool) {
+            let deadline = Date(timeIntervalSinceNow: 5)
+            while !condition() {
+                precondition(Date() < deadline, message())
+                pause(0.02)
+            }
+        }
         func contents() -> [String] { files.map { (try? String(contentsOf: $0, encoding: .utf8)) ?? "" } }
-        wait(1)
+        wait("The shells did not start") { contents() == ["", "", ""] && terminals.allSatisfy { $0.process.running } }
         // The first two are selected; the third is not.
         window.selected = Array(terminals.prefix(2))
         let none = NSRange(location: NSNotFound, length: 0)
 
         terminals[0].insertText("한a", replacementRange: none)
-        wait(0.3)
-        precondition(contents() == ["한a", "한a", ""], "Typing must reach every selected terminal: \(contents())")
+        wait("Typing must reach every selected terminal: \(contents())") { contents() == ["한a", "한a", ""] }
 
         // Keys go through the window, as real ones do.
         func press(_ terminal: ComposingProcessTerminalView, _ characters: String, plain: String? = nil, code: UInt16, _ flags: NSEvent.ModifierFlags = [], held: Bool = false) {
             window.makeFirstResponder(terminal)
             window.sendEvent(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: window.windowNumber,
                                               context: nil, characters: characters, charactersIgnoringModifiers: plain ?? characters, isARepeat: held, keyCode: code)!)
-            wait(0.2)
         }
         var expected = "한a"
+        /// Keys and pastes arrive in order, so once the typed-in terminal shows the result, the others have it too.
         func check(_ added: String, _ what: String) {
             expected += added
-            precondition(contents() == [expected, expected, ""], "\(what) must reach every selected terminal once: \(contents())")
+            wait("\(what) must reach every selected terminal once: \(contents())") { contents() == [expected, expected, ""] }
         }
         press(terminals[1], "b", code: 11); check("b", "A letter")
         press(terminals[1], "\r", code: 36); check("\r", "Return")
@@ -59,9 +66,9 @@ struct TerminalSelectionChecks {
 
         // Composition shows only where it is typed; the finished syllable goes to all.
         terminals[0].setMarkedText("ㅎ", selectedRange: NSRange(location: 1, length: 0), replacementRange: none)
-        wait(0.2); check("", "Composition")
+        pause(0.2); check("", "Composition")
         terminals[0].insertText("하", replacementRange: none)
-        wait(0.2); check("하", "Composed text")
+        check("하", "Composed text")
 
         // Paste reads the real clipboard, so put back everything that was on it.
         let board = NSPasteboard.general
@@ -80,26 +87,28 @@ struct TerminalSelectionChecks {
         board.setData(image.tiffRepresentation!, forType: .tiff)
         let canPasteImage = ComposingProcessTerminalView.canPaste(from: board)
         terminals[2].feed(text: "\u{1b}]52;;\u{7}")
-        wait(0.3)
+        // Nothing observable follows an empty copy, so give it time to arrive.
+        pause(0.5)
         let imageKept = board.data(forType: .tiff) != nil
         terminals[2].feed(text: "\u{1b}]52;;Y29waWVk\u{7}")
-        wait(0.3)
+        wait("Copying text from a program still works: \(board.string(forType: .string) ?? "nil")") { board.string(forType: .string) == "copied" }
         let copied = board.string(forType: .string)
         board.clearContents()
         if !saved.isEmpty { board.writeObjects(saved) }
-        wait(0.3); check("pasted", "Pasting")
+        check("pasted", "Pasting")
         precondition(canPasteImage, "An image alone can be pasted")
         precondition(imageKept, "Copying nothing must not erase the clipboard")
         precondition(copied == "copied", "Copying text from a program still works: \(copied ?? "nil")")
 
         // A reply to a program's query belongs to that terminal only.
         terminals[0].feed(text: "\u{1b}[6n")
-        wait(0.3)
+        wait("The terminal did not answer the query: \(contents())") { contents()[0].hasSuffix("R") }
+        pause(0.2)
         precondition(contents()[0].hasSuffix("R") && contents()[1] == expected, "Replies must not spread: \(contents())")
 
         terminals[2].insertText("x", replacementRange: none)
-        wait(0.3)
-        precondition(contents()[2] == "x" && contents()[1] == expected, "Typing outside the selection stays there: \(contents())")
+        wait("Typing outside the selection stays there: \(contents())") { contents()[2] == "x" }
+        precondition(contents()[1] == expected, "Typing outside the selection stays there: \(contents())")
 
         // Escape ends the selection without reaching any program, even when held.
         let before = contents()
@@ -108,7 +117,7 @@ struct TerminalSelectionChecks {
         press(terminals[0], "\u{1b}", code: 53, held: true)
         precondition(contents() == before, "The Escape that ends the selection must not be typed: \(contents())")
         press(terminals[0], "\u{1b}", code: 53)
-        precondition(contents() == [before[0] + "\u{1b}", before[1], before[2]], "The next Escape goes to its own terminal: \(contents())")
+        wait("The next Escape goes to its own terminal: \(contents())") { contents() == [before[0] + "\u{1b}", before[1], before[2]] }
         terminals.forEach { $0.terminate() }
         print("Terminal selection checks passed: text, keys and paste reach the selection; Escape ends it; replies and other terminals stay apart.")
     }
