@@ -2154,87 +2154,121 @@ private struct TerminalTabStrip: View {
 
     private func terminalTab(_ tab: TabActivity) -> some View {
         let board = state.activityBoards.current
-        let shortcutIndex = state.terminalShortcutIndex(for: tab.shortcutSlot)
         let item = Anchor.terminal(tab.id)
         let selected = isSelected(tab, in: board)
-        return HStack(spacing: 0) {
-            HStack(spacing: 6) {
-                    tab.icon(fallback: "terminal.fill", size: 15)
-                        .font(.system(size: 11.5)) // typography: system — sizes the SF Symbol fallback of a program logo
-                        .foregroundStyle(selected ? sessionAccent : Color.secondary)
-                        .accessibilityHidden(true)
-                    tab.titleLabel(selected: selected)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    if let resources = tab.resources, resources.isHot {
-                        Text(verbatim: resources.cpuLabel)
-                            .bananaTypography(.badge, size: 10).monospacedDigit()
-                            .foregroundStyle(.orange)
-                            .accessibilityLabel("CPU " + resources.cpuLabel)
-                    }
-                    // Only while the modifier is held, when the hint is useful.
-                    if held.holds(navigationKeys.modifier(.terminal)),
-                       let shortcutIndex, ShellTabShortcuts.keys.indices.contains(shortcutIndex) {
-                        TabShortcutLabel(keys: navigationKeys.modifier(.terminal).symbol + ShellTabShortcuts.keys[shortcutIndex])
-                    }
+        let page: Int? = board.isAllSingle ? nil : board.page(containing: tab.shortcutSlot)
+        return terminalFace(tab, board: board, item: item, selected: selected)
+            .modifier(TabDragSource(lifted: draggedSlots.contains(tab.shortcutSlot)))
+            .overlay { terminalOutlines(tab, board: board) }
+            .overlay(alignment: .leading) {
+                if drag.target == .terminal(state.id, board.id, tab.shortcutSlot) {
+                    TabInsertionMarker().matchedGeometryEffect(id: "item-insertion", in: insertionMotion)
                 }
-                .lineLimit(1).padding(.leading, 12).padding(.trailing, 4)
-                .frame(maxWidth: .infinity, maxHeight: BrowserTabMetrics.height)
-                .contentShape(Rectangle())
-                .focused($focus, equals: .title(item))
-                .overlay {
-                    WorkspaceItemDragArea(title: tab.name, payload: WorkspaceDragPayload(
-                        sourceWindow: state.id, sourceGroup: board.id, slots: [tab.shortcutSlot], isPage: false),
-                        dropTarget: .terminal(state.id, board.id, tab.shortcutSlot), receive: { payload in
-                            receiveTerminal(payload, board.id, tab.shortcutSlot)
-                        }, commandSelect: { state.toggleSelection(tab.id) }) {
-                        state.clickOutsideSelection(tab.id)
-                        focusTerminal(tab.id)
-                    }.accessibilityHidden(true)
-                }
-                .accessibilityElement(children: .combine)
-                .accessibilityValue(state.alertLabel(for: tab.id))
-                .accessibilityAddTraits(.isButton)
-                .accessibilityAction { focusTerminal(tab.id) }
-                .accessibilityAction(named: Text("Toggle selection")) { state.toggleSelection(tab.id) }
-                .help(tab.name + (shortcutIndex.map { ShellTabShortcuts.hint(at: $0) } ?? "")
-                      + (tab.resources.map { "\n" + $0.detail } ?? ""))
-             .accessibilityAddTraits(selected ? .isSelected : [])
-            Button { close(tab.id) } label: {
-                TabActionIcon(width: 19, height: 19, glyph: 7.5).opacity(selected || revealsClose(item) ? 1 : 0)
-            }.buttonStyle(.plain)
-                .focused($focus, equals: .close(item))
-                .allowsHitTesting(selected || revealsClose(item))
-                .help("Close tab").accessibilityLabel("Close tab")
-                .padding(.trailing, 5)
-        }.frame(width: BrowserTabMetrics.width, height: BrowserTabMetrics.height)
-         .browserTabFace(selected: selected)
-         .background { BananaHoverTracker { track(item, inside: $0) } }
-         .modifier(TabDragSource(lifted: draggedSlots.contains(tab.shortcutSlot)))
-         .overlay(Capsule()
-            .strokeBorder(state.hasUnseenAlerts(tab.id) ? AlertCountBadge.outline
-                          : state.selectedTerminals.contains(tab.id) ? sessionAccent : .clear, lineWidth: 1.5)
-            .allowsHitTesting(false))
-         .overlay(Capsule().strokeBorder(
-            drag.target == .terminal(state.id, board.id, tab.shortcutSlot) ? sessionAccent : .clear, lineWidth: 1.5)
-            .allowsHitTesting(false))
-         .overlay(alignment: .leading) {
-             if drag.target == .terminal(state.id, board.id, tab.shortcutSlot) {
-                 TabInsertionMarker().matchedGeometryEffect(id: "item-insertion", in: insertionMotion)
-             }
-         }
-         .modifier(ReorderableTab(item: .terminal(state.id, board.id, tab.shortcutSlot),
-                                  page: board.isAllSingle ? nil : board.page(containing: tab.shortcutSlot),
-                                  zIndex: selected ? 1 : 0) { source in
-             guard case let .terminal(_, _, slot) = source else { return false }
-             // One terminal to a page: the order of the tabs is the order of the pages.
-             if board.isAllSingle, let from = board.page(containing: slot), let to = board.page(containing: tab.shortcutSlot) {
-                 return state.activityBoards.reorderPage(in: board.id, from: from, to: to)
-             }
-             return receiveTerminal(WorkspaceDragPayload(sourceWindow: state.id, sourceGroup: board.id, slots: [slot], isPage: false),
-                                    board.id, tab.shortcutSlot)
-         })
-         .transition(TabMotion.insertion)
-         .id(Anchor.terminal(tab.id))
+            }
+            .modifier(ReorderableTab(item: .terminal(state.id, board.id, tab.shortcutSlot), page: page,
+                                     zIndex: selected ? 1 : 0) { source in
+                reorderTerminal(source, onto: tab, in: board)
+            })
+            .transition(TabMotion.insertion)
+            .id(item)
+    }
+
+    // The tab's parts are separate, like `pageTitle`: older Swift compilers can't
+    // type-check them as one expression.
+    private func terminalFace(_ tab: TabActivity, board: ActivityBoard, item: Anchor, selected: Bool) -> some View {
+        HStack(spacing: 0) {
+            terminalTitle(tab, board: board, item: item, selected: selected)
+            terminalCloseButton(tab, item: item, selected: selected)
+        }
+        .frame(width: BrowserTabMetrics.width, height: BrowserTabMetrics.height)
+        .browserTabFace(selected: selected)
+        .background { BananaHoverTracker { track(item, inside: $0) } }
+    }
+
+    private func terminalTitle(_ tab: TabActivity, board: ActivityBoard, item: Anchor, selected: Bool) -> some View {
+        let shortcutHint: String = state.terminalShortcutIndex(for: tab.shortcutSlot).map { ShellTabShortcuts.hint(at: $0) } ?? ""
+        let usage: String = tab.resources.map { "\n" + $0.detail } ?? ""
+        let help: String = tab.name + shortcutHint + usage
+        return terminalLabel(tab, selected: selected)
+            .focused($focus, equals: .title(item))
+            .overlay { terminalDragArea(tab, board: board) }
+            .accessibilityElement(children: .combine)
+            .accessibilityValue(state.alertLabel(for: tab.id))
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { focusTerminal(tab.id) }
+            .accessibilityAction(named: Text("Toggle selection")) { state.toggleSelection(tab.id) }
+            .help(help)
+            .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private func terminalLabel(_ tab: TabActivity, selected: Bool) -> some View {
+        HStack(spacing: 6) {
+            tab.icon(fallback: "terminal.fill", size: 15)
+                .font(.system(size: 11.5)) // typography: system — sizes the SF Symbol fallback of a program logo
+                .foregroundStyle(selected ? sessionAccent : Color.secondary)
+                .accessibilityHidden(true)
+            tab.titleLabel(selected: selected)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if let resources = tab.resources, resources.isHot {
+                Text(verbatim: resources.cpuLabel)
+                    .bananaTypography(.badge, size: 10).monospacedDigit()
+                    .foregroundStyle(.orange)
+                    .accessibilityLabel("CPU " + resources.cpuLabel)
+            }
+            // Only while the modifier is held, when the hint is useful.
+            if held.holds(navigationKeys.modifier(.terminal)),
+               let shortcutIndex = state.terminalShortcutIndex(for: tab.shortcutSlot),
+               ShellTabShortcuts.keys.indices.contains(shortcutIndex) {
+                TabShortcutLabel(keys: navigationKeys.modifier(.terminal).symbol + ShellTabShortcuts.keys[shortcutIndex])
+            }
+        }
+        .lineLimit(1).padding(.leading, 12).padding(.trailing, 4)
+        .frame(maxWidth: .infinity, maxHeight: BrowserTabMetrics.height)
+        .contentShape(Rectangle())
+    }
+
+    private func terminalDragArea(_ tab: TabActivity, board: ActivityBoard) -> some View {
+        let payload = WorkspaceDragPayload(sourceWindow: state.id, sourceGroup: board.id, slots: [tab.shortcutSlot], isPage: false)
+        return WorkspaceItemDragArea(title: tab.name, payload: payload,
+            dropTarget: .terminal(state.id, board.id, tab.shortcutSlot), receive: { payload in
+                receiveTerminal(payload, board.id, tab.shortcutSlot)
+            }, commandSelect: { state.toggleSelection(tab.id) }) {
+            state.clickOutsideSelection(tab.id)
+            focusTerminal(tab.id)
+        }.accessibilityHidden(true)
+    }
+
+    private func terminalCloseButton(_ tab: TabActivity, item: Anchor, selected: Bool) -> some View {
+        let shown = selected || revealsClose(item)
+        return Button { close(tab.id) } label: {
+            TabActionIcon(width: 19, height: 19, glyph: 7.5).opacity(shown ? 1 : 0)
+        }.buttonStyle(.plain)
+            .focused($focus, equals: .close(item))
+            .allowsHitTesting(shown)
+            .help("Close tab").accessibilityLabel("Close tab")
+            .padding(.trailing, 5)
+    }
+
+    /// Around the tab: an unseen alert or a selection, and over it the drop target.
+    private func terminalOutlines(_ tab: TabActivity, board: ActivityBoard) -> some View {
+        let marked: Color = state.hasUnseenAlerts(tab.id) ? AlertCountBadge.outline
+            : state.selectedTerminals.contains(tab.id) ? sessionAccent : .clear
+        let targeted: Color = drag.target == .terminal(state.id, board.id, tab.shortcutSlot) ? sessionAccent : .clear
+        return ZStack {
+            Capsule().strokeBorder(marked, lineWidth: 1.5)
+            Capsule().strokeBorder(targeted, lineWidth: 1.5)
+        }
+        .allowsHitTesting(false)
+    }
+
+    private func reorderTerminal(_ source: WorkspaceTabDrag.Target, onto tab: TabActivity, in board: ActivityBoard) -> Bool {
+        guard case let .terminal(_, _, slot) = source else { return false }
+        // One terminal to a page: the order of the tabs is the order of the pages.
+        if board.isAllSingle, let from = board.page(containing: slot), let to = board.page(containing: tab.shortcutSlot) {
+            return state.activityBoards.reorderPage(in: board.id, from: from, to: to)
+        }
+        return receiveTerminal(WorkspaceDragPayload(sourceWindow: state.id, sourceGroup: board.id, slots: [slot], isPage: false),
+                               board.id, tab.shortcutSlot)
     }
 
     var body: some View {

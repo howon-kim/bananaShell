@@ -491,37 +491,49 @@ private struct CompletionIslandView: View {
 
     private var cardContent: some View {
         VStack(spacing: 0) {
-            Button(action: activate) {
-                ZStack(alignment: .topLeading) {
-                    CompletionAlertIslandCard(entry: entry, showsHeader: !geometry.hasNotch, showsStatus: !several)
-                        .id(index)
-                        .transition(.asymmetric(
-                            insertion: .offset(x: 28 * presentation.direction).combined(with: .opacity),
-                            removal: .offset(x: -28 * presentation.direction).combined(with: .opacity)))
+            cardButton
+                // Outside the card's button, so a dot switches instead of opening.
+                .overlay(alignment: .topTrailing) {
+                    if several && !geometry.hasNotch {
+                        CompletionPageDots(count: entries.count, titles: entries.map(\.title), presentation: presentation,
+                                           activeColor: accent)
+                            .padding(.top, M.topPadding)
+                            .padding(.trailing, M.horizontalPadding)
+                    }
                 }
-                .frame(maxWidth: .infinity, alignment: .topLeading)
-                .clipped()
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(entry.header.announcement)
-            .accessibilityValue(entry.summary.map { entry.title + ", " + $0 } ?? entry.title)
-            .accessibilityHint("Open terminal")
-            .help("Open terminal")
-            // Outside the card's button, so a dot switches instead of opening.
-            .overlay(alignment: .topTrailing) {
-                if several && !geometry.hasNotch {
-                    CompletionPageDots(count: entries.count, titles: entries.map(\.title), presentation: presentation,
-                                       activeColor: accent)
-                        .padding(.top, M.topPadding)
-                        .padding(.trailing, M.horizontalPadding)
-                }
-            }
-            .frame(height: geometry.valueHeight, alignment: .top)
+                .frame(height: geometry.valueHeight, alignment: .top)
 
             trayControls
                 .frame(maxWidth: .infinity)
                 .frame(height: M.trayHeight, alignment: .bottom)
         }
+    }
+
+    // Separate from `cardContent`: older Swift compilers can't type-check them as one expression.
+    private var cardButton: some View {
+        let value: String = entry.summary.map { entry.title + ", " + $0 } ?? entry.title
+        return Button(action: activate) {
+            ZStack(alignment: .topLeading) {
+                CompletionAlertIslandCard(entry: entry, showsHeader: !geometry.hasNotch, showsStatus: !several)
+                    .id(index)
+                    .transition(pageTransition)
+            }
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+            .clipped()
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(entry.header.announcement)
+        .accessibilityValue(value)
+        .accessibilityHint("Open terminal")
+        .help("Open terminal")
+    }
+
+    /// Pages slide the way the dots move.
+    private var pageTransition: AnyTransition {
+        let distance: CGFloat = 28 * presentation.direction
+        let insertion = AnyTransition.offset(x: distance).combined(with: .opacity)
+        let removal = AnyTransition.offset(x: -distance).combined(with: .opacity)
+        return .asymmetric(insertion: insertion, removal: removal)
     }
 
     private var trayControls: some View {
