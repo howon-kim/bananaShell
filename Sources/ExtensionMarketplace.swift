@@ -76,6 +76,8 @@ enum ExtensionItem: Hashable, Identifiable {
             case ShellPlugin.highlighting.id: return "Syntax Colors"
             case ShellPlugin.corrections.id: return "Command Fixes"
             case ShellPlugin.xcodeBuild.id: return "Xcode Quick Build"
+            case ShellPlugin.completionMenu.id: return "Tab Menu"
+            case ShellPlugin.folderJump.id: return "Folder Jump"
             case "zsh-autopair": return "Auto Pair"
             case "zsh-fast-syntax-highlighting": return "Detailed Syntax Colors"
             case "zsh-history-substring-search": return "History Search"
@@ -95,9 +97,9 @@ enum ExtensionItem: Hashable, Identifiable {
         case .usage, .resources, .groupResources: return .monitoring
         case .plugin(let plugin):
             switch plugin.id {
-            case ShellPlugin.suggestions.id, "zsh-autopair": return .typing
+            case ShellPlugin.suggestions.id, ShellPlugin.completionMenu.id, "zsh-autopair": return .typing
             case ShellPlugin.highlighting.id, "zsh-fast-syntax-highlighting": return .colors
-            case "zsh-history-substring-search", "zsh-navigation-tools": return .history
+            case ShellPlugin.folderJump.id, "zsh-history-substring-search", "zsh-navigation-tools": return .history
             case "zsh-vi-mode", "zsh-system-clipboard": return .vim
             case ShellPlugin.corrections.id, "zsh-you-should-use": return .help
             case ShellPlugin.xcodeBuild.id: return .building
@@ -132,6 +134,8 @@ enum ExtensionItem: Hashable, Identifiable {
             case ShellPlugin.highlighting.id: return "highlighter"
             case ShellPlugin.corrections.id: return "arrow.uturn.backward.circle"
             case ShellPlugin.xcodeBuild.id: return "hammer"
+            case ShellPlugin.completionMenu.id: return "filemenu.and.selection"
+            case ShellPlugin.folderJump.id: return "arrow.turn.down.right"
             case "zsh-autopair": return "parentheses"
             case "zsh-vi-mode": return "keyboard"
             case "zsh-history-substring-search": return "clock.arrow.circlepath"
@@ -157,6 +161,8 @@ enum ExtensionItem: Hashable, Identifiable {
             case ShellPlugin.highlighting.id: return "Colors commands as you type"
             case ShellPlugin.corrections.id: return "Type f after a failed command to see fixes"
             case ShellPlugin.xcodeBuild.id: return "Type xb to run an open Xcode project"
+            case ShellPlugin.completionMenu.id: return "Filters Tab completions as you type"
+            case ShellPlugin.folderJump.id: return "Type z and part of a name to go to a folder"
             case "zsh-autopair": return "Closes brackets and quotes for you"
             case "zsh-fast-syntax-highlighting": return "Colors commands in more detail"
             case "zsh-history-substring-search": return "Finds past commands by any part"
@@ -208,8 +214,11 @@ struct ExtensionMarketplaceView: View {
     }
 
     private func hasUpdate(_ plugin: ShellPlugin) -> Bool {
-        guard catalog.installed.contains(plugin), let formula = catalog.formulae[plugin] else { return false }
-        return !formula.isInstalled(in: catalog.pluginsDirectory.appendingPathComponent(plugin.id))
+        guard catalog.installed.contains(plugin) else { return false }
+        let folder = catalog.pluginsDirectory.appendingPathComponent(plugin.id)
+        if let package = PinnedPackage.package(for: plugin) { return !package.isInstalled(in: folder) }
+        guard let formula = catalog.formulae[plugin] else { return false }
+        return !formula.isInstalled(in: folder)
     }
 
     /// Each category with what matches the search, by the names shown here as well as the package's.
@@ -582,8 +591,13 @@ struct ExtensionMarketplaceView: View {
             info("CPU", "100% is one full core")
         case .plugin(let plugin):
             let formula = catalog.formulae[plugin]
-            info("Source", formula == nil ? (ShellPlugin.localExtensions.contains(plugin) ? "bananaShell" : "Installed copy") : "Homebrew")
-            if let formula {
+            let package = PinnedPackage.package(for: plugin)
+            info("Source", package != nil ? "GitHub" : formula == nil ? (ShellPlugin.localExtensions.contains(plugin) ? "bananaShell" : "Installed copy") : "Homebrew")
+            if let package {
+                info("Version", package.version)
+                info("License", package.license)
+                if let includes = package.includes { info("Includes", includes) }
+            } else if let formula {
                 info("Version", formula.versions.stable)
                 info("License", formula.license)
                 if let dependencies = formula.dependencies, !dependencies.isEmpty {
@@ -598,7 +612,7 @@ struct ExtensionMarketplaceView: View {
 
     @ViewBuilder private func links(_ item: ExtensionItem) -> some View {
         if case .plugin(let plugin) = item {
-            let homepage = catalog.formulae[plugin]?.homepage
+            let homepage = PinnedPackage.package(for: plugin)?.homepage ?? catalog.formulae[plugin]?.homepage
             let removable = catalog.installed.contains(plugin)
             if homepage != nil || removable {
                 Divider()

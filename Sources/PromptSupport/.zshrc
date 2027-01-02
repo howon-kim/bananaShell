@@ -5,6 +5,22 @@ if [[ $HISTFILE == "$BANANA_STARTUP_DIR/.zsh_history" ]]; then HISTFILE=$ZDOTDIR
 if [[ -r "$ZDOTDIR/.zshrc" ]]; then source "$ZDOTDIR/.zshrc"; fi
 _banana_user_dotdir=${ZDOTDIR-$HOME}
 ZDOTDIR=$BANANA_STARTUP_DIR
+# fzf-tab and zoxide need completion set up first, and fzf-tab has to load before anything that
+# wraps widgets, such as the suggestions below. Programs of the user's own come first in PATH.
+if [[ -n ${BANANA_FZF_TAB-} || -n ${BANANA_ZOXIDE-} ]] && (( ! $+functions[compdef] )); then
+  autoload -Uz compinit
+  compinit -i -d "$_banana_user_dotdir/.zcompdump"
+fi
+if [[ -n ${BANANA_FZF_TAB-} && -r $BANANA_FZF_TAB ]] && (( ! $+functions[fzf-tab-complete] )); then
+  path+=("${BANANA_FZF_TAB:h}/bin")
+  source "$BANANA_FZF_TAB"
+fi
+if [[ -n ${BANANA_ZOXIDE-} && -x $BANANA_ZOXIDE ]] && (( ! $+functions[__zoxide_z] )); then
+  path+=("${BANANA_ZOXIDE:h}")
+  unalias z 2>/dev/null
+  eval "$(zoxide init zsh)"
+fi
+unset BANANA_FZF_TAB BANANA_ZOXIDE
 if [[ -n $BANANA_AUTOSUGGESTIONS && -r $BANANA_AUTOSUGGESTIONS ]] && (( ! $+functions[_zsh_autosuggest_start] )); then
   source "$BANANA_AUTOSUGGESTIONS"
 fi

@@ -127,6 +127,37 @@ struct ExtensionCatalogChecks {
         // An older installed copy stays enabled and picks up the updated bundled script in a new shell.
         try "function xb { return 17; }\n".write(to: quickBuild.installedScript(in: plugins)!, atomically: true, encoding: .utf8)
 
+        // Pinned extensions: a wrong archive leaves the earlier install alone, a right one replaces it.
+        let tool = root.appendingPathComponent("tool")
+        try fm.createDirectory(at: tool, withIntermediateDirectories: true)
+        try "#!/bin/sh\nprintf 'function z { print jumped; }\\nCHECK_ORDER+=(zoxide)\\n'\n"
+            .write(to: tool.appendingPathComponent("zoxide"), atomically: true, encoding: .utf8)
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: tool.appendingPathComponent("zoxide").path)
+        let toolArchive = root.appendingPathComponent("tool.tar.gz")
+        let packTool = Process()
+        packTool.executableURL = URL(fileURLWithPath: "/usr/bin/tar")
+        packTool.arguments = ["-czf", toolArchive.path, "-C", tool.path, "zoxide"]
+        try packTool.run()
+        packTool.waitUntilExit()
+        let toolDigest = SHA256.hash(data: try Data(contentsOf: toolArchive)).map { String(format: "%02x", $0) }.joined()
+        func pinnedTool(_ checksum: String) -> PinnedPackage {
+            PinnedPackage(version: "1", license: "MIT", homepage: url, includes: nil,
+                          downloads: [.init(url: url, checksum: checksum, folder: "bin", members: ["zoxide"])])
+        }
+        let jump = ShellPlugin.folderJump, jumpFolder = plugins.appendingPathComponent(jump.id)
+        try pinnedTool(toolDigest).install(jump, archives: [toolArchive], to: jumpFolder)
+        precondition(pinnedTool(toolDigest).isInstalled(in: jumpFolder) && !pinnedTool(digest).isInstalled(in: jumpFolder))
+        do {
+            try pinnedTool(digest).install(jump, archives: [toolArchive], to: jumpFolder)
+            fatalError("Accepted a mismatched pinned archive")
+        } catch {}
+        precondition(jump.installedScript(in: plugins) != nil && ShellPlugin.installed(in: plugins).contains(jump))
+        prefs.set(true, forKey: "plugin." + jump.id)
+        for plugin in [ShellPlugin.completionMenu, .folderJump] {
+            precondition(PinnedPackage.package(for: plugin)!.downloads.allSatisfy { $0.checksum.count == 64 })
+            precondition(catalog.results(matching: plugin.id).contains(plugin))
+        }
+
         // Source the app's real zsh startup file with an isolated user rc and the installed script.
         try "typeset -ga CHECK_ORDER=(user)".write(to: root.appendingPathComponent(".zshrc"), atomically: true, encoding: .utf8)
         let suggestion = root.appendingPathComponent("suggestions.zsh")
@@ -137,7 +168,8 @@ struct ExtensionCatalogChecks {
         zsh.executableURL = URL(fileURLWithPath: "/bin/zsh")
         zsh.arguments = ["-dfi", "-c", #"""
             source "$BANANA_STARTUP_DIR/.zshrc"
-            [[ ${(j:,:)CHECK_ORDER} == user,suggest,downloaded,highlight && -z ${BANANA_SYNTAX_HIGHLIGHTING+x} ]] || exit 1
+            [[ ${(j:,:)CHECK_ORDER} == user,zoxide,suggest,downloaded,highlight && -z ${BANANA_SYNTAX_HIGHLIGHTING+x} ]] || exit 1
+            [[ $(z) == jumped && -z ${BANANA_ZOXIDE+x} && -f $HOME/.zcompdump && ! -e $BANANA_STARTUP_DIR/.zcompdump ]] || exit 1
             [[ $(xb --help) == *'Manage open Xcode projects'* ]] || exit 1
 
             function _banana_xcode_query {
@@ -179,6 +211,10 @@ struct ExtensionCatalogChecks {
         await catalog.uninstall(quickBuild)
         precondition(catalog.failure == nil && !catalog.installed.contains(quickBuild))
         precondition(quickBuild.installedScript(in: plugins) == nil && prefs.object(forKey: quickBuildKey) == nil)
+        let withJump = PluginCatalog(bundledFolder: PromptSetup.folder, cache: cache, session: session,
+                                     pluginsDirectory: plugins, defaults: prefs)
+        await withJump.uninstall(jump)
+        precondition(withJump.failure == nil && !fm.fileExists(atPath: jumpFolder.path))
         await catalog.uninstall(plugin)
         precondition(catalog.failure == nil && !fm.fileExists(atPath: destination.path))
         precondition(prefs.object(forKey: "plugin." + plugin.id) == nil)

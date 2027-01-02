@@ -9,7 +9,9 @@ struct ShellPlugin: Hashable, Identifiable {
     static let highlighting = Self(id: "zsh-syntax-highlighting")
     static let corrections = Self(id: "pay-respects")
     static let xcodeBuild = Self(id: "xcode-quick-build")
-    static let localExtensions: Set<Self> = [.corrections, .xcodeBuild]
+    static let completionMenu = Self(id: "fzf-tab")
+    static let folderJump = Self(id: "zoxide")
+    static let localExtensions: Set<Self> = [.corrections, .xcodeBuild, .completionMenu, .folderJump]
     static var root: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("bananaShell/Plugins", isDirectory: true)
@@ -21,6 +23,8 @@ struct ShellPlugin: Hashable, Identifiable {
         case .highlighting: return "Highlight commands and arguments as you type."
         case .corrections: return "Type f after a failed command to review suggested fixes."
         case .xcodeBuild: return "Choose an open Xcode project from one terminal and press Return to run it on its selected destination."
+        case .completionMenu: return "Press Tab to choose a completion from a list you can filter by typing."
+        case .folderJump: return "Type z and part of a folder's name to go to one you have visited before."
         default: return "Zsh shell extension"
         }
     }
@@ -31,6 +35,8 @@ struct ShellPlugin: Hashable, Identifiable {
         case .highlighting: return "BANANA_SYNTAX_HIGHLIGHTING"
         case .corrections: return "BANANA_PAY_RESPECTS"
         case .xcodeBuild: return "BANANA_XCODE_QUICK_BUILD"
+        case .completionMenu: return "BANANA_FZF_TAB"
+        case .folderJump: return "BANANA_ZOXIDE"
         default: return nil
         }
     }
@@ -43,7 +49,15 @@ struct ShellPlugin: Hashable, Identifiable {
         name.utf8.count <= 150 && name.range(of: #"^[A-Za-z0-9_-][A-Za-z0-9._-]*\.zsh$"#, options: .regularExpression) != nil
     }
 
-    var entryName: String { self == .corrections ? id : id + ".zsh" }
+    var entryName: String {
+        switch self {
+        case .corrections: return id
+        case .folderJump: return "bin/zoxide"
+        default: return id + ".zsh"
+        }
+    }
+
+    private var startsBinary: Bool { self == .corrections || self == .folderJump }
 
     func installedScript(in root: URL) -> URL? {
         let directory = root.appendingPathComponent(id)
@@ -55,7 +69,7 @@ struct ShellPlugin: Hashable, Identifiable {
         }
         let script = directory.appendingPathComponent(name)
         let fm = FileManager.default
-        let available = self == .corrections ? fm.isExecutableFile(atPath: script.path) : fm.isReadableFile(atPath: script.path)
+        let available = startsBinary ? fm.isExecutableFile(atPath: script.path) : fm.isReadableFile(atPath: script.path)
         return available ? script : nil
     }
 
@@ -104,6 +118,115 @@ struct ShellPlugin: Hashable, Identifiable {
         try runPluginTool("/usr/bin/tar", ["-xf", plainArchive.path, "-C", staging.path, "pay-respects", "LICENSE"])
         try runPluginTool(staging.appendingPathComponent("pay-respects").path, ["--version"])
         try fm.moveItem(at: staging, to: folder)
+    }
+}
+
+/// An extension outside Homebrew's zsh formulae, built from releases pinned to a version and
+/// checksum here. A new version arrives with an app update.
+struct PinnedPackage {
+    struct Download {
+        let url: URL
+        let checksum: String
+        /// Where the archive unpacks inside the extension's folder.
+        var folder = ""
+        /// The files to take; empty takes the whole archive without its top-level folder.
+        var members: [String] = []
+    }
+
+    let version: String
+    let license: String
+    let homepage: URL
+    let includes: String?
+    let downloads: [Download]
+
+    private static func release(_ path: String, _ checksum: String, folder: String = "", members: [String] = []) -> Download {
+        Download(url: URL(string: "https://github.com/" + path)!, checksum: checksum, folder: folder, members: members)
+    }
+
+    /// Both extensions run fzf. Each brings a copy, so either works alone; the user's own comes first in PATH.
+    private static var fzf: Download {
+        let base = "junegunn/fzf/releases/download/v0.77.0/fzf-0.77.0-darwin_"
+        #if arch(arm64)
+        return release(base + "arm64.tar.gz", "f43e590fdba241a84b4414fce7d81dba0dce74fd03a4e58ce27f9598940d9483",
+                       folder: "bin", members: ["fzf"])
+        #else
+        return release(base + "amd64.tar.gz", "92b032c369b1170cb11bb6794b22587c5b5f9526b199d61c03f64738cf393a46",
+                       folder: "bin", members: ["fzf"])
+        #endif
+    }
+
+    private static var zoxide: Download {
+        let base = "ajeetdsouza/zoxide/releases/download/v0.11.0/zoxide-0.11.0-"
+        #if arch(arm64)
+        return release(base + "aarch64-apple-darwin.tar.gz", "9839424d03dd917b1042f5a2382d23f8681d190542a3983c81a653265db3b1a8",
+                       folder: "bin", members: ["zoxide", "LICENSE"])
+        #else
+        return release(base + "x86_64-apple-darwin.tar.gz", "e14c3f17aa93ff5b4478c96ed46fe364b3723a342c8cb2d9255c94b02f75ed76",
+                       folder: "bin", members: ["zoxide", "LICENSE"])
+        #endif
+    }
+
+    static func package(for plugin: ShellPlugin) -> Self? {
+        switch plugin {
+        case .completionMenu:
+            return Self(version: "1.4.0", license: "MIT", homepage: URL(string: "https://github.com/Aloxaf/fzf-tab")!,
+                        includes: "fzf 0.77.0",
+                        downloads: [release("Aloxaf/fzf-tab/archive/refs/tags/v1.4.0.tar.gz",
+                                            "7dfc3f2f01909424a2a646a6e95dbb3ee8fd4ab2171fcf706cb55c1c55d70453"), fzf])
+        case .folderJump:
+            return Self(version: "0.11.0", license: "MIT", homepage: URL(string: "https://github.com/ajeetdsouza/zoxide")!,
+                        includes: "fzf 0.77.0", downloads: [zoxide, fzf])
+        default: return nil
+        }
+    }
+
+    private var receipt: String { downloads.map(\.checksum).joined(separator: "\n") }
+
+    func isInstalled(in folder: URL) -> Bool {
+        (try? String(contentsOf: folder.appendingPathComponent(HomebrewFormula.receiptName), encoding: .utf8)) == receipt
+    }
+
+    func install(_ plugin: ShellPlugin, to folder: URL) throws {
+        let fm = FileManager.default
+        let temporary = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try fm.createDirectory(at: temporary, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: temporary) }
+        var archives: [URL] = []
+        for (index, download) in downloads.enumerated() {
+            let archive = temporary.appendingPathComponent(String(index) + ".tar.gz")
+            try runPluginTool("/usr/bin/curl", ["--disable", "--fail", "--silent", "--show-error", "--location",
+                                      "--proto", "=https", "--max-time", "120", "-o", archive.path, download.url.absoluteString])
+            archives.append(archive)
+        }
+        try install(plugin, archives: archives, to: folder)
+    }
+
+    /// Checks every archive before unpacking any, and replaces an earlier install only once all are in place.
+    func install(_ plugin: ShellPlugin, archives: [URL], to folder: URL) throws {
+        let fm = FileManager.default
+        for (download, archive) in zip(downloads, archives) {
+            let digest = SHA256.hash(data: try Data(contentsOf: archive)).map { String(format: "%02x", $0) }.joined()
+            guard digest == download.checksum else {
+                throw ExtensionError("The downloaded " + download.url.lastPathComponent + " did not match its checksum.")
+            }
+        }
+        let root = folder.deletingLastPathComponent()
+        let staging = root.appendingPathComponent(UUID().uuidString)
+        // Laid out like the plugins folder, so the finished copy is checked the way a new shell finds it.
+        let content = staging.appendingPathComponent(plugin.id)
+        try fm.createDirectory(at: content, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: staging) }
+        for (download, archive) in zip(downloads, archives) {
+            let target = download.folder.isEmpty ? content : content.appendingPathComponent(download.folder)
+            try fm.createDirectory(at: target, withIntermediateDirectories: true)
+            try runPluginTool("/usr/bin/tar", ["-xzf", archive.path, "-C", target.path, "--no-same-owner", "--no-same-permissions"]
+                + (download.members.isEmpty ? ["--strip-components", "1"] : download.members))
+        }
+        guard plugin.installedScript(in: staging) != nil else {
+            throw ExtensionError("The release is missing " + plugin.entryName + ".")
+        }
+        try receipt.write(to: content.appendingPathComponent(HomebrewFormula.receiptName), atomically: true, encoding: .utf8)
+        try installPluginDirectory(content, to: folder)
     }
 }
 
@@ -444,6 +567,8 @@ final class PluginCatalog: ObservableObject {
                 try installPluginDirectory(staging, to: destination)
             } else if plugin == .corrections {
                 try await Task.detached { try plugin.installPayRespects(to: destination) }.value
+            } else if let package = PinnedPackage.package(for: plugin) {
+                try await Task.detached { try package.install(plugin, to: destination) }.value
             } else if let release = formulae[plugin] {
                 try await release.install(plugin, to: destination, session: session)
             } else {

@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// A two-step terminal example. The button changes the displayed text locally.
+/// A two-step terminal example, played in a loop.
 struct ExtensionDemo {
     let explanation: String
     let action: String
@@ -39,6 +39,16 @@ struct ExtensionDemo {
             return Self(explanation: "Use ↑ and ↓ to choose an open Xcode project. Press Return to run it using its active Xcode scheme and destination.",
                         action: "Press Return", before: picker + ink("  Scheme bananaCal\n", .secondary) + footer,
                         after: picker + ink("  Scheme bananaCal  ·  Run requested\n", .secondary) + footer)
+        case ShellPlugin.completionMenu.id:
+            let before = "❯ git switch\n" + ink("  4/4\n", .secondary) + ink("  ❯ main\n", .mint)
+                + "    notch-alerts\n    release-0.2\n    tab-menu"
+            let after = "❯ git switch\n" + ink("  1/4 ", .secondary) + "tab\n" + ink("  ❯ tab-menu", .mint)
+            return Self(explanation: "Press Tab and type to narrow the list. Move with ↑ and ↓, and press Return to insert the choice.",
+                        action: "Type tab", before: before, after: after)
+        case ShellPlugin.folderJump.id:
+            return Self(explanation: "Type z and part of the name of a folder you have visited before. Type zi to choose from a list.",
+                        action: "Press Return", before: ink("~\n", .secondary) + "❯ z weather",
+                        after: ink("~\n", .secondary) + "❯ z weather\n" + ink("~/Developer/weather-api\n", .mint) + "❯ ")
         case "zsh-autopair":
             return Self(explanation: "Type an opening quote and the closing quote appears with the cursor between the two.",
                         action: "Type an opening quote", before: "❯ echo ▏", after: "❯ echo \"▏\"")
@@ -94,10 +104,14 @@ struct ExtensionPreview: View {
             case .plugin(let plugin):
                 if let demo = ExtensionDemo.example(for: plugin) {
                     DemoFrame(action: demo.action, advanced: $advanced) {
-                        Text(advanced ? demo.after : demo.before)
-                            .font(TabTypography.path(size: 12))
-                            .frame(maxWidth: .infinity, minHeight: 54, alignment: .topLeading)
-                            .padding(12)
+                        // Both steps take up space, so the page below stays put as they alternate.
+                        ZStack(alignment: .topLeading) {
+                            Text(demo.before).opacity(advanced ? 0 : 1)
+                            Text(demo.after).opacity(advanced ? 1 : 0)
+                        }
+                        .font(TabTypography.path(size: 12))
+                        .frame(maxWidth: .infinity, minHeight: 54, alignment: .topLeading)
+                        .padding(12)
                     }
                     Text(demo.explanation).bananaTypography(.secondary).fixedSize(horizontal: false, vertical: true)
                 } else if let formula {
@@ -226,7 +240,9 @@ struct ExtensionPreview: View {
     }
 }
 
+/// Alternates between an example's two steps for as long as it is shown.
 private struct DemoFrame<Content: View>: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let action: String
     @Binding var advanced: Bool
     @ViewBuilder let content: () -> Content
@@ -236,19 +252,25 @@ private struct DemoFrame<Content: View>: View {
             HStack(spacing: 6) {
                 ForEach([Color.red, .yellow, .green], id: \.self) { Circle().fill($0.opacity(0.75)).frame(width: 8, height: 8) }
                 Spacer()
-                Button { advanced.toggle() } label: {
-                    Label(advanced ? "Reset" : action, systemImage: advanced ? "arrow.counterclockwise" : "play.fill")
-                }
-                .buttonStyle(.borderless).bananaTypography(.caption)
+                Text(action).bananaTypography(.caption)
+                    .foregroundStyle(advanced ? Color.accentColor : .secondary)
             }
             .padding(.horizontal, 10).frame(height: 28)
             .background(Color.white.opacity(0.05))
             content()
-                .animation(.easeOut(duration: 0.15), value: advanced)
         }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: advanced)
         .background(Color.black.opacity(0.35), in: RoundedRectangle(cornerRadius: 10))
         .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.white.opacity(0.08)))
         .clipShape(RoundedRectangle(cornerRadius: 10))
+        // The explanation below says the same without changing every few seconds.
+        .accessibilityHidden(true)
+        .task {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(advanced ? 2.6 : 1.8))
+                if !Task.isCancelled { advanced.toggle() }
+            }
+        }
     }
 }
 
