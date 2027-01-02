@@ -20,6 +20,8 @@ enum TabTypography {
         static let badge = Style(role: .badge, size: 10.5)
         /// The position number before a group name.
         static let position = Style(role: .micro, size: 10)
+        /// A shortcut in the place of a position or page number, which is narrower.
+        static let compactShortcut = Style(role: .micro, size: 8.5)
         /// CPU and memory under a group name.
         static let groupResources = Style(role: .micro, size: 8.5)
         /// The two lines of usage bars beside a terminal's title.

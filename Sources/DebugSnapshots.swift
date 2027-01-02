@@ -238,6 +238,14 @@ enum DebugSnapshots {
         RunLoop.main.run(until: Date().addingTimeInterval(mode == "--render-menu" ? 0.8 : 2.5))
         if mode == "--render-menu", selection == "tabs" {
             if args.contains("--check") { checkVerticalTabs(in: window) }
+            // `--command`: with the Command key held.
+            if args.contains("--command"), let held = NSEvent.keyEvent(with: .flagsChanged, location: .zero, modifierFlags: .command, timestamp: 0,
+                windowNumber: window.windowNumber, context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: 55) {
+                NSApp.postEvent(held, atStart: false)
+                while let event = NSApp.nextEvent(matching: .any, until: Date().addingTimeInterval(0.5), inMode: .default, dequeue: true) { NSApp.sendEvent(event) }
+                window.orderFront(nil)
+                RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+            }
         } else if mode == "--render-menu" { checkMenu(selection ?? "group", in: window, output: output) }
         typealias Capture = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?
         guard let handle = dlopen("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics", RTLD_NOW),
@@ -331,7 +339,7 @@ enum DebugSnapshots {
         state.tabs = names.enumerated().map { index, name in
             let resources = ProcessResources(cpuPercent: index == 1 ? 96 : 2, memoryBytes: 210_000_000, processCount: 2)
             return TabActivity(id: index + 1, shortcutSlot: index, programIcon: name.hasPrefix("✳") ? "claude" : nil, name: name, status: "",
-                               directory: "~/Developer", busy: index < 3, limits: [], resources: resources, groupResources: resources)
+                               directory: "~/Developer", busy: index < 3, working: index == 0, limits: [], resources: resources, groupResources: resources)
         }
         state.activityBoards = ActivityBoards(board: ActivityBoard(id: 1, grid: .quad, slots: Array(0..<6), customTitle: "Storefront", icon: "claude"))
         state.activityBoards.receiveGroup(ActivityBoard(id: 2, slots: [6], customTitle: "Handbook"), slots: [6])
@@ -341,6 +349,7 @@ enum DebugSnapshots {
         state.selected = .activity
         state.activityTerminal = 1
         state.unseenAlerts = [3: 1, 8: 2]
+        if state.slimTabs { state.showFlyout(state.activityBoards.selected) }
         func tabs(_ placement: FavoriteTabs.Placement) -> FavoriteTabs {
             FavoriteTabs(placement: placement, state: state, select: { state.selected = $0 },
                          receiveDrop: { tabDrops.append("\($0.slots) to group \($1)"); return true },
@@ -349,12 +358,15 @@ enum DebugSnapshots {
         }
         return NSHostingView(rootView: ThemedRoot(content: VStack(spacing: 0) {
             tabs(.titleBar).frame(height: 40)
-            HStack(spacing: 0) {
-                if UserDefaults.standard.verticalTabs {
-                    tabs(.sidebar).frame(width: VerticalTabs.width).background(Color.primary.opacity(0.04))
-                }
+            // `-verticalTabsWidth 56`: slim, with the first group's list open.
+            ZStack(alignment: .leading) {
+                let width = UserDefaults.standard.verticalTabs ? state.tabsWidth : 0
                 ActivityPanel(state: state, terminalView: { _ in nil }, close: { _ in }, create: { _ in },
-                              showPage: { _ in }, releaseFocus: {}, expand: { _ in })
+                              showPage: { _ in }, releaseFocus: {}, expand: { _ in }).padding(.leading, width)
+                if width > 0 {
+                    tabs(.sidebar).frame(width: state.slimTabs ? 320 : width)
+                        .background(alignment: .leading) { Color.primary.opacity(0.04).frame(width: width) }
+                }
             }
         }.background(Color(nsColor: shellSurface))))
     }
@@ -409,6 +421,19 @@ enum DebugSnapshots {
         expect(!UserDefaults.standard.verticalTabs, "button returns the tabs to the top")
         click(window.frame.width - 15, 20)
         expect(UserDefaults.standard.verticalTabs, "button brings the sidebar back")
+        expect([56, 139, 140, 200, 900].map { VerticalTabs.fitted($0) } == [56, 56, 180, 200, 420], "widths snap to slim or the list's limits")
+        state.tabsWidth = VerticalTabs.slimWidth
+        pump(0.5)
+        click(28, 40 + 8 + 20)
+        expect(state.activityBoards.current.title == "Handbook", "slim icon shows its group")
+        state.showFlyout(state.activityBoards.boards[1].id)
+        pump(0.5)
+        // Storefront's second terminal: below its icon's top, the header, the page label and a row.
+        click(150, 40 + 8 + 46 + 42 + 23 + 29 + 14)
+        expect(state.activityTerminal == 2, "the floating list focuses a terminal")
+        state.showFlyout(nil)
+        pump(0.5)
+        expect(state.flyoutGroup == nil, "the floating list closes")
         if failed { exit(1) }
     }
 

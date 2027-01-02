@@ -147,6 +147,31 @@ private final class SidebarBackdrop: NSView {
     }
 }
 
+/// The line between the vertical tabs and the content, dragged to resize them.
+private final class SidebarEdge: NSView {
+    var dragged: ((CGFloat) -> Void)?
+    var ended: (() -> Void)?
+    var reset: (() -> Void)?
+    /// From the line to where the drag took hold.
+    private var grip: CGFloat = 0
+    private var moved = false
+    override var mouseDownCanMoveWindow: Bool { false }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func resetCursorRects() { addCursorRect(bounds, cursor: .resizeLeftRight) }
+
+    override func mouseDown(with event: NSEvent) {
+        moved = false
+        if event.clickCount == 2 { reset?(); return }
+        grip = event.locationInWindow.x - convert(NSPoint(x: bounds.midX, y: 0), to: nil).x
+    }
+    override func mouseDragged(with event: NSEvent) {
+        guard event.clickCount < 2 else { return }
+        moved = true
+        dragged?(event.locationInWindow.x - grip)
+    }
+    override func mouseUp(with event: NSEvent) { if moved { ended?() } }
+}
+
 private final class WorkspaceContentView: NSView {
     static let terminalInset: CGFloat = 10
     static let terminalTopInset: CGFloat = 12
@@ -248,6 +273,8 @@ private final class Session {
 private struct TerminalStatus: Sendable {
     let pane: PersistentTerminal.Pane
     let busy: Bool
+    /// Its Claude is working on a reply.
+    let working: Bool
     let status: String
     let icon: String?
     var limits: [String]
@@ -259,6 +286,7 @@ private struct TerminalStatus: Sendable {
         let showsUsage = TerminalReadouts.showsUsage
         let measures = TerminalReadouts.showsResources || TerminalReadouts.showsGroupResources
         let resources = measures ? ProcessResourceSampler.shared.sample(panes.map { ($0.id, $0.pid) }) : [:]
+        let working = ClaudeActivity.working()
         var claudeUsage: [UUID: ClaudeLimits.Snapshot] = [:]
         var captured = Dictionary(panes.map { pane in
             let group = pane.foregroundProcessGroup
@@ -275,7 +303,7 @@ private struct TerminalStatus: Sendable {
                 ? ClaudeLimits.snapshot(at: directory.appendingPathComponent("limits-\(pane.id.uuidString)-\(group)")) : nil
             if icon == "claude" { claudeUsage[pane.id] = usage }
             let limits = usage.map { ClaudeLimits.rows($0) } ?? []
-            return (pane.id, TerminalStatus(pane: pane, busy: busy, status: status, icon: icon, limits: limits,
+            return (pane.id, TerminalStatus(pane: pane, busy: busy, working: icon == "claude" && working.contains(pane.id), status: status, icon: icon, limits: limits,
                                              resources: resources[pane.id], branch: CompletionOrigin.branch(in: pane.directory)))
         }, uniquingKeysWith: { first, _ in first })
         let all = Array(claudeUsage.values)
@@ -326,6 +354,8 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
     private var bodyLeading: NSLayoutConstraint?
     private var verticalTabViews: [NSView] = []
     private var verticalTabsWatch: AnyCancellable?
+    private var tabsWidthWatch: AnyCancellable?
+    private var flyoutWatch: AnyCancellable?
     private let navigationItem = NSToolbarItem.Identifier("bananaShell.navigation")
     private var window: ShellWindow!
     private lazy var keys = themedHost(rootView: PublicKeyPanel())
@@ -580,23 +610,67 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
         let backdrop = SidebarBackdrop()
         let tabs = themedHost(rootView: groupTabs(.sidebar))
         tabs.sizingOptions = []
-        for view in [backdrop, tabs as NSView] {
+        let edge = SidebarEdge()
+        edge.toolTip = "Drag to resize the tabs; double-click for their usual width"
+        edge.dragged = { [weak self] in self?.dragTabsEdge(to: $0) }
+        edge.ended = { [weak self] in
+            guard let self else { return }
+            UserDefaults.standard.verticalTabsWidth = self.workspace.tabsWidth
+        }
+        edge.reset = { UserDefaults.standard.verticalTabsWidth = VerticalTabs.width }
+        for view in [backdrop, tabs as NSView, edge] {
             root.addSubview(view)
             view.translatesAutoresizingMaskIntoConstraints = false
-            NSLayoutConstraint.activate([view.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-                                         view.widthAnchor.constraint(equalToConstant: VerticalTabs.width),
-                                         view.bottomAnchor.constraint(equalTo: root.bottomAnchor)])
+            view.bottomAnchor.constraint(equalTo: root.bottomAnchor).isActive = true
         }
-        backdrop.topAnchor.constraint(equalTo: root.topAnchor).isActive = true
-        tabs.topAnchor.constraint(equalTo: contentGuide.topAnchor).isActive = true
-        verticalTabViews = [backdrop, tabs]
+        let width = backdrop.widthAnchor.constraint(equalToConstant: VerticalTabs.width)
+        let listWidth = tabs.widthAnchor.constraint(equalToConstant: VerticalTabs.width)
+        let fullHeight = backdrop.topAnchor.constraint(equalTo: root.topAnchor)
+        // The window buttons are wider than the slim tabs, which start below them.
+        let belowTitleBar = backdrop.topAnchor.constraint(equalTo: contentGuide.topAnchor)
+        NSLayoutConstraint.activate([width, listWidth, fullHeight,
+                                     backdrop.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+                                     tabs.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+                                     tabs.topAnchor.constraint(equalTo: contentGuide.topAnchor),
+                                     edge.topAnchor.constraint(equalTo: contentGuide.topAnchor),
+                                     edge.widthAnchor.constraint(equalToConstant: 7),
+                                     edge.centerXAnchor.constraint(equalTo: backdrop.trailingAnchor)])
+        verticalTabViews = [backdrop, tabs, edge]
+        tabsWidthWatch = UserDefaults.standard.publisher(for: \.verticalTabsWidth).removeDuplicates()
+            .sink { [weak self] saved in
+                guard let self else { return }
+                let fitted = VerticalTabs.fitted(saved)
+                if self.workspace.tabsWidth != fitted { self.workspace.tabsWidth = fitted }
+            }
         verticalTabsWatch = UserDefaults.standard.publisher(for: \.verticalTabs).removeDuplicates()
-            .sink { [weak self] in self?.showVerticalTabs($0) }
+            .combineLatest(workspace.$tabsWidth.removeDuplicates())
+            .sink { [weak self] shown, tabsWidth in
+                let slim = tabsWidth < VerticalTabs.narrowest
+                width.constant = tabsWidth
+                if !slim { listWidth.constant = tabsWidth }
+                (slim ? fullHeight : belowTitleBar).isActive = false
+                (slim ? belowTitleBar : fullHeight).isActive = true
+                self?.showVerticalTabs(shown, width: tabsWidth)
+            }
+        // The slim tabs' list floats over the content, in the same view.
+        flyoutWatch = workspace.$flyoutGroup.map { $0 != nil }.combineLatest(workspace.$tabsWidth)
+            .filter { $1 < VerticalTabs.narrowest }
+            .map { open, slim in open ? slim + VerticalTabs.flyoutGap + VerticalTabs.flyoutWidth + 24 : slim }
+            .removeDuplicates()
+            .sink { listWidth.constant = $0 }
     }
 
-    private func showVerticalTabs(_ shown: Bool) {
+    /// Follows the pointer, leaving the terminals their least width.
+    private func dragTabsEdge(to x: CGFloat) {
+        workspace.closeFlyout()
+        let room = window.frame.width - Self.minimumContentSize.width
+        let width = VerticalTabs.fitted(min(x, max(room, VerticalTabs.narrowest)))
+        if workspace.tabsWidth != width { workspace.tabsWidth = width }
+    }
+
+    private func showVerticalTabs(_ shown: Bool, width tabsWidth: CGFloat) {
         verticalTabViews.forEach { $0.isHidden = !shown }
-        let width = shown ? VerticalTabs.width : 0
+        let width = shown ? tabsWidth : 0
         bodyLeading?.constant = width
         // The terminals keep their own least width beside the sidebar.
         let least = Self.minimumContentSize.width + width
@@ -1444,7 +1518,7 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
             let status = statuses[session.persistentID]
             return TabActivity(id: session.id, shortcutSlot: session.shortcutSlot, programIcon: status?.icon, name: session.title, status: status?.status ?? "Checking status",
                                directory: (session.hasReportedDirectory ? "" : "Started in: ") + (session.directory as NSString).abbreviatingWithTildeInPath,
-                               busy: status?.busy ?? false, limits: status?.limits ?? [],
+                               busy: status?.busy ?? false, working: status?.working ?? false, limits: status?.limits ?? [],
                                resources: showsResources ? status?.resources : nil,
                                groupResources: showsGroupResources ? status?.resources : nil, branch: session.branch,
                                pid: session.pane?.pid)

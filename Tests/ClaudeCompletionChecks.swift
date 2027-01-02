@@ -59,6 +59,28 @@ import Foundation
         precondition(ClaudeCompletion.drain(directory, now: now).isEmpty)
         precondition(FileManager.default.fileExists(atPath: directory.appendingPathComponent(".pending").path))
 
+        // Only a live Claude that is working marks its terminal, also when a background session does the work.
+        let claudeHome = directory.appendingPathComponent("claude-home")
+        let claudeSessions = claudeHome.appendingPathComponent("sessions")
+        try FileManager.default.createDirectory(at: claudeSessions, withIntermediateDirectories: true)
+        let working = UUID(), idle = UUID(), ended = UUID(), viewer = UUID(), idleViewer = UUID()
+        func session(_ name: String, pid: pid_t = getpid(), status: String, pane: UUID? = nil, job: String? = nil, parked: String? = nil) throws {
+            var fields: [String: Any] = ["pid": Int(pid), "status": status]
+            fields["tmux"] = pane.map { "banana-\($0.uuidString.lowercased()):@1.%1" }
+            fields["jobId"] = job; fields["parkedJobId"] = parked
+            try JSONSerialization.data(withJSONObject: fields).write(to: claudeSessions.appendingPathComponent(name + ".json"))
+        }
+        try session("working", status: "busy", pane: working)
+        try session("idle", status: "idle", pane: idle)
+        try session("ended", pid: 99_999_999, status: "busy", pane: ended)
+        try session("job", status: "busy", job: "a1")
+        try session("viewer", status: "idle", pane: viewer, parked: "a1")
+        try session("idle-job", status: "idle", job: "b2")
+        try session("idle-viewer", status: "idle", pane: idleViewer, parked: "b2")
+        try Data("{".utf8).write(to: claudeSessions.appendingPathComponent("broken.json"))
+        precondition(ClaudeActivity.working(claudeHome: claudeHome) == [working, viewer])
+        precondition(ClaudeActivity.working(claudeHome: directory.appendingPathComponent("missing")).isEmpty)
+
         // Case-insensitive duplicate project/group names are collapsed in origin metadata.
         let dupOrigin = CompletionOrigin(project: "bananaCal", group: "BananaCal", branch: "main")
         precondition(dupOrigin.distinctProject == nil && dupOrigin.hasMeta && dupOrigin.meta == "BananaCal · main")

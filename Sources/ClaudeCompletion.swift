@@ -61,6 +61,40 @@ struct ClaudeCompletion {
     }
 }
 
+/// Which terminals' Claude is working on a reply, rather than waiting for the user.
+/// Claude keeps a file for each open session with its state and tmux session. One moved
+/// to Claude's background service has a file of its own, and its terminal's names the job.
+enum ClaudeActivity {
+    private struct Session: Decodable {
+        let pid: pid_t
+        let status: String?
+        let tmux: String?
+        let jobId: String?
+        let parkedJobId: String?
+    }
+
+    static var home: URL {
+        if let custom = ProcessInfo.processInfo.environment["CLAUDE_CONFIG_DIR"], custom.hasPrefix("/") {
+            return URL(fileURLWithPath: custom, isDirectory: true)
+        }
+        return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude", isDirectory: true)
+    }
+
+    static func working(claudeHome: URL = home) -> Set<UUID> {
+        let folder = claudeHome.appendingPathComponent("sessions", isDirectory: true)
+        let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+        let sessions = files.filter { $0.pathExtension == "json" }.compactMap { file in
+            (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode(Session.self, from: $0) }
+        }.filter { $0.pid > 0 && kill($0.pid, 0) == 0 } // A process that ended can leave its file behind.
+        let busy = sessions.filter { $0.status == "busy" }
+        let jobs = Set(busy.compactMap(\.jobId))
+        return Set(sessions.filter { $0.status == "busy" || $0.parkedJobId.map(jobs.contains) == true }.compactMap { session in
+            guard let tmux = session.tmux, tmux.hasPrefix("banana-") else { return nil }
+            return UUID(uuidString: String(tmux.dropFirst("banana-".count).prefix { $0 != ":" }))
+        })
+    }
+}
+
 /// Grok Build reports finished replies through a hook file in its own folder.
 /// Its hooks may run in a background service that every terminal shares, so
 /// the event names the session, and Grok's list of open sessions names the

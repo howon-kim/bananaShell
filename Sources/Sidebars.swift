@@ -166,6 +166,8 @@ struct TabActivity: Identifiable, Equatable {
             .kerning(titlePath == nil ? TabTypography.Style.title(selected: selected).kerning : 0)
     }
     let busy: Bool
+    /// An AI program working on a reply, rather than waiting for the user.
+    var working = false
     let limits: [String]
     var resources: ProcessResources? = nil
     /// The same reading, counted toward the group's total. Nil when that readout is off.
@@ -370,6 +372,37 @@ final class WorkspaceState: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.groupTabHoverGrace, execute: clear)
     }
     @Published var draggingWorkspaceItem = false
+
+    /// How wide the vertical tabs are in this window; every window takes the saved width once a drag ends.
+    @Published var tabsWidth = VerticalTabs.fitted(UserDefaults.standard.verticalTabsWidth)
+    var slimTabs: Bool { tabsWidth < VerticalTabs.narrowest }
+    /// The group whose terminals float beside the slim tabs.
+    @Published private(set) var flyoutGroup: Int?
+    /// What lies under the floating list must not react to the pointer.
+    @Published var pointerOnFlyout = false
+    private var flyoutChange: DispatchWorkItem?
+
+    /// Opens a group's list after a moment, so passing over the tabs does not, and
+    /// switches at once between groups. Nil closes it, unless the pointer comes back.
+    func showFlyout(_ group: Int?) {
+        flyoutChange?.cancel()
+        flyoutChange = nil
+        guard group != flyoutGroup else { return }
+        if group != nil, flyoutGroup != nil { flyoutGroup = group; return }
+        let change = DispatchWorkItem { [weak self] in
+            self?.flyoutChange = nil
+            self?.flyoutGroup = group
+        }
+        flyoutChange = change
+        DispatchQueue.main.asyncAfter(deadline: .now() + (group == nil ? 0.25 : 0.10), execute: change)
+    }
+
+    func closeFlyout() {
+        flyoutChange?.cancel()
+        flyoutChange = nil
+        if flyoutGroup != nil { flyoutGroup = nil }
+        if pointerOnFlyout { pointerOnFlyout = false }
+    }
     @Published var tabs: [TabActivity] = [] {
         didSet {
             tabsBySlot = Dictionary(tabs.map { ($0.shortcutSlot, $0) }, uniquingKeysWith: { first, _ in first })
@@ -697,6 +730,11 @@ final class HeldModifiers: ObservableObject {
     }
 
     func holds(_ modifier: NavigationModifier) -> Bool { flags.contains(modifier.flags) }
+
+    /// Holding the terminals' modifier shows every shortcut; the groups' and pages' show their own.
+    func showsHints(for scope: ShortcutScope) -> Bool {
+        holds(NavigationKeys.shared.modifier(scope)) || holds(NavigationKeys.shared.modifier(.terminal))
+    }
 }
 
 /// The app icon's symbol (the peel prompt and cursor), for the title bar.
@@ -764,6 +802,21 @@ enum VerticalTabs {
     static let key = "verticalTabs"
     static let width: CGFloat = 244
     static let rowHeight: CGFloat = 28
+    static let pageHeight: CGFloat = 22
+    /// Only the groups' icons. The list narrower than `narrowest` turns into this.
+    static let slimWidth: CGFloat = 56
+    static let narrowest: CGFloat = 180
+    static let widest: CGFloat = 420
+    /// Dragged narrower than this, the tabs turn slim; wider again, they come back.
+    private static let slimBelow: CGFloat = 140
+    /// The floating list beside the slim tabs, and the gap before it.
+    static let flyoutWidth: CGFloat = 236
+    static let flyoutGap: CGFloat = 6
+
+    /// A width the tabs can have, nearest to where the edge was dragged.
+    static func fitted(_ width: CGFloat) -> CGFloat {
+        width < slimBelow ? slimWidth : min(max(width, narrowest), widest)
+    }
 
     static func toggle() { UserDefaults.standard.verticalTabs.toggle() }
 }
@@ -773,6 +826,10 @@ extension UserDefaults {
     @objc dynamic var verticalTabs: Bool {
         get { bool(forKey: VerticalTabs.key) }
         set { set(newValue, forKey: VerticalTabs.key) }
+    }
+    @objc dynamic var verticalTabsWidth: Double {
+        get { object(forKey: "verticalTabsWidth") == nil ? VerticalTabs.width : double(forKey: "verticalTabsWidth") }
+        set { set(newValue, forKey: "verticalTabsWidth") }
     }
 }
 
@@ -867,6 +924,8 @@ struct FavoriteTabs: View {
     @State private var pointerGroupID: Int?
     @State private var pointerTerminalID: Int?
     @State private var titleBarLeading: CGFloat = 0
+    /// Where each group of the slim tabs is, for the list beside it.
+    @State private var slimTops: [Int: CGFloat] = [:]
     @State private var groupDockContentWidth: CGFloat = 0
 
     private func showBoard(_ id: Int) {
@@ -890,7 +949,7 @@ struct FavoriteTabs: View {
     @ViewBuilder private var content: some View {
         switch placement {
         case .titleBar: if vertical { titleRow } else { tabRow }
-        case .sidebar: if vertical { tree }
+        case .sidebar: if vertical { if state.slimTabs { slimTabs } else { tree } }
         }
     }
 
@@ -937,12 +996,15 @@ struct FavoriteTabs: View {
         let label: String = "Page \(page + 1) of \(board.pageCount)"
         let alertsLabel: String = alerts > 0 ? AlertCountBadge.label(alerts) : ""
         let help: String = alerts > 0 ? label + " · " + alertsLabel : label
+        // In the number's own box, so the tabs stay still. Page shortcuts work in the current group.
+        let hint = inSelectedGroup && held.showsHints(for: .page) ? GridTabKind.page.shortcut(at: page) : nil
         return Button {
             showBoard(board.id)
             state.activityBoards.setPage(page)
         } label: {
             TabActionBox(selected: marked, width: 19) {
-                Text(verbatim: String(page + 1)).tabTypography(.badge).monospacedDigit().foregroundStyle(ink)
+                Text(verbatim: hint ?? String(page + 1)).tabTypography(hint == nil ? .badge : .compactShortcut).monospacedDigit()
+                    .foregroundStyle(ink).fixedSize()
             }
             .overlay(alignment: .topTrailing) {
                 if alerts > 0 { Circle().fill(Color.red).frame(width: 5, height: 5).padding(2) }
@@ -1060,11 +1122,19 @@ struct FavoriteTabs: View {
             .accessibilityAction { showBoard(board.id) }
     }
 
+    private func groupHint(_ index: Int?) -> String? {
+        held.showsHints(for: .group) ? index.flatMap { GridTabKind.group.shortcut(at: $0) } : nil
+    }
+
     private func groupLabel(_ board: ActivityBoard, index: Int?, alerts: Int, resources: ProcessResources?, selected: Bool) -> some View {
         HStack(spacing: 6) {
             if let index {
-                Text(verbatim: String(index + 1)).tabTypography(.position).monospacedDigit()
-                    .foregroundStyle(selected ? sessionAccent : Color.primary.opacity(0.42))
+                let hint = placement == .titleBar ? groupHint(index) : nil
+                Text(verbatim: String(index + 1)).opacity(hint == nil ? 1 : 0)
+                    // Reaches into the space before the number, so the tabs stay still.
+                    .overlay(alignment: .trailing) { if let hint { Text(verbatim: hint).tabTypography(.compactShortcut).fixedSize() } }
+                    .tabTypography(.position).monospacedDigit()
+                    .foregroundStyle(selected ? sessionAccent : Color.primary.opacity(hint == nil ? 0.42 : 0.72))
                     .fixedSize()
                     .accessibilityLabel("Group \(index + 1)")
             }
@@ -1174,7 +1244,7 @@ struct FavoriteTabs: View {
         let page = state.showsGroupPage ? nil : AppPage.allCases.first { $0.tab == state.selected }
         return HStack(spacing: 7) {
             TabPlacementButton(vertical: true)
-            Color.clear.frame(width: max(0, VerticalTabs.width - titleBarLeading - TabPlacementButton.width), height: 1)
+            Color.clear.frame(width: max(0, state.tabsWidth - titleBarLeading - TabPlacementButton.width), height: 1)
             if let icon = board.icon, page == nil { ProgramLogo(name: icon, size: 13) }
             else if let symbol = page?.icon ?? board.appPage?.icon {
                 Image(systemName: symbol).font(.system(size: 11, weight: .medium)).accessibilityHidden(true)
@@ -1212,6 +1282,153 @@ struct FavoriteTabs: View {
             .padding(3).allowsHitTesting(false))
     }
 
+    // MARK: Slim vertical tabs
+
+    /// Only the groups. Pointing at one floats its terminals beside it, over the content.
+    private var slimTabs: some View {
+        GeometryReader { geometry in
+            ZStack(alignment: .topLeading) {
+                VStack(spacing: 0) {
+                    ScrollViewReader { proxy in
+                        ScrollView(.vertical, showsIndicators: false) {
+                            VStack(spacing: 6) {
+                                ForEach(state.activityBoards.boards) { slimGroup($0) }
+                            }
+                            .frame(width: VerticalTabs.slimWidth).padding(.vertical, 8)
+                            .animation(TabMotion.settle, value: state.activityBoards.boards.map(\.id))
+                        }
+                        .onAppear { proxy.scrollTo(state.activityBoards.selected) }
+                        .onChange(of: state.activityBoards.selected) { proxy.scrollTo($0) }
+                    }
+                    Divider()
+                    VStack(spacing: 2) { newTerminalButton(slim: true); newGroupButton }
+                        .buttonStyle(HoverButtonStyle(cornerRadius: SurfaceRadius.tab))
+                        .foregroundStyle(.secondary)
+                        .padding(.vertical, 8)
+                }
+                .frame(width: VerticalTabs.slimWidth)
+                .overlay(RoundedRectangle(cornerRadius: SurfaceRadius.tab, style: .continuous)
+                    .strokeBorder(drag.groupTarget == state.id ? sessionAccent : .clear, lineWidth: 2)
+                    .padding(3).allowsHitTesting(false))
+                if let board = state.activityBoards.boards.first(where: { $0.id == state.flyoutGroup }) {
+                    let height = min(flyoutHeight(board), geometry.size.height - 12)
+                    flyout(board)
+                        .frame(width: VerticalTabs.flyoutWidth, height: height)
+                        .offset(x: VerticalTabs.slimWidth + VerticalTabs.flyoutGap,
+                                y: max(4, min(slimTops[board.id] ?? 0, geometry.size.height - height - 8)))
+                }
+            }
+            .coordinateSpace(name: Self.slimSpace)
+            .onPreferenceChange(SlimTopsKey.self) { slimTops = $0 }
+        }
+        .onChange(of: drag.payload == nil && drag.groupPayload == nil) { ended in
+            // A drag that left the list keeps it open until the drop.
+            if ended, pointerGroupID == nil, !state.pointerOnFlyout { state.showFlyout(nil) }
+        }
+        .onDisappear { state.closeFlyout() }
+    }
+
+    private static let slimSpace = "slimTabs"
+
+    private func slimHover(_ group: Int?) {
+        if group == nil, drag.payload != nil || drag.groupPayload != nil { return }
+        state.showFlyout(group)
+    }
+
+    private func slimGroup(_ board: ActivityBoard) -> some View {
+        let selected = (state.selected.showsTerminals || state.showsGroupPage) && state.activityBoards.selected == board.id
+        let hovered = pointerGroupID == board.id
+        let alerts = state.unseenAlerts(in: board)
+        let busy = board.slots.contains { state.tab(slot: $0)?.busy == true }
+        let working = board.slots.contains { state.tab(slot: $0)?.working == true }
+        let targeted = drag.target == .group(state.id, board.id)
+        return slimIcon(board, selected: selected)
+            .frame(width: 40, height: 40)
+            .modifier(TreeRowFace(selected: selected, hovered: hovered, outline: targeted ? sessionAccent : nil, cornerRadius: SurfaceRadius.panel))
+            .overlay {
+                GroupTabDragArea(title: board.title, terminalCount: board.slots.count, select: { showBoard(board.id) },
+                                 rename: { renaming = board }, detach: { detach(board.id, $0) },
+                                 payload: WorkspaceGroupDragPayload(sourceWindow: state.id, sourceGroup: board.id),
+                                 receiveGroup: receiveGroup,
+                                 dropTarget: .group(state.id, board.id), receive: { receiveDrop($0, board.id) })
+                    .accessibilityHidden(true)
+            }
+            .overlay(alignment: .topTrailing) {
+                if alerts > 0 { AlertCountBadge(count: alerts).offset(x: 4, y: -3).allowsHitTesting(false) }
+            }
+            .overlay(alignment: .bottomTrailing) {
+                if busy { RunningMark(working: working).padding(working ? 3 : 5).allowsHitTesting(false) }
+            }
+            .background(GeometryReader {
+                Color.clear.preference(key: SlimTopsKey.self, value: [board.id: $0.frame(in: .named(Self.slimSpace)).minY])
+            })
+            .onHover { inside in
+                if inside { pointerGroupID = board.id }
+                else if pointerGroupID == board.id { pointerGroupID = nil }
+                slimHover(inside ? board.id : nil)
+            }
+            .shellContextMenu(list: { terminalUsage(board) }) { groupMenu(board) }
+            .modifier(TabDragSource(lifted: drag.groupPayload == WorkspaceGroupDragPayload(sourceWindow: state.id, sourceGroup: board.id)))
+            .modifier(ReorderableTab(item: .group(state.id, board.id), vertical: true) { source in
+                guard case let .group(_, dragged) = source else { return false }
+                return state.activityBoards.reorderGroup(dragged, to: board.id)
+            })
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(board.title)
+            .accessibilityValue([working ? "Working" : busy ? "Running" : nil, alerts > 0 ? AlertCountBadge.label(alerts) : nil].compactMap { $0 }.joined(separator: ", "))
+            .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+            .accessibilityAction { showBoard(board.id) }
+            .id(board.id)
+    }
+
+    /// The group's icon, or its number; its shortcut while those show.
+    @ViewBuilder private func slimIcon(_ board: ActivityBoard, selected: Bool) -> some View {
+        let index = state.activityBoards.numbered.firstIndex { $0.id == board.id }
+        Group {
+            if let hint = groupHint(index) {
+                Text(verbatim: hint).tabTypography(.title(selected: true))
+            } else if let icon = board.icon {
+                ProgramLogo(name: icon, size: 18)
+            } else if let page = board.appPage {
+                Image(systemName: page.icon).font(.system(size: 15, weight: .medium))
+            } else {
+                Text(verbatim: String((index ?? 0) + 1)).tabTypography(.title(selected: true)).monospacedDigit()
+            }
+        }
+        .foregroundStyle(selected ? sessionAccent : Color.primary.opacity(0.72))
+    }
+
+    private static let flyoutHeader: CGFloat = 42
+    private static let flyoutPadding: CGFloat = 6
+
+    /// The rows have set heights, so the list knows its own before it is drawn.
+    private func flyoutHeight(_ board: ActivityBoard) -> CGFloat {
+        let pages = board.isAllSingle || board.pageCount < 2 ? 0 : board.pageCount
+        let rows = CGFloat(board.slots.count) * (VerticalTabs.rowHeight + 1) + CGFloat(pages) * (VerticalTabs.pageHeight + 1)
+        return Self.flyoutHeader + rows + Self.flyoutPadding
+    }
+
+    private func flyout(_ board: ActivityBoard) -> some View {
+        let resources = ProcessResources.total(board.slots.compactMap { state.tab(slot: $0)?.groupResources })
+        let shape = RoundedRectangle(cornerRadius: SurfaceRadius.panel, style: .continuous)
+        return VStack(spacing: 0) {
+            groupName(board, selected: true, resources: resources)
+                .padding(.horizontal, 8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(height: Self.flyoutHeader)
+            ScrollView(.vertical, showsIndicators: false) { treePages(board) }
+        }
+        .padding(.horizontal, Self.flyoutPadding).padding(.bottom, Self.flyoutPadding)
+        .background(Color.primary.opacity(0.07), in: shape)
+        .background(Color(nsColor: state.tabColor), in: shape)
+        .overlay(shape.strokeBorder(Color.primary.opacity(0.14), lineWidth: 1).allowsHitTesting(false))
+        .shadow(color: .black.opacity(0.45), radius: 12, y: 5)
+        .onHover { inside in
+            state.pointerOnFlyout = inside
+            slimHover(inside ? board.id : nil)
+        }
+    }
+
     private enum TreeAnchor: Hashable { case group(Int), terminal(Int) }
 
     private func scrollToCurrent(_ proxy: ScrollViewProxy) {
@@ -1221,25 +1438,33 @@ struct FavoriteTabs: View {
     }
 
     private var treeFooter: some View {
-        HStack(spacing: 4) {
-            Button(action: createTerminal) {
-                HStack(spacing: 7) {
-                    Image(systemName: "plus").font(.system(size: 11, weight: .semibold))
-                    Text("New Terminal").tabTypography(.title(selected: false))
+        HStack(spacing: 4) { newTerminalButton(slim: false); newGroupButton }
+            .buttonStyle(HoverButtonStyle(cornerRadius: SurfaceRadius.tab))
+            .foregroundStyle(.secondary)
+            .padding(8)
+    }
+
+    private func newTerminalButton(slim: Bool) -> some View {
+        Button(action: createTerminal) {
+            HStack(spacing: 7) {
+                Image(systemName: "plus").font(.system(size: 11, weight: .semibold))
+                if !slim {
+                    Text("New Terminal").tabTypography(.title(selected: false)).lineLimit(1)
                     Spacer(minLength: 0)
                 }
-                .padding(.horizontal, 9).frame(height: VerticalTabs.rowHeight)
             }
-            .help("New terminal in this group")
-            Button { state.activityBoards.add(); showBoard(state.activityBoards.selected) } label: {
-                Image(systemName: "folder.badge.plus").font(.system(size: 12, weight: .medium))
-                    .frame(width: VerticalTabs.rowHeight, height: VerticalTabs.rowHeight)
-            }
-            .help("New group").accessibilityLabel("New group")
+            .padding(.horizontal, slim ? 0 : 9)
+            .frame(width: slim ? VerticalTabs.rowHeight : nil, height: VerticalTabs.rowHeight)
         }
-        .buttonStyle(HoverButtonStyle(cornerRadius: SurfaceRadius.tab))
-        .foregroundStyle(.secondary)
-        .padding(8)
+        .help("New terminal in this group").accessibilityLabel("New terminal")
+    }
+
+    private var newGroupButton: some View {
+        Button { state.activityBoards.add(); showBoard(state.activityBoards.selected) } label: {
+            Image(systemName: "folder.badge.plus").font(.system(size: 12, weight: .medium))
+                .frame(width: VerticalTabs.rowHeight, height: VerticalTabs.rowHeight)
+        }
+        .help("New group").accessibilityLabel("New group")
     }
 
     private func treeGroup(_ board: ActivityBoard) -> some View {
@@ -1266,10 +1491,15 @@ struct FavoriteTabs: View {
         let selected = (state.selected.showsTerminals || state.showsGroupPage) && state.activityBoards.selected == board.id
         let hovered = pointerGroupID == board.id
         let targeted = drag.target == .group(state.id, board.id)
+        let hint = groupHint(state.activityBoards.numbered.firstIndex { $0.id == board.id })
         return HStack(spacing: 0) {
             foldButton(board)
             groupTitle(board, selected: selected)
-            groupCloseButton(board, revealed: hovered)
+            groupCloseButton(board, revealed: hovered && hint == nil)
+        }
+        // In the close button's place, in line with the terminals' shortcuts.
+        .overlay(alignment: .trailing) {
+            if let hint { TabShortcutLabel(keys: hint).padding(.trailing, 8).allowsHitTesting(false) }
         }
         .modifier(TreeRowFace(selected: false, hovered: hovered, outline: targeted ? sessionAccent : nil))
         .onHover { inside in
@@ -1330,11 +1560,11 @@ struct FavoriteTabs: View {
             Text("Page \(page + 1)").tabTypography(.badge).monospacedDigit()
                 .foregroundStyle(current ? Color.primary.opacity(0.8) : Color.secondary)
             Spacer(minLength: 0)
-            if holdsKey, held.holds(navigationKeys.modifier(.page)), let shortcut = GridTabKind.page.shortcut(at: page) {
+            if holdsKey, held.showsHints(for: .page), let shortcut = GridTabKind.page.shortcut(at: page) {
                 TabShortcutLabel(keys: shortcut).opacity(0.7)
             }
         }
-        .padding(.horizontal, 8).frame(height: 22)
+        .padding(.horizontal, 8).frame(height: VerticalTabs.pageHeight)
         .contentShape(Rectangle())
         .overlay {
             WorkspaceItemDragArea(title: "Page \(page + 1)", payload: WorkspaceDragPayload(
@@ -1422,11 +1652,10 @@ struct FavoriteTabs: View {
                 Text(verbatim: resources.cpuLabel).tabTypography(.badge).monospacedDigit().foregroundStyle(.orange)
                     .accessibilityLabel("CPU " + resources.cpuLabel)
             }
-            if let shortcut, held.holds(navigationKeys.modifier(.terminal)), ShellTabShortcuts.keys.indices.contains(shortcut) {
+            if let shortcut, held.showsHints(for: .terminal), ShellTabShortcuts.keys.indices.contains(shortcut) {
                 TabShortcutLabel(keys: navigationKeys.modifier(.terminal).symbol + ShellTabShortcuts.keys[shortcut])
             } else if tab.busy {
-                Circle().fill(Color.green).frame(width: 6, height: 6)
-                    .accessibilityLabel("Running")
+                RunningMark(working: tab.working)
             }
         }
         .padding(.horizontal, 8)
@@ -1445,14 +1674,83 @@ struct FavoriteTabs: View {
     }
 }
 
+/// A green dot for a program that is open, or a turning yellow ring while an AI works on a reply.
+private struct RunningMark: View {
+    let working: Bool
+
+    var body: some View {
+        if working {
+            WorkingRing().frame(width: 10, height: 10).help("Working").accessibilityLabel("Working")
+        } else {
+            Circle().fill(Color.green).frame(width: 6, height: 6).help("Running").accessibilityLabel("Running")
+        }
+    }
+}
+
+/// Turned by Core Animation, so many at once cost the app nothing. Still with Reduce Motion.
+private struct WorkingRing: NSViewRepresentable {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    final class Ring: NSView {
+        private let arc = CAShapeLayer()
+        var turns = true { didSet { if turns != oldValue { animate() } } }
+
+        override init(frame: NSRect) {
+            super.init(frame: frame)
+            wantsLayer = true
+            arc.fillColor = nil
+            arc.strokeColor = NSColor.systemYellow.cgColor
+            arc.lineWidth = 1.8
+            arc.lineCap = .round
+            arc.strokeEnd = 0.7
+            layer?.addSublayer(arc)
+        }
+        required init?(coder: NSCoder) { nil }
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func layout() {
+            super.layout()
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            arc.bounds = bounds
+            arc.position = CGPoint(x: bounds.midX, y: bounds.midY)
+            arc.path = CGPath(ellipseIn: bounds.insetBy(dx: 1, dy: 1), transform: nil)
+            CATransaction.commit()
+        }
+        // A layer loses its animations while it is out of a window.
+        override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); animate() }
+
+        private func animate() {
+            arc.removeAnimation(forKey: "turn")
+            guard turns, window != nil else { return }
+            let turn = CABasicAnimation(keyPath: "transform.rotation.z")
+            turn.fromValue = 0
+            turn.toValue = -2 * Double.pi
+            turn.duration = 1.1
+            turn.repeatCount = .infinity
+            turn.isRemovedOnCompletion = false
+            arc.add(turn, forKey: "turn")
+        }
+    }
+
+    func makeNSView(context: Context) -> Ring { Ring() }
+    func updateNSView(_ view: Ring, context: Context) { view.turns = !reduceMotion }
+}
+
+private struct SlimTopsKey: PreferenceKey {
+    static var defaultValue: [Int: CGFloat] = [:]
+    static func reduce(value: inout [Int: CGFloat], nextValue: () -> [Int: CGFloat]) { value.merge(nextValue()) { $1 } }
+}
+
 /// A row of the vertical tabs: tinted when selected, a soft fill on hover.
 private struct TreeRowFace: ViewModifier {
     let selected: Bool
     let hovered: Bool
     let outline: Color?
+    var cornerRadius = SurfaceRadius.tab
 
     func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: SurfaceRadius.tab, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         return content
             .background(selected ? sessionAccent.opacity(0.18) : Color.primary.opacity(hovered ? 0.065 : 0), in: shape)
             .overlay(shape.strokeBorder(outline ?? (selected ? sessionAccent.opacity(0.45) : .clear), lineWidth: outline == nil ? 1 : 1.5)
@@ -1740,7 +2038,15 @@ private final class WorkspaceTabDrag: ObservableObject {
             let local = view.convert(window.convertPoint(fromScreen: point), from: nil)
             return view.bounds.intersection(view.visibleRect).contains(local)
         }
-        return matches.first(where: { if case .list = $0.dropTarget { return false }; return true }) ?? matches.first
+        // A tab wins over the row it is in, and over a card under the slim tabs' floating list.
+        func rank(_ view: WorkspaceDragDestinationView) -> Int {
+            switch view.dropTarget {
+            case .list: return 2
+            case .card: return 1
+            default: return 0
+            }
+        }
+        return matches.min { rank($0) < rank($1) }
     }
 
     func hover(_ next: Target?, edge: CardEdge? = nil) {
@@ -2542,7 +2848,7 @@ private struct TerminalTabStrip: View {
                 Circle().fill(active ? sessionAccent : Color.primary.opacity(0.32)).frame(width: 5, height: 5)
                 Text("Page \(page + 1)").tabTypography(.title(selected: active)).monospacedDigit()
                 if alerts > 0 { AlertCountBadge(count: alerts) }
-                if held.holds(navigationKeys.modifier(.page)), let shortcut = GridTabKind.page.shortcut(at: page) {
+                if held.showsHints(for: .page), let shortcut = GridTabKind.page.shortcut(at: page) {
                     TabShortcutLabel(keys: shortcut).opacity(0.7)
                 }
             }
@@ -2662,7 +2968,7 @@ private struct TerminalTabStrip: View {
                     .accessibilityLabel("CPU " + resources.cpuLabel)
             }
             // Only while the modifier is held, when the hint is useful.
-            if held.holds(navigationKeys.modifier(.terminal)),
+            if held.showsHints(for: .terminal),
                let shortcutIndex = state.terminalShortcutIndex(for: tab.shortcutSlot),
                ShellTabShortcuts.keys.indices.contains(shortcutIndex) {
                 TabShortcutLabel(keys: navigationKeys.modifier(.terminal).symbol + ShellTabShortcuts.keys[shortcutIndex])
@@ -2848,7 +3154,10 @@ struct ActivityPanel: View {
         }
     }
 
-    var body: some View {
+    // The slim tabs' list floats over the cards, which would still notice the pointer.
+    var body: some View { cards.allowsHitTesting(!state.pointerOnFlyout) }
+
+    private var cards: some View {
         VStack(spacing: 8) {
             if board.slots.isEmpty {
                 GroupLayoutChooser(open: create, show: showPage).frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -3305,8 +3614,8 @@ private struct TerminalUsageButton: ViewModifier {
         let total = tab.resources?.compact ?? ProcessResources.memoryLabel(processes.reduce(0) { $0 + $1.memory })
         let path = tab.path
         return [
-            .header(.init(title: tab.label, subtitle: path, symbol: "terminal", badge: tab.busy ? "Running" : nil,
-                          badgeColor: .green, monospacedSubtitle: true)),
+            .header(.init(title: tab.label, subtitle: path, symbol: "terminal", badge: tab.working ? "Working" : tab.busy ? "Running" : nil,
+                          badgeColor: tab.working ? .yellow : .green, monospacedSubtitle: true)),
             .meters(meters),
             .rows(processes.isEmpty ? [] : [.init(title: "Processes", symbol: "cpu", value: total, command: .open(.details(
                 title: "Processes (\(processes.count))", processes.map { process in
