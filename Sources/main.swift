@@ -413,6 +413,7 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
         guard openedWorkspace, !restoringWorkspace else { return }
         let panel: String?
         switch workspace.selected {
+        case .dashboard: panel = "dashboard"
         case .keys: panel = "keys"
         case .settings: panel = "settings"
         case .activity: panel = "activity"
@@ -490,7 +491,7 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
         let lastPersistentID = snapshot.persistentIDs.flatMap { $0.indices.contains(lastIndex) ? $0[lastIndex] : nil }
         lastShell = sessions.first { $0.persistentID == lastPersistentID }?.id ??
             sessions[sessions.indices.contains(lastIndex) ? lastIndex : 0].id
-        if let panel = snapshot.panel, let tab = ["keys": WorkspaceTab.keys, "activity": .activity, "settings": .settings, "themes": .themes, "extensions": .extensions][panel] {
+        if let panel = snapshot.panel, let tab = ["dashboard": WorkspaceTab.dashboard, "keys": .keys, "activity": .activity, "settings": .settings, "themes": .themes, "extensions": .extensions][panel] {
             select(tab)
         } else if let lastShell { select(.shell(lastShell)) }
     }
@@ -533,6 +534,11 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
             return true
         }
         window.responderChanged = { [weak self] responder in
+            if let self {
+                let view = self.workspace.selected == .dashboard ? responder as? NSView : nil
+                let id = view.flatMap { view in self.sessions.first { view === $0.view || view.isDescendant(of: $0.view) }?.persistentID }
+                if self.workspace.dashboardTerminal != id { self.workspace.dashboardTerminal = id }
+            }
             guard let self, self.workspace.selected == .activity, let view = responder as? NSView,
                   let session = self.sessions.first(where: { view === $0.view || view.isDescendant(of: $0.view) }),
                   self.workspace.activityBoards.current.visibleSlots.contains(session.shortcutSlot) else { return }
@@ -748,12 +754,16 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
     var terminalIDs: [UUID] { sessions.map(\.persistentID) }
 
     /// The terminal the user is looking at in this window, if it is the key window.
+    /// The terminal with the keyboard on this window's Dashboard.
+    var dashboardTerminal: UUID? { workspace.selected == .dashboard ? workspace.dashboardTerminal : nil }
+
     var visibleTerminal: UUID? {
         guard window.isKeyWindow, window.isVisible, !window.isMiniaturized else { return nil }
         let id: Int?
         switch workspace.selected {
         case .shell(let shell): id = shell
         case .activity: id = workspace.activityTerminal
+        case .dashboard: return workspace.dashboardTerminal
         default: id = nil
         }
         return id.flatMap { id in sessions.first { $0.id == id }?.persistentID }
@@ -793,6 +803,15 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
     func showUnseenAlerts(_ counts: [UUID: Int]) {
         let own = Dictionary(uniqueKeysWithValues: sessions.compactMap { session in counts[session.persistentID].map { (session.id, $0) } })
         if workspace.unseenAlerts != own { workspace.unseenAlerts = own }
+    }
+
+    /// A finished terminal of this window, as its tab and group name it now.
+    func dashboardCard(_ finished: FinishedTerminal) -> DashboardCard? {
+        guard let session = sessions.first(where: { $0.persistentID == finished.id }) else { return nil }
+        return DashboardCard(terminal: finished, title: workspace.tab(id: session.id)?.label ?? session.title,
+                             group: workspace.activityBoards.boards.first { $0.slots.contains(session.shortcutSlot) }?.title,
+                             branch: session.branch, path: (session.directory as NSString).abbreviatingWithTildeInPath,
+                             window: workspace.id)
     }
 
     func owns(_ id: UUID) -> Bool { sessions.contains { $0.persistentID == id } }
@@ -882,6 +901,7 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
                 return self.owner?.moveGroup(payload, to: self) ?? false
             }, closeGroup: { [weak self] id in self?.closeGroup(id) },
             createTerminal: { [weak self] in self?.newTab(nil) },
+            openDashboard: { [weak self] in self?.openPage(.dashboard) }, dashboard: owner?.dashboard,
             focusTerminal: { [weak self] in self?.focusTerminalInGrid($0) },
             closeTerminal: { [weak self] in self?.removeShell($0) },
             receivePage: { [weak self] payload, group, page in
@@ -894,6 +914,9 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
     }
 
     private lazy var settings = themedHost(rootView: PromptSettings { [weak self] in self?.owner?.applyTheme() })
+    private lazy var dashboard = themedHost(rootView: DashboardView(model: owner?.dashboard ?? DashboardModel(), state: workspace, terminal: { [weak self] id in
+        self?.sessions.first { $0.persistentID == id }.map { ($0.view, $0.view.nativeBackgroundColor) }
+    }))
     private lazy var themes = themedHost(rootView: ThemeMarketplaceView())
     private lazy var extensions = themedHost(rootView: ExtensionMarketplaceView())
     @objc func showPromptSettings(_ sender: Any?) { openPage(.settings) }
@@ -1282,6 +1305,7 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
             terminal.processDelegate = self
             let persistentID = session.persistentID
             terminal.leaveScrollback = { server.leaveCopyMode(persistentID) }
+            terminal.sentMessage = { [weak self] in self?.owner?.messageSent(to: persistentID) }
             terminal.contextActions = TerminalContextActions(
                 showMenu: { ContextMenuPanel.open($0, for: $1, in: $2) },
                 wantsMouse: { server.wantsMouse(persistentID) },
@@ -1344,6 +1368,7 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
         workspace.titleDirectory = ""
         switch tab {
         case .settings: view = settings
+        case .dashboard: view = dashboard
         case .keys: view = keys
         case .activity: view = activity
         case .themes: view = themes
@@ -1363,7 +1388,7 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
         if requested == .activity { refresh() }
         window.contentView?.layoutSubtreeIfNeeded()
         // The grid has a margin of its own; without the rise it would add to the title bar's.
-        body.show(view, inset: 0, rise: tab == .activity ? ActivityTileLayout.outerInset : 0)
+        body.show(view, inset: 0, rise: tab == .activity || tab == .dashboard ? ActivityTileLayout.outerInset : 0)
         window.makeFirstResponder(terminal ?? view)
     }
 
@@ -1596,6 +1621,37 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
             showUnseenAlerts()
         }
     }
+    fileprivate let dashboard = DashboardModel()
+    private var finished = FinishedTerminals()
+    private var finishedFile: URL? { terminalServer?.directory.appendingPathComponent("finished.json") }
+
+    private func changeFinished(_ change: (inout FinishedTerminals) -> Void) {
+        let old = finished
+        change(&finished)
+        if finished != old, let finishedFile { finished.save(to: finishedFile) }
+    }
+
+    /// A terminal with a new message is at work again, so it leaves the Dashboard at once.
+    fileprivate func messageSent(to terminal: UUID) {
+        guard finished.all.contains(where: { $0.id == terminal }) else { return }
+        dashboard.remove([terminal])
+    }
+
+    private func refreshDashboard() {
+        guard restored, !updatingWindows else { return }
+        let open = windows.filter(\.isOpen)
+        let working = Set(terminalStatuses.filter(\.value.working).keys)
+        // A terminal the user is typing in on the Dashboard stays until they leave it.
+        let typing = Set(open.compactMap(\.dashboardTerminal))
+        changeFinished { finished in
+            finished.update(open: Set(terminalStatuses.keys).union(open.flatMap(\.terminalIDs)), working: working.subtracting(typing))
+            if NSApp.isActive { for id in open.compactMap(\.visibleTerminal) { finished.see(id) } }
+        }
+        // A terminal without a window cannot be shown, so it waits until one holds it again.
+        dashboard.show(finished.all.compactMap { terminal in open.lazy.compactMap { $0.dashboardCard(terminal) }.first },
+                       working: working.count)
+    }
+
     private func showUnseenAlerts() {
         let counts = unseenCompletions.mapValues(\.replies)
         for controller in windows { controller.showUnseenAlerts(counts) }
@@ -1671,8 +1727,10 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
                     }) {
                         for controller in self.windows where controller.isOpen {
                             guard controller.notifyClaudeCompletion(event, using: self.completions, notifications: self.notifications) else { continue }
+                            let watched = NSApp.isActive && controller.visibleTerminal == event.pane
+                            self.changeFinished { $0.finish(event, seen: watched) }
                             // A response finished in the terminal being watched needs no badge.
-                            if !(NSApp.isActive && controller.visibleTerminal == event.pane) {
+                            if !watched {
                                 var count = self.unseenCompletions[event.pane] ?? UnseenCount()
                                 count.replies += 1
                                 if !event.quiet { count.alerts += 1 }
@@ -1685,10 +1743,18 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
                 self?.clearSeenCompletions()
                 // Terminals may have moved to another window since the counts changed.
                 self?.showUnseenAlerts()
+                self?.refreshDashboard()
             }
         }
         notificationTimer?.tolerance = 0.2
         restoreWindows()
+        if let finishedFile { finished = .load(from: finishedFile) }
+        dashboard.open = { [weak self] in self?.openTerminal($0) }
+        dashboard.remove = { [weak self] ids in
+            self?.changeFinished { $0.remove(ids) }
+            self?.refreshDashboard()
+        }
+        refreshDashboard()
         commandRequests.window = { [weak self] terminal in
             guard let self else { return nil }
             let owner = terminal.flatMap { id in self.windows.first { $0.isOpen && $0.owns(id) } }
@@ -1875,8 +1941,9 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
     @objc func showThemeMarketplace(_ sender: Any?) { openPage(.themes) }
     @objc func showExtensionMarketplace(_ sender: Any?) { openPage(.extensions) }
     @objc func showKeys(_ sender: Any?) { openPage(.keys) }
+    @objc func showDashboard(_ sender: Any?) { openPage(.dashboard) }
 
-    /// Keys and the marketplaces are pages of the active window.
+    /// The Dashboard, Keys and the marketplaces are pages of the active window.
     private func openPage(_ page: AppPage) {
         (activeWindow ?? ensureWorkspace()).showPage(page)
         NSApp.activate(ignoringOtherApps: true)
@@ -1917,7 +1984,7 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         if menuItem.action == #selector(newWindow(_:)) || menuItem.action == #selector(showPromptSettings(_:))
             || menuItem.action == #selector(showKeys(_:)) || menuItem.action == #selector(showThemeMarketplace(_:))
-            || menuItem.action == #selector(showExtensionMarketplace(_:)) { return true }
+            || menuItem.action == #selector(showExtensionMarketplace(_:)) || menuItem.action == #selector(showDashboard(_:)) { return true }
         if menuItem.action == #selector(toggleVerticalTabs(_:)) {
             menuItem.state = UserDefaults.standard.verticalTabs ? .on : .off
             return true

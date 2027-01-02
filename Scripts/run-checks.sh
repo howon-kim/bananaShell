@@ -24,6 +24,7 @@ checks=(
   "ActivityGridChecks|Sources/ActivityBoards.swift|"
   "BananaCommandChecks|Sources/BananaCommand.swift|"
   "ClaudeCompletionChecks|Sources/ClaudeCompletion.swift Sources/BananaTypography.swift|"
+  "FinishedTerminalsChecks|Sources/FinishedTerminals.swift Sources/ClaudeCompletion.swift Sources/BananaTypography.swift|"
   "RetiredAutomationsChecks|Sources/RetiredAutomations.swift|"
   "ClaudeLimitsChecks|Sources/ClaudeLimits.swift|"
   "PersistentPaneChecks|Sources/PersistentTerminal.swift|"

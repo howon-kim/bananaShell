@@ -56,7 +56,7 @@ enum DebugSnapshots {
             }
             exit(0)
         }
-        let modes = ["--render-marketplace", "--render-tabbar", "--render-settings", "--render-prompt-options", "--render-extensions", "--render-terminal", "--render-terminalbar", "--render-maximized", "--render-layout", "--render-group-editor", "--render-calibration", "--render-api-key", "--render-key-request", "--render-menu"]
+        let modes = ["--render-marketplace", "--render-tabbar", "--render-settings", "--render-prompt-options", "--render-extensions", "--render-terminal", "--render-terminalbar", "--render-maximized", "--render-layout", "--render-group-editor", "--render-calibration", "--render-api-key", "--render-key-request", "--render-menu", "--render-dashboard"]
         // Never fall through to the app: it would open the saved windows a second time.
         if let unknown = args.dropFirst().first(where: { $0.hasPrefix("--render-") && !modes.contains($0) }) {
             print("Unknown mode " + unknown)
@@ -218,6 +218,34 @@ enum DebugSnapshots {
                 terminal.feed(text: text)
             }
             host = terminal
+        } else if mode == "--render-dashboard" {
+            // `empty` shows the page without finished work.
+            let model = DashboardModel(), state = WorkspaceState()
+            state.selected = .dashboard
+            var terminals: [UUID: NSView] = [:]
+            let samples: [(ClaudeCompletion.Source, String, String, String?, TimeInterval, Bool, String?)] = [
+                (.claude, "Fix checkout totals", "Storefront", "main", 20, false, "The totals now include tax before the discount. All 48 tests pass, and I added two for carts with a gift card."),
+                (.codex, "Review cart tests", "Storefront", "cart-tests", 340, false, "Found one flaky test: it depends on the clock. I replaced the real time with a fixed date."),
+                (.claude, "Draft setup guide", "Handbook", "main", 2900, true, "The guide is ready in docs/setup.md. Should I link it from the README?"),
+                (.grok, "Compare log formats", "Servers", nil, 9000, true, nil)]
+            if selection != "empty" {
+                model.show(samples.map { source, title, group, branch, age, seen, summary in
+                    let id = UUID()
+                    let view = ComposingProcessTerminalView(frame: NSRect(x: 0, y: 0, width: 500, height: 300))
+                    view.font = terminalFont(size: 14)
+                    view.nativeBackgroundColor = PromptSetup.background(forShell: "/bin/zsh")
+                    view.feed(text: "> " + title + "\r\n\r\n" + (summary ?? "Done.") + "\r\n\r\n> ")
+                    terminals[id] = view
+                    if title == "Draft setup guide" { state.dashboardTerminal = id }
+                    return DashboardCard(terminal: FinishedTerminal(id: id, source: source, summary: summary, finished: Date(timeIntervalSinceNow: -age), seen: seen,
+                                                             background: branch == "cart-tests" ? true : nil),
+                                  title: title, group: group, branch: branch, path: "~/Developer",
+                                  window: source == .grok ? UUID() : state.id)
+                }, working: 2)
+            }
+            host = NSHostingView(rootView: ThemedRoot(content: DashboardView(model: model, state: state, terminal: { id in
+                terminals[id].map { ($0, PromptSetup.background(forShell: "/bin/zsh")) }
+            }).background(Color(nsColor: shellSurface))))
         } else if mode == "--render-extensions" {
             host = NSHostingView(rootView: ThemedRoot(content: ExtensionMarketplaceView(initialSelection: selection)))
         } else if mode == "--render-prompt-options" {
@@ -335,11 +363,15 @@ enum DebugSnapshots {
 
     /// Three groups, one folded and one with two pages. `-verticalTabs YES` shows the tree.
     @MainActor private static func tabsHost(_ state: WorkspaceState) -> NSView {
+        // `-mixedTerminals YES`: limits and branches differ, so the cards keep theirs.
+        let mixed = UserDefaults.standard.bool(forKey: "mixedTerminals")
         let names = ["✳ Fix checkout totals", "npm run dev", "✳ Review cart tests", "zsh", "~/Developer/bench", "server logs", "✳ Draft setup guide", "zsh"]
         state.tabs = names.enumerated().map { index, name in
             let resources = ProcessResources(cpuPercent: index == 1 ? 96 : 2, memoryBytes: 210_000_000, processCount: 2)
             return TabActivity(id: index + 1, shortcutSlot: index, programIcon: name.hasPrefix("✳") ? "claude" : nil, name: name, status: "",
-                               directory: "~/Developer", busy: index < 3, working: index == 0, limits: [], resources: resources, groupResources: resources)
+                               directory: "~/Developer", busy: index < 3, working: index == 0,
+                               limits: name.hasPrefix("✳") ? ["5-hour: \(mixed && index == 2 ? 22 : 81)% left · resets in 2 hr", "Weekly: 64% left · resets in 3 days"] : [],
+                               resources: resources, groupResources: resources, branch: mixed && index == 1 ? "cart-tests" : "main")
         }
         state.activityBoards = ActivityBoards(board: ActivityBoard(id: 1, grid: .quad, slots: Array(0..<6), customTitle: "Storefront", icon: "claude"))
         state.activityBoards.receiveGroup(ActivityBoard(id: 2, slots: [6], customTitle: "Handbook"), slots: [6])
@@ -349,10 +381,17 @@ enum DebugSnapshots {
         state.selected = .activity
         state.activityTerminal = 1
         state.unseenAlerts = [3: 1, 8: 2]
+        if UserDefaults.standard.bool(forKey: "dashboardTerminals") { state.selected = .dashboard }
         if state.slimTabs { state.showFlyout(state.activityBoards.selected) }
+        let dashboard = DashboardModel()
+        dashboard.show(["Fix checkout totals", "Review cart tests"].map { title in
+            DashboardCard(terminal: FinishedTerminal(id: UUID(), source: .claude, summary: "All 48 tests pass.", finished: Date(), seen: false),
+                          title: title, group: "Storefront", branch: "main", path: "~/Developer", window: UUID())
+        }, working: 4)
         func tabs(_ placement: FavoriteTabs.Placement) -> FavoriteTabs {
             FavoriteTabs(placement: placement, state: state, select: { state.selected = $0 },
                          receiveDrop: { tabDrops.append("\($0.slots) to group \($1)"); return true },
+                         openDashboard: { state.selected = .dashboard }, dashboard: dashboard,
                          focusTerminal: { state.activityTerminal = $0 },
                          receiveTerminal: { tabDrops.append("\($0.slots) to terminal \($2)"); return true })
         }
@@ -361,8 +400,12 @@ enum DebugSnapshots {
             // `-verticalTabsWidth 56`: slim, with the first group's list open.
             ZStack(alignment: .leading) {
                 let width = UserDefaults.standard.verticalTabs ? state.tabsWidth : 0
-                ActivityPanel(state: state, terminalView: { _ in nil }, close: { _ in }, create: { _ in },
-                              showPage: { _ in }, releaseFocus: {}, expand: { _ in }).padding(.leading, width)
+                if UserDefaults.standard.bool(forKey: "dashboardTerminals") {
+                    DashboardView(model: dashboard, state: state, terminal: { _ in nil }).padding(.leading, width)
+                } else {
+                    ActivityPanel(state: state, terminalView: { _ in nil }, close: { _ in }, create: { _ in },
+                                  showPage: { _ in }, releaseFocus: {}, expand: { _ in }).padding(.leading, width)
+                }
                 if width > 0 {
                     tabs(.sidebar).frame(width: state.slimTabs ? 320 : width)
                         .background(alignment: .leading) { Color.primary.opacity(0.04).frame(width: width) }
@@ -403,6 +446,14 @@ enum DebugSnapshots {
         for _ in 0..<20 where !window.isVisible { window.orderFront(nil); pump(0.1) }
         let state = menuState
         func order() -> [String] { state.activityBoards.boards.map(\.title) }
+        click(980, 20)
+        expect(ContextMenuPanel.current != nil, "the title bar's limits open their menu")
+        ContextMenuPanel.current?.dismiss()
+        pump(0.2)
+        click(58, 20)
+        expect(state.selected == .dashboard, "the home button opens the Dashboard")
+        click(58, 20)
+        expect(state.selected == .activity, "the home button goes back")
         click(90, 145)
         expect(state.activityTerminal == 2, "click focuses a terminal")
         click(18, 62)

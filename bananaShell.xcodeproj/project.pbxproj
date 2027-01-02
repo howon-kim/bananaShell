@@ -11,6 +11,8 @@
 		BA7A0A120000000000000002 /* ContextMenu.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA7A0A120000000000000003 /* ContextMenu.swift */; };
 		AB0911070000000000000001 /* ClaudeCompletion.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0911070000000000000002 /* ClaudeCompletion.swift */; };
 		AB0911070000000000000201 /* ClaudeCompletionNotch.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0911070000000000000202 /* ClaudeCompletionNotch.swift */; };
+		AB09110700000000000D3001 /* FinishedTerminals.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB09110700000000000D3002 /* FinishedTerminals.swift */; };
+		AB09110700000000000D4001 /* DashboardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB09110700000000000D4002 /* DashboardView.swift */; };
 		E6D0C58C1C1318792CBDCDA2 /* ClaudeLimits.swift in Sources */ = {isa = PBXBuildFile; fileRef = 220389154B05736101413CF5 /* ClaudeLimits.swift */; };
 		AB0911070000000000000007 /* NotchTerminal.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0911070000000000000008 /* NotchTerminal.swift */; };
 		AB0911070000000000000009 /* Updates.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB091107000000000000000A /* Updates.swift */; };
@@ -78,6 +80,8 @@
 		BB0A1107000000000000000D /* PlusJakartaSans-OFL.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "PlusJakartaSans-OFL.txt"; sourceTree = "<group>"; };
 		AB0911070000000000000002 /* ClaudeCompletion.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClaudeCompletion.swift; sourceTree = "<group>"; };
 		AB0911070000000000000202 /* ClaudeCompletionNotch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClaudeCompletionNotch.swift; sourceTree = "<group>"; };
+		AB09110700000000000D3002 /* FinishedTerminals.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FinishedTerminals.swift; sourceTree = "<group>"; };
+		AB09110700000000000D4002 /* DashboardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DashboardView.swift; sourceTree = "<group>"; };
 		220389154B05736101413CF5 /* ClaudeLimits.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClaudeLimits.swift; sourceTree = "<group>"; };
 		AB0911070000000000000008 /* NotchTerminal.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotchTerminal.swift; sourceTree = "<group>"; };
 		AB091107000000000000000A /* Updates.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Updates.swift; sourceTree = "<group>"; };
@@ -178,6 +182,8 @@
 				DF0C60684E1746EA8B91A202 /* ThemeMarketplace.swift */,
 				AB0911070000000000000002 /* ClaudeCompletion.swift */,
 				AB0911070000000000000202 /* ClaudeCompletionNotch.swift */,
+				AB09110700000000000D3002 /* FinishedTerminals.swift */,
+				AB09110700000000000D4002 /* DashboardView.swift */,
 				220389154B05736101413CF5 /* ClaudeLimits.swift */,
 				AB0911070000000000000008 /* NotchTerminal.swift */,
 				AB091107000000000000000A /* Updates.swift */,
@@ -361,6 +367,8 @@
 				DF0C60684E1746EA8B91A201 /* ThemeMarketplace.swift in Sources */,
 				AB0911070000000000000001 /* ClaudeCompletion.swift in Sources */,
 				AB0911070000000000000201 /* ClaudeCompletionNotch.swift in Sources */,
+				AB09110700000000000D3001 /* FinishedTerminals.swift in Sources */,
+				AB09110700000000000D4001 /* DashboardView.swift in Sources */,
 				E6D0C58C1C1318792CBDCDA2 /* ClaudeLimits.swift in Sources */,
 				AB0911070000000000000007 /* NotchTerminal.swift in Sources */,
 				AB0911070000000000000009 /* Updates.swift in Sources */,

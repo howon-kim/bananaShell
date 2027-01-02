@@ -530,7 +530,7 @@ struct ActivityTileLayout {
 
 /// One of the app's own pages, which an empty group can show instead of terminals.
 enum AppPage: String, Codable, CaseIterable {
-    case keys, themes, extensions, settings
+    case dashboard, keys, themes, extensions, settings
 
     var title: String { rawValue.capitalized }
     /// The full name, for tooltips and VoiceOver.
@@ -538,12 +538,13 @@ enum AppPage: String, Codable, CaseIterable {
         switch self {
         case .themes: return "Theme Marketplace"
         case .extensions: return "Extension Marketplace"
-        case .keys, .settings: return title
+        case .dashboard, .keys, .settings: return title
         }
     }
     /// An SF Symbol name.
     var icon: String {
         switch self {
+        case .dashboard: return "house"
         case .keys: return "key"
         case .themes: return "paintpalette"
         case .extensions: return "puzzlepiece.extension"

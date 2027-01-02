@@ -145,6 +145,25 @@ final class ComposingProcessTerminalView: LocalProcessTerminalView {
     /// Whether the Escape key being held ended the selection.
     private var escapeEndedSelection = false
 
+    /// Called when the user sends typed or pasted text with Return.
+    var sentMessage: (() -> Void)?
+    /// What was typed last since the last message, if anything.
+    private var draftEnd: Character?
+    /// Whether the key being handled became a Return, also one that first ended a composition.
+    private var returned = false
+
+    /// Return with a modifier, or after a backslash, adds a line in coding agents.
+    private func sends(_ event: NSEvent, composing: Bool) -> Bool {
+        [36, 76].contains(event.keyCode) && event.modifierFlags.isDisjoint(with: [.command, .control, .option, .shift])
+            && (!composing || returned)
+    }
+
+    private func sendDraft() {
+        guard let end = draftEnd, end != "\\" else { return }
+        draftEnd = nil
+        sentMessage?()
+    }
+
     /// Escape ends the selection instead of reaching the programs. Its key repeats
     /// are dropped too, so holding it doesn't interrupt the terminal left focused.
     private func endsSelection(_ event: NSEvent) -> Bool {
@@ -186,8 +205,16 @@ final class ComposingProcessTerminalView: LocalProcessTerminalView {
             if !ComposingProcessTerminalView.repeating, terminal.endsSelection(event) { return }
             let composing = terminal.hasMarkedText()
             terminal.interpretedKey = false
+            terminal.returned = false
             terminal.returnToLiveScreen(for: event)
             baseKeyDown(terminal, keyDown, event)
+            if terminal.sends(event, composing: composing) {
+                terminal.sendDraft()
+                terminal.repeatInSelection { $0.sendDraft() }
+            } else if event.keyCode == 8, event.modifierFlags.contains(.control) {
+                // Control-C drops what was typed.
+                terminal.draftEnd = nil
+            }
             guard !terminal.interpretedKey, sendsWithoutInterpreting(event, composing: composing) else { return }
             terminal.repeatInSelection {
                 $0.returnToLiveScreen(for: event)
@@ -196,6 +223,7 @@ final class ComposingProcessTerminalView: LocalProcessTerminalView {
         }
         let onCommand: @convention(block) (ComposingProcessTerminalView, Selector) -> Void = { terminal, selector in
             terminal.interpretedKey = true
+            if selector == #selector(NSResponder.insertNewline(_:)) { terminal.returned = true }
             baseCommand(terminal, command, selector)
             terminal.repeatInSelection {
                 if selector == #selector(NSResponder.cancelOperation(_:)) { $0.scheduleScrollbackCheck() }
@@ -221,6 +249,7 @@ final class ComposingProcessTerminalView: LocalProcessTerminalView {
     override func paste(_ sender: Any) {
         returnToLiveScreen()
         super.paste(sender)
+        draftEnd = " "
         repeatInSelection { $0.paste(sender) }
     }
 
@@ -400,6 +429,7 @@ final class ComposingProcessTerminalView: LocalProcessTerminalView {
         // An input method can commit text, and a selection repeat it, without a key press.
         returnToLiveScreen()
         super.insertText(string, replacementRange: replacementRange)
+        if let end = ((string as? NSAttributedString)?.string ?? string as? String)?.last, !end.isNewline { draftEnd = end }
         repeatInSelection { $0.insertText(string, replacementRange: replacementRange) }
     }
 }

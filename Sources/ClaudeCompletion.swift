@@ -1,7 +1,7 @@
 import AppKit
 
 struct ClaudeCompletion {
-    enum Source: String, Decodable {
+    enum Source: String, Codable {
         case claude, grok, codex, test
         var name: String {
             switch self {

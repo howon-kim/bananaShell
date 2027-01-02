@@ -68,6 +68,7 @@ import AppKit
             item("Previous Tab", "previousTab:", "{", target: target),
             parent(submenu("Go to Terminal", terminals)),
             .separator(),
+            item("Dashboard", "showDashboard:", "d", [.command, .shift], target: target),
             item("Vertical Tabs", "toggleVerticalTabs:", target: target),
             .separator(),
             item("Enter Full Screen", "toggleFullScreen:", "f", [.command, .control])

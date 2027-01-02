@@ -301,6 +301,8 @@ final class WorkspaceState: ObservableObject {
         }
     }
     @Published var activityTerminal: Int?
+    /// The terminal with the keyboard on the Dashboard.
+    @Published var dashboardTerminal: UUID?
     /// Terminals picked with ⌘-click. Typing in one of them types in all of them.
     @Published private(set) var selectedTerminals: Set<Int> = []
 
@@ -439,6 +441,41 @@ final class WorkspaceState: ObservableObject {
     }
     func terminalShortcutIndex(for slot: Int) -> Int? { terminalPositions[slot] }
 
+    // MARK: The title bar beside the vertical tabs
+
+    private var shownTerminals: [TabActivity] {
+        switch selected {
+        case .shell(let id): return [tab(id: id)].compactMap { $0 }
+        case .activity: return activityBoards.current.visibleSlots.compactMap { tab(slot: $0) }
+        default: return []
+        }
+    }
+    /// The terminal the title bar describes: the one being typed in, or the first one shown.
+    var titleTerminal: TabActivity? {
+        let shown = shownTerminals
+        return shown.first { $0.id == activityTerminal } ?? shown.first
+    }
+    /// Every terminal shown with plan limits has the same ones, so the title bar alone shows them.
+    var sharesLimits: Bool {
+        let limits = shownTerminals.map { ClaudeLimits.remaining($0.limits) }.filter { !$0.isEmpty }
+        return limits.dropFirst().allSatisfy { $0.map(\.period) == limits[0].map(\.period) && $0.map(\.label) == limits[0].map(\.label) }
+    }
+    /// Every terminal shown in a repository is in the same folder and branch.
+    var sharesBranch: Bool {
+        let tabs = shownTerminals.filter { $0.branch?.isEmpty == false }
+        return tabs.dropFirst().allSatisfy { $0.branch == tabs[0].branch && $0.path == tabs[0].path }
+    }
+    /// The terminal whose limits the title bar shows. Limits that differ stay on their
+    /// terminals too, and are never shown for a terminal without any.
+    var titleLimitsTerminal: TabActivity? {
+        if let terminal = titleTerminal, !terminal.limits.isEmpty { return terminal }
+        return sharesLimits ? shownTerminals.first { !$0.limits.isEmpty } : nil
+    }
+    var titleBranchTerminal: TabActivity? {
+        if let terminal = titleTerminal, terminal.branch?.isEmpty == false { return terminal }
+        return sharesBranch ? shownTerminals.first { $0.branch?.isEmpty == false } : nil
+    }
+
     /// The current group is one of the app's pages, and the window shows it.
     var showsGroupPage: Bool { activityBoards.current.appPage.map { $0.tab == selected } ?? false }
 
@@ -471,7 +508,7 @@ final class WorkspaceState: ObservableObject {
 }
 
 enum WorkspaceTab: Hashable {
-    case keys, activity, themes, extensions, settings, shell(Int)
+    case dashboard, keys, activity, themes, extensions, settings, shell(Int)
 
     var showsTerminals: Bool {
         switch self {
@@ -484,6 +521,7 @@ enum WorkspaceTab: Hashable {
 extension AppPage {
     var tab: WorkspaceTab {
         switch self {
+        case .dashboard: return .dashboard
         case .keys: return .keys
         case .themes: return .themes
         case .extensions: return .extensions
@@ -492,7 +530,7 @@ extension AppPage {
     }
 }
 
-private let sessionAccent = Color.accentColor
+let sessionAccent = Color.accentColor
 
 enum WorkspaceTabMetrics {
     static let height: CGFloat = 28
@@ -525,13 +563,19 @@ enum SurfaceRadius {
     @MainActor static var terminalCard: CGFloat { max(10, min(14, window - 2)) }
 }
 
-private enum TabMotion {
+enum TabMotion {
     static var reduced: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
     static var lift: Animation? { reduced ? nil : .easeOut(duration: 0.12) }
     static var hover: Animation? { reduced ? nil : .easeOut(duration: 0.14) }
     static var settle: Animation? { reduced ? nil : .spring(response: 0.28, dampingFraction: 0.90) }
     /// Tabs making room for a dragged one, as in bananaCal's page editor.
     static var reflow: Animation? { reduced ? nil : .spring(response: 0.28, dampingFraction: 0.84) }
+    /// A terminal leaves the Dashboard upwards, like a sent message, and a finished one rises into it.
+    static var dismissal: Animation? { reduced ? .easeOut(duration: 0.2) : .spring(response: 0.46, dampingFraction: 0.86) }
+    static var dashboardTile: AnyTransition {
+        reduced ? .opacity : .asymmetric(insertion: .opacity.combined(with: .offset(y: 28)),
+                                         removal: .opacity.combined(with: .offset(y: -90)))
+    }
     static var insertion: AnyTransition {
         reduced ? .opacity : .opacity.combined(with: .scale(scale: 0.97))
     }
@@ -870,6 +914,25 @@ private struct TabPlacementButton: View {
     static let width = WorkspaceTabMetrics.trayHeight
 }
 
+/// Opens the Dashboard from the top of the sidebar, and goes back from it.
+private struct HomeButton: View {
+    let selected: Bool
+    let action: () -> Void
+
+    var body: some View {
+        let title = selected ? "Back to Terminals" : "Dashboard"
+        Button(action: action) {
+            Image(systemName: selected ? "house.fill" : "house").font(.system(size: 12, weight: .medium))
+                .foregroundStyle(selected ? sessionAccent : Color.primary.opacity(0.72))
+                .frame(width: WorkspaceTabMetrics.height, height: WorkspaceTabMetrics.height)
+        }
+        .buttonStyle(HoverButtonStyle(cornerRadius: WorkspaceTabMetrics.height / 2))
+        .capsuleTray()
+        .help(title).accessibilityLabel(title)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
 /// Reports how far a view is from its window's left edge, which the title bar
 /// changes when it makes room for the window buttons.
 private struct WindowLeadingReader: NSViewRepresentable {
@@ -911,6 +974,8 @@ struct FavoriteTabs: View {
     var receiveGroup: (WorkspaceGroupDragPayload) -> Bool = { _ in false }
     var closeGroup: (Int) -> Void = { _ in }
     var createTerminal: () -> Void = {}
+    var openDashboard: () -> Void = {}
+    var dashboard: DashboardModel?
     /// Shows a terminal in its group's grid and puts the keyboard in it.
     var focusTerminal: (Int) -> Void = { _ in }
     var closeTerminal: (Int) -> Void = { _ in }
@@ -971,6 +1036,9 @@ struct FavoriteTabs: View {
                     }
                 }
                 primaryRow.padding(.leading, showName || showDirectory ? 5 : 0)
+                if state.selected == .dashboard, let dashboard {
+                    DashboardTitle(model: dashboard, showsSummary: geometry.size.width >= 900).fixedSize()
+                }
                 // In line with the cards' right edge.
                 TabPlacementButton(vertical: false).padding(.trailing, 6)
             }.frame(maxHeight: .infinity)
@@ -1238,26 +1306,64 @@ struct FavoriteTabs: View {
         withAnimation(TabMotion.settle) { state.activityBoards.setFolded(board.id, folded) }
     }
 
-    /// The title bar beside the sidebar: what the window shows, starting where its content does.
+    /// The title bar beside the sidebar: what the window shows, starting where its content does,
+    /// with the branch and plan limits its terminals have in common.
     private var titleRow: some View {
         let board = state.activityBoards.current
         let page = state.showsGroupPage ? nil : AppPage.allCases.first { $0.tab == state.selected }
         return HStack(spacing: 7) {
             TabPlacementButton(vertical: true)
-            Color.clear.frame(width: max(0, state.tabsWidth - titleBarLeading - TabPlacementButton.width), height: 1)
+            HomeButton(selected: state.selected == .dashboard) {
+                if state.selected == .dashboard { select(.activity) } else { openDashboard() }
+            }
+            Color.clear.frame(width: max(0, state.tabsWidth - titleBarLeading - 2 * TabPlacementButton.width - 7), height: 1)
             if let icon = board.icon, page == nil { ProgramLogo(name: icon, size: 13) }
             else if let symbol = page?.icon ?? board.appPage?.icon {
                 Image(systemName: symbol).font(.system(size: 11, weight: .medium)).accessibilityHidden(true)
             }
-            Text(verbatim: page?.title ?? board.title).tabTypography(.selectedGroup).lineLimit(1)
+            Text(verbatim: page?.title ?? board.title).tabTypography(.selectedGroup).lineLimit(1).layoutPriority(0.8)
             if !state.titleDirectory.isEmpty {
                 Text(verbatim: state.titleDirectory).font(TabTypography.path(size: NSFont.systemFontSize)).foregroundStyle(.secondary)
                     .lineLimit(1).truncationMode(.middle).help(state.titleDirectory)
             }
-            Spacer(minLength: 0)
+            if let tab = state.titleBranchTerminal, let branch = tab.branch {
+                BranchLabel(branch: branch, ink: .primary, strength: 0.68, fill: 0.065)
+                    .modifier(TerminalBranchButton(tab: tab))
+                    .layoutPriority(0.5)
+            }
+            Spacer(minLength: 8)
+            if state.selected == .dashboard, let dashboard {
+                DashboardTitle(model: dashboard).padding(.trailing, 6).layoutPriority(1)
+            }
+            if let tab = state.titleLimitsTerminal {
+                let summary = ClaudeLimits.summary(tab.limits)
+                TerminalUsageMeters(limits: ClaudeLimits.remaining(tab.limits), resources: nil, ink: .primary, inline: true)
+                    .anchorPreference(key: UsageAnchorKey.self, value: .bounds) { $0 }
+                    .accessibilityElement(children: .ignore).accessibilityLabel(summary)
+                    .modifier(TerminalUsageButton(tab: tab, resize: titleResize(tab), close: { closeTerminal(tab.id) }))
+                    .padding(.trailing, 4).layoutPriority(1)
+            }
+            if state.selected.showsTerminals {
+                Button(action: createTerminal) {
+                    Image(systemName: "plus").font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Color.primary.opacity(0.72))
+                        .frame(width: WorkspaceTabMetrics.height, height: WorkspaceTabMetrics.height)
+                }
+                .buttonStyle(HoverButtonStyle(cornerRadius: WorkspaceTabMetrics.height / 2))
+                .help("New terminal in this group").accessibilityLabel("New terminal")
+                // In line with the cards' right edge.
+                .padding(.trailing, 6).layoutPriority(1)
+            }
         }
         .frame(maxHeight: .infinity)
         .background(WindowLeadingReader { titleBarLeading = $0 })
+    }
+
+    private func titleResize(_ tab: TabActivity) -> BananaMenuAction {
+        if state.selected == .shell(tab.id) {
+            return .init(title: "Restore to Grid", symbol: "arrow.down.right.and.arrow.up.left") { focusTerminal(tab.id) }
+        }
+        return .init(title: "Expand Terminal", symbol: "arrow.up.left.and.arrow.down.right") { select(.shell(tab.id)) }
     }
 
     private var tree: some View {
@@ -2447,8 +2553,8 @@ private struct GroupLayoutChooser: View {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 8) { ForEach(AppPage.allCases, id: \.self, content: pageButton) }
                 VStack(spacing: 8) {
-                    HStack(spacing: 8) { ForEach(AppPage.allCases.prefix(2), id: \.self, content: pageButton) }
-                    HStack(spacing: 8) { ForEach(AppPage.allCases.dropFirst(2), id: \.self, content: pageButton) }
+                    HStack(spacing: 8) { ForEach(AppPage.allCases.prefix(3), id: \.self, content: pageButton) }
+                    HStack(spacing: 8) { ForEach(AppPage.allCases.dropFirst(3), id: \.self, content: pageButton) }
                 }
             }
         }.padding(8)
@@ -2471,14 +2577,14 @@ private struct GroupLayoutChooser: View {
 
     private func pageButton(_ page: AppPage) -> some View {
         Button { show(page) } label: {
-            HStack(spacing: 8) {
-                Image(systemName: page.icon).font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(.secondary).frame(width: 18)
+            HStack(spacing: 6) {
+                Image(systemName: page.icon).font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.secondary).frame(width: 16)
                 Text(verbatim: page.title).bananaTypography(.caption).lineLimit(1)
             }
-            .padding(.horizontal, 10)
-            // Four are as wide as the five tiles above.
-            .frame(width: 112, height: 36, alignment: .leading)
+            // As wide as their names, the row is about as wide as the tiles above.
+            .fixedSize()
+            .padding(.horizontal, 10).frame(height: 36)
             .background(Color.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: SurfaceRadius.tile))
         }
         .buttonStyle(HoverButtonStyle(cornerRadius: SurfaceRadius.tile))
@@ -3457,11 +3563,19 @@ struct TerminalUsageMeters: View {
     let limits: [ClaudeLimits.Remaining]
     let resources: ProcessResources?
     let ink: Color
+    /// Limits side by side in larger type, for the title bar.
+    var inline = false
 
     /// Two short lines, limits beside CPU and memory, to leave room for the title.
     var body: some View {
-        HStack(spacing: 10) {
-            if !limits.isEmpty {
+        HStack(spacing: inline ? 12 : 10) {
+            if inline {
+                ForEach(limits, id: \.period) { limit in
+                    HStack(spacing: 5) {
+                        meter(limit.period, value: limit.label, fraction: limit.percent.map { $0 / 100 }, tint: Self.tint(left: limit.percent))
+                    }
+                }
+            } else if !limits.isEmpty {
                 Grid(alignment: .leading, horizontalSpacing: 4, verticalSpacing: 1) {
                     ForEach(limits, id: \.period) { limit in
                         meter(limit.period, value: limit.label, fraction: limit.percent.map { $0 / 100 }, tint: Self.tint(left: limit.percent))
@@ -3479,7 +3593,7 @@ struct TerminalUsageMeters: View {
                 }
             }
         }
-        .tabTypography(.meter).monospacedDigit().lineLimit(1).fixedSize()
+        .tabTypography(inline ? .detail : .meter).monospacedDigit().lineLimit(1).fixedSize()
     }
 
     /// Orange when a limit runs low, red when it is nearly used up.
@@ -3549,6 +3663,31 @@ private struct TitleMenuButton<Key: PreferenceKey>: ViewModifier where Key.Value
         }
     }
 
+}
+
+/// The branch a terminal's folder is on.
+private struct BranchLabel: View {
+    let branch: String
+    let ink: Color
+    let strength: Double
+    let fill: Double
+
+    var body: some View {
+        HStack(spacing: 3) {
+            Image(systemName: "arrow.triangle.branch")
+                .font(.system(size: 8.5, weight: .semibold))
+                .accessibilityHidden(true)
+            Text(verbatim: branch)
+                .font(TabTypography.path(size: 10.5))
+                .lineLimit(1)
+                .truncationMode(.middle)
+        }
+        .foregroundStyle(ink.opacity(strength))
+        .padding(.horizontal, 6)
+        .frame(height: 19)
+        .background(ink.opacity(fill), in: Capsule(style: .continuous))
+        .anchorPreference(key: BranchAnchorKey.self, value: .bounds) { $0 }
+    }
 }
 
 /// Makes the branch in a `TerminalTitleLabel` open a menu to switch to another one.
@@ -3638,6 +3777,8 @@ private struct TerminalUsageButton: ViewModifier {
 /// the maximized terminal show them.
 struct TerminalTitleLabel: View {
     @ObservedObject private var navigationKeys = NavigationKeys.shared
+    /// The title bar then shows what the terminals have in common, once for all of them.
+    @AppStorage(VerticalTabs.key) private var verticalTabs = false
     @ObservedObject var state: WorkspaceState
     let tab: TabActivity
     let width: CGFloat
@@ -3662,9 +3803,10 @@ struct TerminalTitleLabel: View {
 
     var body: some View {
         let shortcutIndex = state.terminalShortcutIndex(for: tab.shortcutSlot)
-        let compactUsage = ([ClaudeLimits.compactSummary(tab.limits)] + [tab.resourceSummary].compactMap { $0 })
+        let limits = verticalTabs && state.sharesLimits ? [] : tab.limits
+        let compactUsage = ([ClaudeLimits.compactSummary(limits)] + [tab.resourceSummary].compactMap { $0 })
             .filter { !$0.isEmpty }.joined(separator: " · ")
-        let fullUsage = ([ClaudeLimits.summary(tab.limits)] + [tab.resourceSummary].compactMap { $0 })
+        let fullUsage = ([ClaudeLimits.summary(limits)] + [tab.resourceSummary].compactMap { $0 })
             .filter { !$0.isEmpty }.joined(separator: " · ")
         let folder = tab.distinctFolder(inGroup: groupTitle)
         HStack(spacing: 6) {
@@ -3712,22 +3854,9 @@ struct TerminalTitleLabel: View {
                     .accessibilityLabel("Typing in \(state.selectedTerminals.count) terminals")
             }
 
-            if width >= 270, let branch = tab.branch, !branch.isEmpty {
-                HStack(spacing: 3) {
-                    Image(systemName: "arrow.triangle.branch")
-                        .font(.system(size: 8.5, weight: .semibold))
-                        .accessibilityHidden(true)
-                    Text(verbatim: branch)
-                        .font(TabTypography.path(size: 10.5))
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
-                .foregroundStyle(ink.opacity(focused ? 0.68 : 0.48))
-                .padding(.horizontal, 6)
-                .frame(height: 19)
-                .background(ink.opacity(lightSurface ? 0.055 : 0.065), in: Capsule(style: .continuous))
-                .anchorPreference(key: BranchAnchorKey.self, value: .bounds) { $0 }
-                .layoutPriority(0.4)
+            if width >= 270, let branch = tab.branch, !branch.isEmpty, !(verticalTabs && state.sharesBranch) {
+                BranchLabel(branch: branch, ink: ink, strength: focused ? 0.68 : 0.48, fill: lightSurface ? 0.055 : 0.065)
+                    .layoutPriority(0.4)
             }
 
             if width >= 340, let folder {
@@ -3747,7 +3876,7 @@ struct TerminalTitleLabel: View {
             Spacer(minLength: 4)
 
             if width >= 300 && !compactUsage.isEmpty {
-                TerminalUsageMeters(limits: ClaudeLimits.remaining(tab.limits),
+                TerminalUsageMeters(limits: ClaudeLimits.remaining(limits),
                                     resources: tab.resourceSummary == nil ? nil : tab.resources, ink: ink)
                     .anchorPreference(key: UsageAnchorKey.self, value: .bounds) { $0 }
                     .layoutPriority(0.8).help(fullUsage)
@@ -3822,7 +3951,7 @@ struct MaximizedTerminalHeader: View {
 }
 
 /// Borrow the existing terminal view so input, scrollback and the PTY stay in the same session.
-private struct ActivityTerminal: NSViewRepresentable {
+struct ActivityTerminal: NSViewRepresentable {
     weak var terminal: NSView?
     let size: CGSize
     let isVisible: () -> Bool
@@ -3904,7 +4033,7 @@ private struct ActivityTerminal: NSViewRepresentable {
     static func dismantleNSView(_ view: Container, coordinator: ()) { view.detach() }
 }
 
-private struct TabActionIcon: View {
+struct TabActionIcon: View {
     var symbol = "xmark"
     var width: CGFloat = 22
     var height: CGFloat = WorkspaceTabMetrics.height

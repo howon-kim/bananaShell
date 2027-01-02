@@ -118,6 +118,25 @@ struct TerminalSelectionChecks {
         precondition(contents() == before, "The Escape that ends the selection must not be typed: \(contents())")
         press(terminals[0], "\u{1b}", code: 53)
         wait("The next Escape goes to its own terminal: \(contents())") { contents() == [before[0] + "\u{1b}", before[1], before[2]] }
+
+        // Return sends what was typed or pasted; an empty one, a new line and an unfinished composition do not.
+        var sent = 0
+        let typing = terminals[2]
+        typing.sentMessage = { sent += 1 }
+        func sends(_ count: Int, _ what: String) { precondition(sent == count, "\(what): \(sent) instead of \(count)") }
+        press(typing, "\r", code: 36); sends(1, "The x typed before")
+        press(typing, "\r", code: 36); sends(1, "Return alone")
+        typing.insertText("한글", replacementRange: none); sends(1, "Typing alone")
+        press(typing, "\r", code: 36, .shift); sends(1, "Shift-Return")
+        press(typing, "\r", code: 36, .option); sends(1, "Option-Return")
+        press(typing, "\r", code: 36); sends(2, "Return after lines")
+        typing.insertText("\\", replacementRange: none)
+        press(typing, "\r", code: 36); sends(2, "Return after a backslash")
+        typing.insertText("done", replacementRange: none)
+        press(typing, "\r", code: 76, .numericPad); sends(3, "Keypad Enter")
+        typing.insertText("dropped", replacementRange: none)
+        press(typing, "\u{3}", plain: "c", code: 8, .control)
+        press(typing, "\r", code: 36); sends(3, "Return after Control-C")
         terminals.forEach { $0.terminate() }
         print("Terminal selection checks passed: text, keys and paste reach the selection; Escape ends it; replies and other terminals stay apart.")
     }
