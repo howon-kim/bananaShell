@@ -770,6 +770,8 @@ struct FavoriteTabs: View {
     var receiveGroup: (WorkspaceGroupDragPayload) -> Bool = { _ in false }
     var closeGroup: (Int) -> Void = { _ in }
     var createTerminal: () -> Void = {}
+    /// Shows a terminal in its group's grid and puts the keyboard in it.
+    var focusTerminal: (Int) -> Void = { _ in }
     private var showsAppName: Bool {
         if case .shell = state.selected { return false }
         return true
@@ -912,7 +914,7 @@ struct FavoriteTabs: View {
             .allowsHitTesting(false))
         .background(drag.target == .group(state.id, board.id) ? sessionAccent.opacity(0.14) : .clear,
                     in: Capsule())
-        .shellContextMenu { groupMenu(board) }
+        .shellContextMenu(list: { terminalUsage(board) }) { groupMenu(board) }
         .modifier(ReorderableTab(item: .group(state.id, board.id)) { source in
             guard case let .group(_, dragged) = source else { return false }
             return state.activityBoards.reorderGroup(dragged, to: board.id)
@@ -978,6 +980,23 @@ struct FavoriteTabs: View {
          .help(board.appPage == nil ? "Close group and all its terminals" : "Close " + board.title)
          .accessibilityLabel("Close group " + board.title)
          .animation(TabMotion.hover, value: revealed)
+    }
+
+    /// What each terminal of a group uses, busiest first. Nil when nothing is measured.
+    private func terminalUsage(_ board: ActivityBoard) -> ShellMenuTopList? {
+        let readings = board.slots.compactMap { state.tab(slot: $0) }.map { (tab: $0, resources: $0.groupResources ?? $0.resources) }
+        guard let total = ProcessResources.total(readings.compactMap(\.resources)) else { return nil }
+        let sorted = readings.enumerated().sorted { a, b in
+            // By the CPU use shown, so idle terminals stay in order of memory.
+            let (first, second) = (a.element.resources, b.element.resources)
+            let (cpu, otherCPU) = ((first?.cpuPercent ?? -1).rounded(), (second?.cpuPercent ?? -1).rounded())
+            if cpu != otherCPU { return cpu > otherCPU }
+            let (memory, otherMemory) = (first?.memoryBytes ?? 0, second?.memoryBytes ?? 0)
+            return memory == otherMemory ? a.offset < b.offset : memory > otherMemory
+        }.map(\.element)
+        return ShellMenuTopList(header: .init(title: board.title, subtitle: total.detail, symbol: "cpu"), lines: sorted.map { tab, resources in
+            ShellMenuLine(title: tab.label, logo: tab.programIcon, symbol: "terminal", value: resources?.compact ?? "–") { focusTerminal(tab.id) }
+        })
     }
 
     private func groupMenu(_ board: ActivityBoard) -> [BananaMenuSection] {

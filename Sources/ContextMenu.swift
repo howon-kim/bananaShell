@@ -18,11 +18,12 @@ extension BananaMenuTheme {
 
 extension View {
     /// The Banana apps' right-click menu. The sections are built when it opens.
-    func shellContextMenu(_ sections: @escaping () -> [BananaMenuSection]) -> some View {
-        overlay { ContextMenuArea(sections: sections).accessibilityHidden(true) }
+    /// `list` goes above them.
+    func shellContextMenu(list: @escaping () -> ShellMenuTopList? = { nil }, _ sections: @escaping () -> [BananaMenuSection]) -> some View {
+        overlay { ContextMenuArea(list: list, sections: sections).accessibilityHidden(true) }
             .accessibilityAction(named: Text(BananaMenuTheme.current.moreLabel)) {
                 guard let window = NSApp.keyWindow else { return }
-                ContextMenuPanel.open(sections(), at: NSPoint(x: window.frame.midX, y: window.frame.midY), over: window)
+                ContextMenuPanel.open(sections(), under: list(), at: NSPoint(x: window.frame.midX, y: window.frame.midY), over: window)
             }
     }
 }
@@ -39,6 +40,17 @@ struct ShellMenuLine {
     var isSelected = false
     var enabled = true
     let action: () -> Void
+}
+
+/// A header and a list that a right-click menu shows above its own sections.
+struct ShellMenuTopList {
+    let header: BananaMenuHeader
+    let lines: [ShellMenuLine]
+
+    fileprivate var height: CGFloat {
+        BananaMenuSection.maximumHeight(for: [.header(header)]) - BananaMenuMetrics.inset * 2
+            + ShellMenuList.height(lines, footer: nil) + BananaMenuMetrics.dividerHeight * 2
+    }
 }
 
 /// A list that scrolls when it is long, with an optional line kept below it.
@@ -174,15 +186,17 @@ struct MenuAnchorView: NSViewRepresentable {
 
 /// Marks where a menu opens. Only `ContextMenuClicks` can find it, so everything else reaches the view below.
 private struct ContextMenuArea: NSViewRepresentable {
+    let list: () -> ShellMenuTopList?
     let sections: () -> [BananaMenuSection]
 
     final class Area: NSView {
+        var list: () -> ShellMenuTopList? = { nil }
         var sections: () -> [BananaMenuSection] = { [] }
         override func hitTest(_ point: NSPoint) -> NSView? { ContextMenuClicks.probing ? super.hitTest(point) : nil }
     }
 
     func makeNSView(context: Context) -> Area { Area() }
-    func updateNSView(_ view: Area, context: Context) { view.sections = sections }
+    func updateNSView(_ view: Area, context: Context) { view.list = list; view.sections = sections }
 }
 
 /// Finds what a right-click or Control-click landed on before AppKit does: the toolbar holds
@@ -208,7 +222,7 @@ private struct ContextMenuArea: NSViewRepresentable {
         probing = false
         let point = window.convertPoint(toScreen: event.locationInWindow)
         if let area = hit as? ContextMenuArea.Area {
-            ContextMenuPanel.open(area.sections(), at: point, over: window)
+            ContextMenuPanel.open(area.sections(), under: area.list(), at: point, over: window)
             return true
         }
         if let hit, let text = textView(for: hit, in: window) {
@@ -278,11 +292,26 @@ private struct ContextMenuArea: NSViewRepresentable {
     override var canBecomeKey: Bool { Self.takesKeyboard }
     override var canBecomeMain: Bool { false }
 
-    static func open(_ sections: [BananaMenuSection], at point: NSPoint, over parent: NSWindow) {
+    static func open(_ sections: [BananaMenuSection], under list: ShellMenuTopList? = nil, at point: NSPoint, over parent: NSWindow) {
         guard sections.contains(where: { !$0.isEmpty }) else { current?.dismiss(); return }
-        open(height: BananaMenuSection.maximumHeight(for: sections), unfolded: BananaMenuSection.unfoldedHeight(for: sections),
-             at: point, over: parent) { card, close in
-            AnyView(BananaMenuSections(sections: sections, accent: .accentColor, card: card, close: close))
+        let top = list?.height ?? 0
+        // The list is above the sections but not above the pages they open, which cover the whole menu.
+        let closed = sections.map { section -> BananaMenuSection in
+            guard case .rows(let rows) = section else { return section }
+            return .rows(rows.map { .init(title: $0.title, symbol: $0.symbol, command: .perform {}) })
+        }
+        let height = max(top + BananaMenuSection.maximumHeight(for: closed), BananaMenuSection.maximumHeight(for: sections))
+        open(width: list == nil ? BananaMenuMetrics.width : 300, height: height,
+             unfolded: top + BananaMenuSection.unfoldedHeight(for: sections), at: point, over: parent) { card, close in
+            AnyView(VStack(spacing: 0) {
+                if let list {
+                    BananaMenuSections(sections: [.header(list.header)], accent: .accentColor, card: card, close: close)
+                    BananaMenuDivider()
+                    ShellMenuList(lines: list.lines, close: close)
+                    BananaMenuDivider()
+                }
+                BananaMenuSections(sections: sections, accent: .accentColor, card: card, close: close)
+            })
         }
     }
 
@@ -309,9 +338,9 @@ private struct ContextMenuArea: NSViewRepresentable {
     }
 
     /// `unfolded` is the room a submenu wants below the menu's top; it gets what the screen has.
-    private static func open(height: CGFloat, unfolded: CGFloat = 0, at point: NSPoint, over parent: NSWindow,
+    private static func open(width: CGFloat, height: CGFloat, unfolded: CGFloat = 0, at point: NSPoint, over parent: NSWindow,
                              content: @escaping (Color, @escaping () -> Void) -> AnyView) {
-        open(width: BananaMenuMetrics.width, height: height, unfolded: unfolded, near: point, over: parent, place: { size, area in
+        open(width: width, height: height, unfolded: unfolded, near: point, over: parent, place: { size, area in
             BananaMenuPlacement.resolve(clickPoint: CGPoint(x: point.x - area.minX, y: area.maxY - point.y),
                                         menuSize: size, containerSize: area.size)
         }, content: content)

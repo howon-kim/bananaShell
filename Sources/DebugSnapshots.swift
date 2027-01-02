@@ -249,7 +249,7 @@ enum DebugSnapshots {
 
     private static let menuState = WorkspaceState()
 
-    /// `--render-menu out.png WxH group|colors|card|groups|usage|processes|branches|terminal|text|toolbar`: right-clicks a view with a real
+    /// `--render-menu out.png WxH group|colors|resources|resourcecolors|card|groups|usage|processes|branches|terminal|text|toolbar`: right-clicks a view with a real
     /// event, draws the menu over it, then checks how the menu closes and that a choice runs.
     @MainActor private static func menuHost(_ kind: String) -> NSView {
         let state = menuState
@@ -264,6 +264,16 @@ enum DebugSnapshots {
                                                          wantsMouse: { false }, directory: { "/tmp" }, clearScrollback: { print("cleared") },
                                                          inCopyMode: { false })
             return view
+        }
+        if kind.hasPrefix("resource") {
+            // More than the list shows at once, the busiest last, and one not measured yet.
+            state.tabs = (0..<12).map { index in
+                TabActivity(id: index + 1, shortcutSlot: index, programIcon: index == 11 ? "claude" : nil,
+                            name: index == 11 ? "✳ Fix the release script and the notes that go with it" : "zsh \(index + 1)", status: "",
+                            directory: "~", busy: index == 11, limits: [],
+                            groupResources: index == 5 ? nil : ProcessResources(cpuPercent: index == 11 ? 142 : 0, memoryBytes: UInt64(index + 1) * 90_000_000, processCount: 2))
+            }
+            state.activityBoards = ActivityBoards(board: ActivityBoard(id: 1, grid: ActivityGrid(.columns, [3, 3, 3, 3]), slots: Array(0..<12)))
         }
         let surface = Color(nsColor: shellSurface)
         if kind == "text" {
@@ -307,7 +317,7 @@ enum DebugSnapshots {
                                                                              showPage: { _ in }, releaseFocus: {}, expand: { _ in }).background(surface)))
         }
         return NSHostingView(rootView: ThemedRoot(content: VStack(spacing: 0) {
-            FavoriteTabs(state: state, select: { _ in }).frame(height: 40)
+            FavoriteTabs(state: state, select: { _ in }, focusTerminal: { state.activityTerminal = $0 }).frame(height: 40)
             surface
         }.background(surface)))
     }
@@ -385,6 +395,7 @@ enum DebugSnapshots {
         open()
         guard let menu = ContextMenuPanel.current else { print("FAIL the menu did not open"); exit(1) }
         if kind == "colors" { choose(1) }
+        if kind == "resourcecolors" { choose(12.67) }
         if kind == "groups" { choose(2.6) }
         // Below the header (46) and two meters.
         if kind == "processes" { choose(5.13) }
@@ -415,6 +426,16 @@ enum DebugSnapshots {
         if kind == "card" {
             open(); choose(0)
             check("a choice runs", menuState.selectedTerminals.count == 3 && ContextMenuPanel.current == nil)
+        }
+        if kind == "resources" {
+            // Below the header (46) and its divider (17).
+            open(); choose(2.1)
+            check("a click on the busiest terminal shows it", menuState.activityTerminal == 12 && ContextMenuPanel.current == nil)
+        }
+        if kind == "resourcecolors" {
+            // The colors still unfold from their row, now below the nine lines and another divider.
+            open(); choose(12.67); choose(15.27)
+            check("a color is set from under the list", menuState.activityBoards.boards[0].colorScheme == TerminalTheme.defaultScheme && ContextMenuPanel.current == nil)
         }
         if kind == "branches" {
             open(); choose(0); pump(1)

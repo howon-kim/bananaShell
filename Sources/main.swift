@@ -742,7 +742,8 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
                 guard let self else { return false }
                 return self.owner?.moveGroup(payload, to: self) ?? false
             }, closeGroup: { [weak self] id in self?.closeGroup(id) },
-            createTerminal: { [weak self] in self?.newTab(nil) }))
+            createTerminal: { [weak self] in self?.newTab(nil) },
+            focusTerminal: { [weak self] in self?.focusTerminalInGrid($0) }))
         host.sizingOptions = []
         host.widthAnchor.constraint(greaterThanOrEqualToConstant: 220).isActive = true
         host.heightAnchor.constraint(equalToConstant: WorkspaceTabMetrics.trayHeight).isActive = true
