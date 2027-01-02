@@ -56,6 +56,18 @@ Quit bananaShell, or let it update itself, and your shells and processes keep ru
 
 <br clear="right">
 
+### Vertical tabs
+
+<p align="center">
+  <img src="docs/images/vertical-tabs.png" width="860" alt="bananaShell with a sidebar listing the Weather, Servers and Notes groups with their pages and terminals">
+</p>
+
+Keep the tabs along the top, or move them to a sidebar that lists every group, page and terminal. A turning yellow ring marks a Claude that is working, and a green dot one that waits for you. Drag the sidebar's edge to resize it. Make it narrow and only the group icons stay, with each group's terminals one hover away:
+
+<p align="center">
+  <img src="docs/images/vertical-tabs-slim.png" width="860" alt="The same window with a slim sidebar of group icons and the Weather group's terminals in a floating list">
+</p>
+
 ### Made for coding agents
 
 <p align="center">
@@ -116,7 +128,7 @@ Add suggestions, syntax colors, history search, Vim keys and more to zsh with on
 | <kbd>⌃</kbd><kbd>`</kbd> | Show or hide the notch terminal |
 | <kbd>⌘</kbd>-click a title bar | Select terminals to type in together |
 
-These are the defaults; you can change the keys in **Settings › Keyboard shortcuts**.
+Hold <kbd>⌘</kbd> to see the numbers on terminals, pages and groups. These are the defaults; you can change the keys in **Settings › Keyboard shortcuts**.
 
 ## Docs
 
