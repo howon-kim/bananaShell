@@ -584,6 +584,8 @@ struct ActivityBoard: Codable, Identifiable, Equatable {
     var icon: String?
     /// The page an empty group shows; it also gives the group its name and icon.
     var appPage: AppPage?
+    /// Folded in the vertical tabs. Optional so older saved boards decode without migration.
+    var isFolded: Bool?
     /// The explicit sections in slot order, with their layouts. Empty sections
     /// and out-of-range breaks drop out.
     private var sections: [(range: Range<Int>, grid: ActivityGrid)] {
@@ -911,7 +913,7 @@ struct ActivityBoards: Codable, Equatable {
         let id = boards.contains(where: { $0.id == board.id }) ? (boards.map(\.id).max() ?? 0) + 1 : board.id
         boards.append(ActivityBoard(id: id, grid: board.grid, slots: slots, page: board.page,
                                     pageBreaks: board.pageBreaks, pageGrids: board.pageGrids, customTitle: board.customTitle,
-                                    colorScheme: board.colorScheme, icon: board.icon, appPage: board.appPage))
+                                    colorScheme: board.colorScheme, icon: board.icon, appPage: board.appPage, isFolded: board.isFolded))
         selected = id
     }
 
@@ -923,6 +925,11 @@ struct ActivityBoards: Codable, Equatable {
         let name = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, let i = boards.firstIndex(where: { $0.id == id }) else { return }
         boards[i].customTitle = name
+    }
+
+    mutating func setFolded(_ id: Int, _ folded: Bool) {
+        guard let i = boards.firstIndex(where: { $0.id == id }) else { return }
+        boards[i].isFolded = folded ? true : nil
     }
 
     mutating func setIcon(_ id: Int, to icon: String?) {

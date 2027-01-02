@@ -236,7 +236,9 @@ enum DebugSnapshots {
         window.setFrameOrigin(NSScreen.main?.visibleFrame.origin ?? .zero)
         window.orderFront(nil)
         RunLoop.main.run(until: Date().addingTimeInterval(mode == "--render-menu" ? 0.8 : 2.5))
-        if mode == "--render-menu" { checkMenu(selection ?? "group", in: window, output: output) }
+        if mode == "--render-menu", selection == "tabs" {
+            if args.contains("--check") { checkVerticalTabs(in: window) }
+        } else if mode == "--render-menu" { checkMenu(selection ?? "group", in: window, output: output) }
         typealias Capture = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?
         guard let handle = dlopen("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics", RTLD_NOW),
               let symbol = dlsym(handle, "CGWindowListCreateImage"),
@@ -249,7 +251,7 @@ enum DebugSnapshots {
 
     private static let menuState = WorkspaceState()
 
-    /// `--render-menu out.png WxH group|colors|resources|resourcecolors|card|groups|usage|processes|branches|terminal|text|toolbar`: right-clicks a view with a real
+    /// `--render-menu out.png WxH group|colors|resources|resourcecolors|card|groups|usage|processes|branches|terminal|text|toolbar|tabs`: right-clicks a view with a real
     /// event, draws the menu over it, then checks how the menu closes and that a choice runs.
     @MainActor private static func menuHost(_ kind: String) -> NSView {
         let state = menuState
@@ -306,6 +308,7 @@ enum DebugSnapshots {
                                         limits: ["5-hour: 79% left · resets in 2h", "Weekly: 8% left · resets in 3d"],
                                         resources: ProcessResources(cpuPercent: 42, memoryBytes: 187_700_000, processCount: 3), pid: getppid())
         }
+        if kind == "tabs" { return tabsHost(state) }
         if kind == "branches" {
             // The branches of the repository this was started in, which the check switches.
             let folder = FileManager.default.currentDirectoryPath
@@ -320,6 +323,93 @@ enum DebugSnapshots {
             FavoriteTabs(state: state, select: { _ in }, focusTerminal: { state.activityTerminal = $0 }).frame(height: 40)
             surface
         }.background(surface)))
+    }
+
+    /// Three groups, one folded and one with two pages. `-verticalTabs YES` shows the tree.
+    @MainActor private static func tabsHost(_ state: WorkspaceState) -> NSView {
+        let names = ["✳ Fix checkout totals", "npm run dev", "✳ Review cart tests", "zsh", "~/Developer/bench", "server logs", "✳ Draft setup guide", "zsh"]
+        state.tabs = names.enumerated().map { index, name in
+            let resources = ProcessResources(cpuPercent: index == 1 ? 96 : 2, memoryBytes: 210_000_000, processCount: 2)
+            return TabActivity(id: index + 1, shortcutSlot: index, programIcon: name.hasPrefix("✳") ? "claude" : nil, name: name, status: "",
+                               directory: "~/Developer", busy: index < 3, limits: [], resources: resources, groupResources: resources)
+        }
+        state.activityBoards = ActivityBoards(board: ActivityBoard(id: 1, grid: .quad, slots: Array(0..<6), customTitle: "Storefront", icon: "claude"))
+        state.activityBoards.receiveGroup(ActivityBoard(id: 2, slots: [6], customTitle: "Handbook"), slots: [6])
+        state.activityBoards.receiveGroup(ActivityBoard(id: 3, slots: [7], customTitle: "Servers"), slots: [7])
+        if let last = state.activityBoards.boards.last { state.activityBoards.setFolded(last.id, true) }
+        if let first = state.activityBoards.boards.first { state.activityBoards.select(first.id) }
+        state.selected = .activity
+        state.activityTerminal = 1
+        state.unseenAlerts = [3: 1, 8: 2]
+        func tabs(_ placement: FavoriteTabs.Placement) -> FavoriteTabs {
+            FavoriteTabs(placement: placement, state: state, select: { state.selected = $0 },
+                         receiveDrop: { tabDrops.append("\($0.slots) to group \($1)"); return true },
+                         focusTerminal: { state.activityTerminal = $0 },
+                         receiveTerminal: { tabDrops.append("\($0.slots) to terminal \($2)"); return true })
+        }
+        return NSHostingView(rootView: ThemedRoot(content: VStack(spacing: 0) {
+            tabs(.titleBar).frame(height: 40)
+            HStack(spacing: 0) {
+                if UserDefaults.standard.verticalTabs {
+                    tabs(.sidebar).frame(width: VerticalTabs.width).background(Color.primary.opacity(0.04))
+                }
+                ActivityPanel(state: state, terminalView: { _ in nil }, close: { _ in }, create: { _ in },
+                              showPage: { _ in }, releaseFocus: {}, expand: { _ in })
+            }
+        }.background(Color(nsColor: shellSurface))))
+    }
+
+    private static var tabDrops: [String] = []
+
+    /// `--render-menu out.png 1100x620 tabs --check`: works the tree with real events. It changes
+    /// the `verticalTabs` setting, so run it from a build with a different bundle ID.
+    @MainActor private static func checkVerticalTabs(in window: NSWindow) {
+        func pump(_ seconds: Double) {
+            let end = Date().addingTimeInterval(seconds)
+            while Date() < end {
+                if let event = NSApp.nextEvent(matching: .any, until: Date().addingTimeInterval(0.02), inMode: .default, dequeue: true) { NSApp.sendEvent(event) }
+            }
+        }
+        func send(_ type: NSEvent.EventType, _ x: CGFloat, _ top: CGFloat) {
+            guard let event = NSEvent.mouseEvent(with: type, location: NSPoint(x: x, y: window.frame.height - top), modifierFlags: [],
+                                                 timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                                                 context: nil, eventNumber: 0, clickCount: 1, pressure: 1) else { return }
+            NSApp.postEvent(event, atStart: false)
+            pump(0.03)
+        }
+        func click(_ x: CGFloat, _ top: CGFloat) { send(.leftMouseDown, x, top); send(.leftMouseUp, x, top); pump(0.5) }
+        func drag(_ x: CGFloat, from start: CGFloat, to end: CGFloat) {
+            send(.leftMouseDown, x, start)
+            for step in 1...8 { send(.leftMouseDragged, x, start + (end - start) * CGFloat(step) / 8) }
+            pump(0.3)
+            send(.leftMouseUp, x, end)
+            pump(0.6)
+        }
+        var failed = false
+        func expect(_ passed: Bool, _ what: String) { print(passed ? "ok  " : "FAIL", what); if !passed { failed = true } }
+        pump(0.1)
+        for _ in 0..<20 where !window.isVisible { window.orderFront(nil); pump(0.1) }
+        let state = menuState
+        func order() -> [String] { state.activityBoards.boards.map(\.title) }
+        click(90, 145)
+        expect(state.activityTerminal == 2, "click focuses a terminal")
+        click(18, 62)
+        expect(state.activityBoards.boards[0].isFolded == true, "chevron folds the group")
+        click(18, 62)
+        expect(state.activityBoards.boards[0].isFolded == nil, "chevron unfolds the group")
+        click(60, 228)
+        expect(state.activityBoards.current.page == 1, "page label shows the page")
+        drag(90, from: 203, to: 116)
+        expect(tabDrops.last == "[3] to terminal 0", "terminal reorders in its page: \(tabDrops)")
+        drag(90, from: 203, to: 387)
+        expect(tabDrops.last == "[3] to group \(state.activityBoards.boards[2].id)", "terminal moves to another group: \(tabDrops)")
+        drag(90, from: 320, to: 45)
+        expect(order() == ["Handbook", "Storefront", "Servers"], "group reorders: \(order())")
+        click(15, 20)
+        expect(!UserDefaults.standard.verticalTabs, "button returns the tabs to the top")
+        click(window.frame.width - 15, 20)
+        expect(UserDefaults.standard.verticalTabs, "button brings the sidebar back")
+        if failed { exit(1) }
     }
 
     @MainActor private static func checkMenu(_ kind: String, in window: NSWindow, output: URL) {

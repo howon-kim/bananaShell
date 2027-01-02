@@ -759,7 +759,91 @@ struct AlertCountBadge: View {
     }
 }
 
+/// Groups and terminals in a sidebar instead of along the top.
+enum VerticalTabs {
+    static let key = "verticalTabs"
+    static let width: CGFloat = 244
+    static let rowHeight: CGFloat = 28
+
+    static func toggle() { UserDefaults.standard.verticalTabs.toggle() }
+}
+
+extension UserDefaults {
+    /// Named as its key, so changes to it can be observed.
+    @objc dynamic var verticalTabs: Bool {
+        get { bool(forKey: VerticalTabs.key) }
+        set { set(newValue, forKey: VerticalTabs.key) }
+    }
+}
+
+/// A window with its tabs along the top or down the side, drawn with the rounded
+/// corners and light line of the tabs around it.
+private struct TabPlacementIcon: View {
+    let sidebar: Bool
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: 4, style: .continuous)
+            .strokeBorder(lineWidth: 1.2)
+            .overlay(alignment: sidebar ? .leading : .top) {
+                Capsule()
+                    .frame(width: sidebar ? 2.5 : nil, height: sidebar ? nil : 2.5)
+                    .padding(3)
+            }
+            .frame(width: 16, height: 13)
+    }
+}
+
+/// Switches between the two places for tabs. The icon shows where they will go.
+/// A round tray of its own, the same as the one that holds the groups.
+private struct TabPlacementButton: View {
+    let vertical: Bool
+
+    var body: some View {
+        let title = vertical ? "Show Tabs Along the Top" : "Show Tabs in a Sidebar"
+        Button { VerticalTabs.toggle() } label: {
+            TabPlacementIcon(sidebar: !vertical)
+                .foregroundStyle(Color.primary.opacity(0.72))
+                .frame(width: WorkspaceTabMetrics.height, height: WorkspaceTabMetrics.height)
+        }
+        .buttonStyle(HoverButtonStyle(cornerRadius: WorkspaceTabMetrics.height / 2))
+        .capsuleTray()
+        .help(title).accessibilityLabel(title)
+    }
+
+    static let width = WorkspaceTabMetrics.trayHeight
+}
+
+/// Reports how far a view is from its window's left edge, which the title bar
+/// changes when it makes room for the window buttons.
+private struct WindowLeadingReader: NSViewRepresentable {
+    let changed: (CGFloat) -> Void
+
+    final class Reader: NSView {
+        var changed: ((CGFloat) -> Void)?
+        private var last: CGFloat?
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); report() }
+        override func layout() { super.layout(); report() }
+        func report() {
+            guard window != nil else { return }
+            let x = convert(bounds, to: nil).minX
+            guard x != last else { return }
+            last = x
+            DispatchQueue.main.async { [weak self] in self?.changed?(x) }
+        }
+    }
+
+    func makeNSView(context: Context) -> Reader { Reader() }
+    func updateNSView(_ view: Reader, context: Context) { view.changed = changed; view.report() }
+}
+
+/// The groups: along the title bar, or as a tree with their terminals in the sidebar.
+/// With the tree showing, the title bar names the current group.
 struct FavoriteTabs: View {
+    enum Placement { case titleBar, sidebar }
+    var placement = Placement.titleBar
+    @AppStorage(VerticalTabs.key) private var vertical = false
+    @ObservedObject private var held = HeldModifiers.shared
     @ObservedObject private var drag = WorkspaceTabDrag.shared
     @ObservedObject private var navigationKeys = NavigationKeys.shared
     @ObservedObject var state: WorkspaceState
@@ -772,12 +856,17 @@ struct FavoriteTabs: View {
     var createTerminal: () -> Void = {}
     /// Shows a terminal in its group's grid and puts the keyboard in it.
     var focusTerminal: (Int) -> Void = { _ in }
+    var closeTerminal: (Int) -> Void = { _ in }
+    var receivePage: (WorkspaceDragPayload, Int, Int) -> Bool = { _, _, _ in false }
+    var receiveTerminal: (WorkspaceDragPayload, Int, Int) -> Bool = { _, _, _ in false }
     private var showsAppName: Bool {
         if case .shell = state.selected { return false }
         return true
     }
     @State private var renaming: ActivityBoard?
     @State private var pointerGroupID: Int?
+    @State private var pointerTerminalID: Int?
+    @State private var titleBarLeading: CGFloat = 0
     @State private var groupDockContentWidth: CGFloat = 0
 
     private func showBoard(_ id: Int) {
@@ -787,6 +876,25 @@ struct FavoriteTabs: View {
     }
 
     var body: some View {
+        content
+        .sheet(item: $renaming) { board in
+            // A sheet does not inherit the theme's accent.
+            ThemedRoot(content: EditBoardSheet(board: board) { name, icon in
+                // An untouched default name stays automatic.
+                if name != board.title { state.activityBoards.rename(board.id, to: name) }
+                state.activityBoards.setIcon(board.id, to: icon)
+            })
+        }
+    }
+
+    @ViewBuilder private var content: some View {
+        switch placement {
+        case .titleBar: if vertical { titleRow } else { tabRow }
+        case .sidebar: if vertical { tree }
+        }
+    }
+
+    private var tabRow: some View {
         GeometryReader { geometry in
             let showName = geometry.size.width >= 490 && showsAppName
             let showDirectory = geometry.size.width >= 680 && !state.titleDirectory.isEmpty
@@ -804,17 +912,11 @@ struct FavoriteTabs: View {
                     }
                 }
                 primaryRow.padding(.leading, showName || showDirectory ? 5 : 0)
+                // In line with the cards' right edge.
+                TabPlacementButton(vertical: false).padding(.trailing, 6)
             }.frame(maxHeight: .infinity)
         }
         .buttonStyle(HoverButtonStyle())
-        .sheet(item: $renaming) { board in
-            // A sheet does not inherit the theme's accent.
-            ThemedRoot(content: EditBoardSheet(board: board) { name, icon in
-                // An untouched default name stays automatic.
-                if name != board.title { state.activityBoards.rename(board.id, to: name) }
-                state.activityBoards.setIcon(board.id, to: icon)
-            })
-        }
     }
 
     /// One number per page, right of the group name; the shown page is marked.
@@ -931,14 +1033,21 @@ struct FavoriteTabs: View {
         if let index { help += GridTabKind.group.hint(at: index) }
         if alerts > 0 { help += " · " + AlertCountBadge.label(alerts) }
         if let resources { help += "\n" + resources.detail }
-        return groupLabel(board, index: index, alerts: alerts, resources: resources, selected: selected)
-            .padding(.leading, 10)
+        let inTree = placement == .sidebar
+        // An open group shows them on its terminals.
+        let shownAlerts = inTree && board.isFolded != true ? 0 : alerts
+        return groupLabel(board, index: index, alerts: shownAlerts, resources: resources, selected: selected)
+            .padding(.leading, inTree ? 2 : 10)
             .padding(.trailing, 2)
-            .frame(maxWidth: 210).frame(height: WorkspaceTabMetrics.height)
-            .fixedSize(horizontal: true, vertical: false)
+            .frame(maxWidth: inTree ? .infinity : 210, alignment: .leading)
+            .frame(height: inTree ? VerticalTabs.rowHeight + 4 : WorkspaceTabMetrics.height)
+            .fixedSize(horizontal: !inTree, vertical: false)
             .contentShape(Rectangle())
             .overlay {
-                GroupTabDragArea(title: board.title, terminalCount: board.slots.count, select: { showBoard(board.id) },
+                GroupTabDragArea(title: board.title, terminalCount: board.slots.count, select: {
+                                     if inTree { fold(board, false) }
+                                     showBoard(board.id)
+                                 },
                                  rename: { renaming = board }, detach: { detach(board.id, $0) },
                                  payload: WorkspaceGroupDragPayload(sourceWindow: state.id, sourceGroup: board.id),
                                  receiveGroup: receiveGroup,
@@ -1052,6 +1161,304 @@ struct FavoriteTabs: View {
         }
     }
 
+    // MARK: Vertical tabs
+
+    private func fold(_ board: ActivityBoard, _ folded: Bool) {
+        guard (board.isFolded == true) != folded else { return }
+        withAnimation(TabMotion.settle) { state.activityBoards.setFolded(board.id, folded) }
+    }
+
+    /// The title bar beside the sidebar: what the window shows, starting where its content does.
+    private var titleRow: some View {
+        let board = state.activityBoards.current
+        let page = state.showsGroupPage ? nil : AppPage.allCases.first { $0.tab == state.selected }
+        return HStack(spacing: 7) {
+            TabPlacementButton(vertical: true)
+            Color.clear.frame(width: max(0, VerticalTabs.width - titleBarLeading - TabPlacementButton.width), height: 1)
+            if let icon = board.icon, page == nil { ProgramLogo(name: icon, size: 13) }
+            else if let symbol = page?.icon ?? board.appPage?.icon {
+                Image(systemName: symbol).font(.system(size: 11, weight: .medium)).accessibilityHidden(true)
+            }
+            Text(verbatim: page?.title ?? board.title).tabTypography(.selectedGroup).lineLimit(1)
+            if !state.titleDirectory.isEmpty {
+                Text(verbatim: state.titleDirectory).font(TabTypography.path(size: NSFont.systemFontSize)).foregroundStyle(.secondary)
+                    .lineLimit(1).truncationMode(.middle).help(state.titleDirectory)
+            }
+            Spacer(minLength: 0)
+        }
+        .frame(maxHeight: .infinity)
+        .background(WindowLeadingReader { titleBarLeading = $0 })
+    }
+
+    private var tree: some View {
+        VStack(spacing: 0) {
+            ScrollViewReader { proxy in
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(spacing: 6) {
+                        ForEach(state.activityBoards.boards) { treeGroup($0) }
+                    }
+                    .padding(.horizontal, 8).padding(.vertical, 6)
+                    .animation(TabMotion.settle, value: state.activityBoards.boards.map(\.slots))
+                }
+                .onAppear { scrollToCurrent(proxy) }
+                .onChange(of: state.activityBoards.selected) { _ in scrollToCurrent(proxy) }
+                .onChange(of: state.activityTerminal) { _ in scrollToCurrent(proxy) }
+            }
+            Divider()
+            treeFooter
+        }
+        .overlay(RoundedRectangle(cornerRadius: SurfaceRadius.tab, style: .continuous)
+            .strokeBorder(drag.groupTarget == state.id ? sessionAccent : .clear, lineWidth: 2)
+            .padding(3).allowsHitTesting(false))
+    }
+
+    private enum TreeAnchor: Hashable { case group(Int), terminal(Int) }
+
+    private func scrollToCurrent(_ proxy: ScrollViewProxy) {
+        let board = state.activityBoards.current
+        if board.isFolded != true, let id = state.activityTerminal { proxy.scrollTo(TreeAnchor.terminal(id)) }
+        else { proxy.scrollTo(TreeAnchor.group(board.id)) }
+    }
+
+    private var treeFooter: some View {
+        HStack(spacing: 4) {
+            Button(action: createTerminal) {
+                HStack(spacing: 7) {
+                    Image(systemName: "plus").font(.system(size: 11, weight: .semibold))
+                    Text("New Terminal").tabTypography(.title(selected: false))
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 9).frame(height: VerticalTabs.rowHeight)
+            }
+            .help("New terminal in this group")
+            Button { state.activityBoards.add(); showBoard(state.activityBoards.selected) } label: {
+                Image(systemName: "folder.badge.plus").font(.system(size: 12, weight: .medium))
+                    .frame(width: VerticalTabs.rowHeight, height: VerticalTabs.rowHeight)
+            }
+            .help("New group").accessibilityLabel("New group")
+        }
+        .buttonStyle(HoverButtonStyle(cornerRadius: SurfaceRadius.tab))
+        .foregroundStyle(.secondary)
+        .padding(8)
+    }
+
+    private func treeGroup(_ board: ActivityBoard) -> some View {
+        VStack(spacing: 1) {
+            treeGroupRow(board).id(TreeAnchor.group(board.id))
+            if board.isFolded != true, !board.slots.isEmpty {
+                treePages(board)
+                    .padding(.leading, 7)
+                    .overlay(alignment: .leading) {
+                        Rectangle().fill(Color.primary.opacity(0.10)).frame(width: 1)
+                    }
+                    .padding(.leading, 13)
+            }
+        }
+        .modifier(TabDragSource(lifted: drag.groupPayload == WorkspaceGroupDragPayload(sourceWindow: state.id, sourceGroup: board.id)))
+        .modifier(ReorderableTab(item: .group(state.id, board.id), vertical: true) { source in
+            guard case let .group(_, dragged) = source else { return false }
+            return state.activityBoards.reorderGroup(dragged, to: board.id)
+        })
+        .transition(TabMotion.insertion)
+    }
+
+    private func treeGroupRow(_ board: ActivityBoard) -> some View {
+        let selected = (state.selected.showsTerminals || state.showsGroupPage) && state.activityBoards.selected == board.id
+        let hovered = pointerGroupID == board.id
+        let targeted = drag.target == .group(state.id, board.id)
+        return HStack(spacing: 0) {
+            foldButton(board)
+            groupTitle(board, selected: selected)
+            groupCloseButton(board, revealed: hovered)
+        }
+        .modifier(TreeRowFace(selected: false, hovered: hovered, outline: targeted ? sessionAccent : nil))
+        .onHover { inside in
+            if inside { pointerGroupID = board.id }
+            else if pointerGroupID == board.id { pointerGroupID = nil }
+        }
+        .shellContextMenu(list: { terminalUsage(board) }) { groupMenu(board) }
+    }
+
+    private func foldButton(_ board: ActivityBoard) -> some View {
+        let folded = board.isFolded == true
+        let title = (folded ? "Expand " : "Collapse ") + board.title
+        return Button { fold(board, !folded) } label: {
+            Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold))
+                .rotationEffect(.degrees(folded ? 0 : 90))
+                .foregroundStyle(.secondary)
+                .frame(width: 20, height: VerticalTabs.rowHeight)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        // An empty group, or one of the app's pages, has nothing to unfold.
+        .opacity(board.slots.isEmpty ? 0 : 1).disabled(board.slots.isEmpty)
+        .help(title).accessibilityLabel(title)
+    }
+
+    @ViewBuilder private func treePages(_ board: ActivityBoard) -> some View {
+        let pages = board.paginatedSlots.map(Array.init)
+        if board.isAllSingle || pages.count < 2 {
+            VStack(spacing: 1) {
+                ForEach(board.slots.compactMap { state.tab(slot: $0) }) { treeTerminal($0, board: board, page: nil) }
+            }
+        } else {
+            VStack(spacing: 1) {
+                ForEach(Array(pages.enumerated()), id: \.element.first) { page, slots in
+                    VStack(spacing: 1) {
+                        treePageLabel(page, slots: slots, board: board)
+                        ForEach(slots.compactMap { state.tab(slot: $0) }) { treeTerminal($0, board: board, page: page) }
+                    }
+                    .modifier(ReorderableTab(item: .page(state.id, board.id, page), pageSlots: slots, vertical: true) { source in
+                        guard case let .page(_, _, from) = source else { return false }
+                        return state.activityBoards.reorderPage(in: board.id, from: from, to: page)
+                    })
+                }
+            }
+        }
+    }
+
+    private func showPage(_ page: Int, of board: ActivityBoard) {
+        showBoard(board.id)
+        state.activityBoards.setPage(page)
+    }
+
+    private func treePageLabel(_ page: Int, slots: [Int], board: ActivityBoard) -> some View {
+        let current = board.id == state.activityBoards.selected && page == board.page
+        let targeted = drag.target == .page(state.id, board.id, page)
+        let holdsKey = current || board.id == state.activityBoards.selected
+        return HStack(spacing: 6) {
+            Text("Page \(page + 1)").tabTypography(.badge).monospacedDigit()
+                .foregroundStyle(current ? Color.primary.opacity(0.8) : Color.secondary)
+            Spacer(minLength: 0)
+            if holdsKey, held.holds(navigationKeys.modifier(.page)), let shortcut = GridTabKind.page.shortcut(at: page) {
+                TabShortcutLabel(keys: shortcut).opacity(0.7)
+            }
+        }
+        .padding(.horizontal, 8).frame(height: 22)
+        .contentShape(Rectangle())
+        .overlay {
+            WorkspaceItemDragArea(title: "Page \(page + 1)", payload: WorkspaceDragPayload(
+                sourceWindow: state.id, sourceGroup: board.id, slots: slots, isPage: true),
+                dropTarget: .page(state.id, board.id, page), receive: { receivePage($0, board.id, page) }) {
+                showPage(page, of: board)
+            }.accessibilityHidden(true)
+        }
+        .overlay(RoundedRectangle(cornerRadius: SurfaceRadius.tab, style: .continuous)
+            .strokeBorder(targeted ? sessionAccent : .clear, lineWidth: 1.5).allowsHitTesting(false))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Page \(page + 1) of \(board.pageCount)")
+        .accessibilityAddTraits(current ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAction { showPage(page, of: board) }
+    }
+
+    private func isShown(_ tab: TabActivity, in board: ActivityBoard) -> Bool {
+        guard board.id == state.activityBoards.selected else { return false }
+        let alone = board.visibleGrid == .single && board.visibleSlots.first == tab.shortcutSlot
+        return state.selected == .shell(tab.id) || (state.selected == .activity && (state.activityTerminal == tab.id || alone))
+    }
+
+    private func treeTerminal(_ tab: TabActivity, board: ActivityBoard, page: Int?) -> some View {
+        let hovered = pointerTerminalID == tab.id
+        let selected = isShown(tab, in: board)
+        let targeted = drag.target == .terminal(state.id, board.id, tab.shortcutSlot)
+        let outline: Color? = targeted ? sessionAccent : state.hasUnseenAlerts(tab.id) ? AlertCountBadge.outline
+            : state.selectedTerminals.contains(tab.id) ? sessionAccent : nil
+        let lifted = drag.payload.map { $0.sourceWindow == state.id && $0.slots.contains(tab.shortcutSlot) } ?? false
+        return HStack(spacing: 0) {
+            treeTerminalTitle(tab, board: board, selected: selected)
+            if hovered {
+                Button { closeTerminal(tab.id) } label: { TabActionIcon(width: 19, height: 19, glyph: 7.5) }
+                    .buttonStyle(.plain)
+                    .help("Close tab").accessibilityLabel("Close " + tab.label)
+                    .padding(.trailing, 4)
+            }
+        }
+        .modifier(TreeRowFace(selected: selected, hovered: hovered, outline: outline))
+        .onHover { inside in
+            if inside { pointerTerminalID = tab.id }
+            else if pointerTerminalID == tab.id { pointerTerminalID = nil }
+        }
+        .modifier(TabDragSource(lifted: lifted))
+        .modifier(ReorderableTab(item: .terminal(state.id, board.id, tab.shortcutSlot), page: page, vertical: true) { source in
+            guard case let .terminal(_, _, slot) = source else { return false }
+            return place(WorkspaceDragPayload(sourceWindow: state.id, sourceGroup: board.id, slots: [slot], isPage: false), at: tab, in: board)
+        })
+        .id(TreeAnchor.terminal(tab.id))
+    }
+
+    private func treeTerminalTitle(_ tab: TabActivity, board: ActivityBoard, selected: Bool) -> some View {
+        let isCurrentGroup = board.id == state.activityBoards.selected
+        let shortcut = isCurrentGroup ? state.terminalShortcutIndex(for: tab.shortcutSlot) : nil
+        return treeTerminalLabel(tab, shortcut: shortcut, selected: selected)
+            .overlay {
+                WorkspaceItemDragArea(title: tab.name, payload: WorkspaceDragPayload(
+                    sourceWindow: state.id, sourceGroup: board.id, slots: [tab.shortcutSlot], isPage: false),
+                    dropTarget: .terminal(state.id, board.id, tab.shortcutSlot), receive: { place($0, at: tab, in: board) },
+                    commandSelect: { state.toggleSelection(tab.id) }) {
+                    state.clickOutsideSelection(tab.id)
+                    focusTerminal(tab.id)
+                }.accessibilityHidden(true)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityValue(state.alertLabel(for: tab.id))
+            .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+            .accessibilityAction { focusTerminal(tab.id) }
+            .accessibilityAction(named: Text("Toggle selection")) { state.toggleSelection(tab.id) }
+            .help(tab.details)
+    }
+
+    private func treeTerminalLabel(_ tab: TabActivity, shortcut: Int?, selected: Bool) -> some View {
+        HStack(spacing: 7) {
+            tab.icon(fallback: "terminal", size: 14)
+                .font(.system(size: 11)) // typography: system — sizes the SF Symbol fallback of a program logo
+                .foregroundStyle(selected ? sessionAccent : Color.secondary)
+                .frame(width: 15)
+                .accessibilityHidden(true)
+            tab.titleLabel(selected: selected)
+                .foregroundStyle(selected ? Color.primary : Color.primary.opacity(0.78))
+                .lineLimit(1).truncationMode(.tail)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if let resources = tab.resources, resources.isHot {
+                Text(verbatim: resources.cpuLabel).tabTypography(.badge).monospacedDigit().foregroundStyle(.orange)
+                    .accessibilityLabel("CPU " + resources.cpuLabel)
+            }
+            if let shortcut, held.holds(navigationKeys.modifier(.terminal)), ShellTabShortcuts.keys.indices.contains(shortcut) {
+                TabShortcutLabel(keys: navigationKeys.modifier(.terminal).symbol + ShellTabShortcuts.keys[shortcut])
+            } else if tab.busy {
+                Circle().fill(Color.green).frame(width: 6, height: 6)
+                    .accessibilityLabel("Running")
+            }
+        }
+        .padding(.horizontal, 8)
+        .frame(height: VerticalTabs.rowHeight)
+        .contentShape(Rectangle())
+    }
+
+    /// Puts a dragged terminal in the place of `tab`.
+    private func place(_ payload: WorkspaceDragPayload, at tab: TabActivity, in board: ActivityBoard) -> Bool {
+        // One terminal to a page: the order of the tabs is the order of the pages.
+        if payload.sourceWindow == state.id, payload.sourceGroup == board.id, board.isAllSingle, let slot = payload.slots.first,
+           let from = board.page(containing: slot), let to = board.page(containing: tab.shortcutSlot) {
+            return state.activityBoards.reorderPage(in: board.id, from: from, to: to)
+        }
+        return receiveTerminal(payload, board.id, tab.shortcutSlot)
+    }
+}
+
+/// A row of the vertical tabs: tinted when selected, a soft fill on hover.
+private struct TreeRowFace: ViewModifier {
+    let selected: Bool
+    let hovered: Bool
+    let outline: Color?
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: SurfaceRadius.tab, style: .continuous)
+        return content
+            .background(selected ? sessionAccent.opacity(0.18) : Color.primary.opacity(hovered ? 0.065 : 0), in: shape)
+            .overlay(shape.strokeBorder(outline ?? (selected ? sessionAccent.opacity(0.45) : .clear), lineWidth: outline == nil ? 1 : 1.5)
+                .allowsHitTesting(false))
+            .contentShape(shape)
+    }
 }
 
 // A group moves intact to an existing window, or detaches when dropped outside.
@@ -1190,6 +1597,8 @@ private final class WorkspaceTabDrag: ObservableObject {
 
     struct Reorder: Equatable {
         let source: Target
+        /// Along a column, where offsets go down, instead of along a row.
+        let vertical: Bool
         /// The tab whose place the dragged one takes; the source itself at first.
         var target: Target
         var position: Int
@@ -1254,7 +1663,12 @@ private final class WorkspaceTabDrag: ObservableObject {
     func grab(_ point: NSPoint) {
         grabOffset = nil
         guard let tab = sourceTab, let frame = tab.screenFrame, frame.contains(point) else { return }
-        grabOffset = point.x - frame.minX
+        grabOffset = tab.vertical ? frame.maxY - point.y : point.x - frame.minX
+    }
+
+    /// Turns a column on its side, top to the left, so it reorders like a row.
+    private static func along(_ frame: CGRect, vertical: Bool) -> CGRect {
+        vertical ? CGRect(x: -frame.maxY, y: frame.minX, width: frame.height, height: frame.width) : frame
     }
 
     /// Follows the pointer along the dragged tab's own row: the others make room
@@ -1268,10 +1682,13 @@ private final class WorkspaceTabDrag: ObservableObject {
     private func reorder(at point: NSPoint) -> Reorder? {
         guard let tab = sourceTab, let source = tab.item, let window = tab.window, window.attachedSheet == nil,
               frontWindow(at: point) === window else { return nil }
+        let vertical = tab.vertical
+        let screenPoint = point
+        let point = vertical ? NSPoint(x: -screenPoint.y, y: screenPoint.x) : screenPoint
         let row = tabs.allObjects.compactMap { other -> (item: Target, frame: CGRect)? in
             guard other.window === window, let item = other.item, other.sharesRow(with: tab),
                   let frame = other.screenFrame else { return nil }
-            return (item, frame)
+            return (item, Self.along(frame, vertical: vertical))
         }.sorted { $0.frame.minX < $1.frame.minX }
         guard let origin = row.firstIndex(where: { $0.item == source }) else { return nil }
         let frames = row.map(\.frame), frame = frames[origin]
@@ -1279,10 +1696,13 @@ private final class WorkspaceTabDrag: ObservableObject {
         guard point.y >= extent.minY - 6, point.y <= extent.maxY + 6 else { return nil }
         // Past either end the tab stays at that end, unless something else there
         // takes the drop, such as another page's tabs.
-        let visible = tab.enclosingScrollView.map { window.convertToScreen($0.convert($0.bounds, to: nil)) } ?? extent
+        let visible = tab.enclosingScrollView.map {
+            Self.along(window.convertToScreen($0.convert($0.bounds, to: nil)), vertical: vertical)
+        } ?? extent
         guard visible.minX <= point.x, point.x <= visible.maxX else { return nil }
-        if let payload, !payload.isPage, point.x < extent.minX || point.x > extent.maxX {
-            guard let list = destination(at: point, payload: payload)?.dropTarget,
+        // In a column another group is there instead, which takes pages too.
+        if let payload, vertical || !payload.isPage, point.x < extent.minX || point.x > extent.maxX {
+            guard let list = destination(at: screenPoint, payload: payload)?.dropTarget,
                   case let .list(listWindow, group, page) = list,
                   listWindow == payload.sourceWindow, group == payload.sourceGroup,
                   tab.page == nil || tab.page == page else { return nil }
@@ -1290,7 +1710,7 @@ private final class WorkspaceTabDrag: ObservableObject {
         let travel = point.x - (grabOffset ?? frame.width / 2) - frame.minX
         let position = TabRowReorder.target(frames, origin: origin, current: reorder?.position ?? origin, travel: travel)
         let offsets = TabRowReorder.offsets(frames, origin: origin, target: position)
-        return Reorder(source: source, target: row[position].item, position: position,
+        return Reorder(source: source, vertical: vertical, target: row[position].item, position: position,
                        offsets: Dictionary(zip(row.map(\.item), offsets), uniquingKeysWith: { first, _ in first }))
     }
 
@@ -1305,7 +1725,8 @@ private final class WorkspaceTabDrag: ObservableObject {
         return withTransaction(transaction) {
             end(animated: false)
             guard commit(reorder.source) else { return nil }
-            return NSRect(x: frame.minX + (reorder.offsets[reorder.source] ?? 0), y: frame.minY,
+            let offset = reorder.offsets[reorder.source] ?? 0
+            return NSRect(x: frame.minX + (reorder.vertical ? 0 : offset), y: frame.minY - (reorder.vertical ? offset : 0),
                           width: min(frame.width, BrowserTabMetrics.width), height: frame.height)
         }
     }
@@ -1348,6 +1769,7 @@ private struct ReorderableTabArea: NSViewRepresentable {
     let item: WorkspaceTabDrag.Target
     var page: Int?
     var pageSlots: [Int] = []
+    var vertical = false
     let commit: (WorkspaceTabDrag.Target) -> Bool
 
     final class Area: NSView {
@@ -1356,6 +1778,8 @@ private struct ReorderableTabArea: NSViewRepresentable {
         /// row is one list across pages.
         var page: Int?
         var pageSlots: [Int] = []
+        /// In a column of the vertical tabs.
+        var vertical = false
         var commit: ((WorkspaceTabDrag.Target) -> Bool)?
         var screenFrame: NSRect? { window?.convertToScreen(convert(bounds, to: nil)) }
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
@@ -1385,6 +1809,7 @@ private struct ReorderableTabArea: NSViewRepresentable {
         view.item = item
         view.page = page
         view.pageSlots = pageSlots
+        view.vertical = vertical
         view.commit = commit
     }
 }
@@ -1397,13 +1822,15 @@ private struct ReorderableTab: ViewModifier {
     var page: Int?
     var pageSlots: [Int] = []
     var zIndex: Double = 0
+    var vertical = false
     /// Moves the given tab to this one's place.
     let commit: (WorkspaceTabDrag.Target) -> Bool
 
     func body(content: Content) -> some View {
-        content
-            .offset(x: drag.reorder?.offsets[item] ?? 0)
-            .background(ReorderableTabArea(item: item, page: page, pageSlots: pageSlots, commit: commit))
+        let offset = drag.reorder?.offsets[item] ?? 0
+        return content
+            .offset(x: vertical ? 0 : offset, y: vertical ? offset : 0)
+            .background(ReorderableTabArea(item: item, page: page, pageSlots: pageSlots, vertical: vertical, commit: commit))
             // The others pass over the outline.
             .zIndex(drag.reorder?.source == item ? -1 : zIndex)
     }

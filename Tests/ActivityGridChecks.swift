@@ -126,6 +126,16 @@ struct ActivityGridChecks {
         receiving.insert(2)
         let existing = receiving.boards
         receiving.receiveGroup(detached, slots: [3, 4])
+        // A group folded in the vertical tabs stays so when saved and when it moves to another window.
+        var folding = ActivityBoards()
+        folding.setFolded(1, true)
+        let refolded = try! JSONDecoder().decode(ActivityBoards.self, from: JSONEncoder().encode(folding))
+        precondition(refolded.current.isFolded == true)
+        var foldedElsewhere = ActivityBoards()
+        foldedElsewhere.receiveGroup(refolded.current, slots: [])
+        precondition(foldedElsewhere.current.isFolded == true)
+        foldedElsewhere.setFolded(foldedElsewhere.selected, false)
+        precondition(foldedElsewhere.current.isFolded == nil)
         precondition(Array(receiving.boards.dropLast()) == existing)
         precondition(receiving.current.id == 3 && receiving.current.title == "Build")
         precondition(receiving.current.icon == "claude")

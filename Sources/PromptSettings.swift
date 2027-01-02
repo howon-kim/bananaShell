@@ -180,6 +180,7 @@ struct PromptSettings: View {
     let didChange: () -> Void
     let engineTools: PromptEngineTools
     @AppStorage("restoreLastWindow") private var restoreLastWindow = true
+    @AppStorage(VerticalTabs.key) private var verticalTabs = false
     @AppStorage(CloseConfirmation.pageKey) private var confirmClosingPage = true
     @AppStorage(CloseConfirmation.groupKey) private var confirmClosingGroup = true
     @AppStorage(AlertDestination.storageKey) private var alertDestination = AlertDestination.notch
@@ -314,6 +315,14 @@ struct PromptSettings: View {
                 SettingsRow(title: "Restore window size and position",
                             detail: "Terminals and their processes reconnect either way.") {
                     Toggle("Restore window size and position", isOn: $restoreLastWindow)
+                        .labelsHidden().toggleStyle(.switch).controlSize(.small)
+                }
+            }
+            SettingsLabel("Tabs")
+            SettingsBox {
+                SettingsRow(title: "Vertical tabs",
+                            detail: "List groups and their terminals in a sidebar instead of along the top.") {
+                    Toggle("Vertical tabs", isOn: $verticalTabs)
                         .labelsHidden().toggleStyle(.switch).controlSize(.small)
                 }
             }

@@ -137,6 +137,16 @@ private final class ShellWindow: NSWindow, TerminalSelectionWindow {
     }
 }
 
+/// The vertical tabs' surface, a shade off the window's own color, with a line along its edge.
+private final class SidebarBackdrop: NSView {
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor.labelColor.withAlphaComponent(0.04).setFill()
+        bounds.fill(using: .sourceOver)
+        NSColor.labelColor.withAlphaComponent(0.10).setFill()
+        NSRect(x: bounds.maxX - 1, y: bounds.minY, width: 1, height: bounds.height).fill(using: .sourceOver)
+    }
+}
+
 private final class WorkspaceContentView: NSView {
     static let terminalInset: CGFloat = 10
     static let terminalTopInset: CGFloat = 12
@@ -312,6 +322,10 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
     /// Slide the content below the terminal bar while it shows.
     private var bodyTop: NSLayoutConstraint?
     private var bodyBottom: NSLayoutConstraint?
+    /// Starts the content beside the vertical tabs while they show.
+    private var bodyLeading: NSLayoutConstraint?
+    private var verticalTabViews: [NSView] = []
+    private var verticalTabsWatch: AnyCancellable?
     private let navigationItem = NSToolbarItem.Identifier("bananaShell.navigation")
     private var window: ShellWindow!
     private lazy var keys = themedHost(rootView: PublicKeyPanel())
@@ -507,7 +521,7 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
         toolbar.displayMode = .iconOnly
         if #available(macOS 15, *) { toolbar.allowsDisplayModeCustomization = false }
         window.toolbar = toolbar
-        window.contentMinSize = NSSize(width: 440, height: 200)
+        window.contentMinSize = Self.minimumContentSize
         let bar = themedHost(rootView: TerminalToolbar(state: workspace, select: { [weak self] in self?.select($0) },
             focusTerminal: { [weak self] in self?.focusTerminalInGrid($0) },
             close: { [weak self] in self?.removeShell($0) },
@@ -531,9 +545,12 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
         for view in [body, bar as NSView] {
             root.addSubview(view)
             view.translatesAutoresizingMaskIntoConstraints = false
-            NSLayoutConstraint.activate([view.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-                                         view.trailingAnchor.constraint(equalTo: root.trailingAnchor)])
+            view.trailingAnchor.constraint(equalTo: root.trailingAnchor).isActive = true
         }
+        let bodyLeading = body.leadingAnchor.constraint(equalTo: root.leadingAnchor)
+        NSLayoutConstraint.activate([bodyLeading, bar.leadingAnchor.constraint(equalTo: root.leadingAnchor)])
+        self.bodyLeading = bodyLeading
+        addVerticalTabs(to: root, below: contentGuide)
         let bodyTop = body.topAnchor.constraint(equalTo: contentGuide.topAnchor)
         let bodyBottom = body.bottomAnchor.constraint(equalTo: root.bottomAnchor)
         NSLayoutConstraint.activate([bar.topAnchor.constraint(equalTo: contentGuide.topAnchor, constant: -Self.terminalBarRise),
@@ -544,8 +561,9 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
         terminalBar = bar
         bar.isHidden = true
         // A group with a single page has nothing to switch between: its grid shows every terminal.
-        let hasPages = workspace.$selected.combineLatest(workspace.$activityBoards)
-            .map { selected, boards in selected.showsTerminals && boards.current.pageCount > 1 }
+        // Vertical tabs list the pages already.
+        let hasPages = workspace.$selected.combineLatest(workspace.$activityBoards, UserDefaults.standard.publisher(for: \.verticalTabs))
+            .map { selected, boards, vertical in !vertical && selected.showsTerminals && boards.current.pageCount > 1 }
             .removeDuplicates()
         terminalBarWatch = workspace.$hoveredGroupTab.map { $0 != nil }
             .combineLatest(workspace.$hoveringTerminalBar, workspace.$draggingWorkspaceItem, hasPages)
@@ -553,6 +571,42 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
             .removeDuplicates()
             .sink { [weak self] reveal in self?.revealTerminalBar(reveal) }
         window.center()
+    }
+
+    private static let minimumContentSize = NSSize(width: 440, height: 200)
+
+    /// The sidebar runs the window's full height; its list starts below the title bar.
+    private func addVerticalTabs(to root: NSView, below contentGuide: NSLayoutGuide) {
+        let backdrop = SidebarBackdrop()
+        let tabs = themedHost(rootView: groupTabs(.sidebar))
+        tabs.sizingOptions = []
+        for view in [backdrop, tabs as NSView] {
+            root.addSubview(view)
+            view.translatesAutoresizingMaskIntoConstraints = false
+            NSLayoutConstraint.activate([view.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+                                         view.widthAnchor.constraint(equalToConstant: VerticalTabs.width),
+                                         view.bottomAnchor.constraint(equalTo: root.bottomAnchor)])
+        }
+        backdrop.topAnchor.constraint(equalTo: root.topAnchor).isActive = true
+        tabs.topAnchor.constraint(equalTo: contentGuide.topAnchor).isActive = true
+        verticalTabViews = [backdrop, tabs]
+        verticalTabsWatch = UserDefaults.standard.publisher(for: \.verticalTabs).removeDuplicates()
+            .sink { [weak self] in self?.showVerticalTabs($0) }
+    }
+
+    private func showVerticalTabs(_ shown: Bool) {
+        verticalTabViews.forEach { $0.isHidden = !shown }
+        let width = shown ? VerticalTabs.width : 0
+        bodyLeading?.constant = width
+        // The terminals keep their own least width beside the sidebar.
+        let least = Self.minimumContentSize.width + width
+        window.contentMinSize = NSSize(width: least, height: Self.minimumContentSize.height)
+        if window.frame.width < least, !window.styleMask.contains(.fullScreen) {
+            var frame = window.frame
+            frame.size.width = least
+            if let visible = window.screen?.visibleFrame { frame.origin.x = max(visible.minX, min(frame.minX, visible.maxX - least)) }
+            window.setFrame(frame, display: true)
+        }
     }
 
     private static let terminalBarHeight: CGFloat = 34
@@ -733,7 +787,18 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
         guard identifier == navigationItem else { return nil }
         let item = NSToolbarItem(itemIdentifier: identifier)
         item.label = "Workspace tabs"
-        let host = themedHost(rootView: FavoriteTabs(state: workspace, select: { [weak self] in self?.select($0) },
+        let host = themedHost(rootView: groupTabs(.titleBar))
+        host.sizingOptions = []
+        host.widthAnchor.constraint(greaterThanOrEqualToConstant: 220).isActive = true
+        host.heightAnchor.constraint(equalToConstant: WorkspaceTabMetrics.trayHeight).isActive = true
+        item.view = host
+        item.autovalidates = false
+        if #available(macOS 26, *) { item.isBordered = false; item.isNavigational = true }
+        return item
+    }
+
+    private func groupTabs(_ placement: FavoriteTabs.Placement) -> FavoriteTabs {
+        FavoriteTabs(placement: placement, state: workspace, select: { [weak self] in self?.select($0) },
             detach: { [weak self] id, point in self?.detachGroup(id, at: point) },
             receiveDrop: { [weak self] payload, group in
                 guard let self else { return false }
@@ -743,14 +808,15 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
                 return self.owner?.moveGroup(payload, to: self) ?? false
             }, closeGroup: { [weak self] id in self?.closeGroup(id) },
             createTerminal: { [weak self] in self?.newTab(nil) },
-            focusTerminal: { [weak self] in self?.focusTerminalInGrid($0) }))
-        host.sizingOptions = []
-        host.widthAnchor.constraint(greaterThanOrEqualToConstant: 220).isActive = true
-        host.heightAnchor.constraint(equalToConstant: WorkspaceTabMetrics.trayHeight).isActive = true
-        item.view = host
-        item.autovalidates = false
-        if #available(macOS 26, *) { item.isBordered = false; item.isNavigational = true }
-        return item
+            focusTerminal: { [weak self] in self?.focusTerminalInGrid($0) },
+            closeTerminal: { [weak self] in self?.removeShell($0) },
+            receivePage: { [weak self] payload, group, page in
+                guard let self else { return false }
+                return self.owner?.moveItems(payload, to: self, group: group, page: page) ?? false
+            }, receiveTerminal: { [weak self] payload, group, terminal in
+                guard let self else { return false }
+                return self.owner?.moveItems(payload, to: self, group: group, relativeTo: terminal) ?? false
+            })
     }
 
     private lazy var settings = themedHost(rootView: PromptSettings { [weak self] in self?.owner?.applyTheme() })
@@ -1765,6 +1831,7 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
     }
 
     @objc func toggleNotchTerminal(_ sender: Any?) { notchTerminal.toggle() }
+    @objc func toggleVerticalTabs(_ sender: Any?) { VerticalTabs.toggle() }
     @objc func newGroup(_ sender: Any?) { ensureWorkspace().newGroup(sender) }
     @objc func newPage(_ sender: Any?) { ensureWorkspace().newPage(sender) }
     @objc func newTab(_ sender: Any?) { ensureWorkspace().newTab(sender) }
@@ -1777,6 +1844,10 @@ private final class WorkspaceWindowController: NSObject, NSWindowDelegate, NSMen
         if menuItem.action == #selector(newWindow(_:)) || menuItem.action == #selector(showPromptSettings(_:))
             || menuItem.action == #selector(showKeys(_:)) || menuItem.action == #selector(showThemeMarketplace(_:))
             || menuItem.action == #selector(showExtensionMarketplace(_:)) { return true }
+        if menuItem.action == #selector(toggleVerticalTabs(_:)) {
+            menuItem.state = UserDefaults.standard.verticalTabs ? .on : .off
+            return true
+        }
         if menuItem.action == #selector(toggleNotchTerminal(_:)) { return terminalServer != nil }
         return activeWindow?.validateMenuItem(menuItem) ?? false
     }
